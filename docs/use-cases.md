@@ -6103,3 +6103,131 @@ escape — it only runs from a finding to a hypothesis, and the CLI says so.
 **Prose starting with `--` is eaten by `clap` in `-m`.** The escape is `stdin`,
 which every writing verb supports. Worth a line in the help, since the prose
 most likely to start with a dash is a list of findings.
+
+---
+
+## Found in use, second pass — five more, from replicating a paper
+
+Same repository, `/mnt/cluster/projects/symptoms-or-shortcuts`, a month on and
+against `1.0.1`. What it was doing this time was harder than a sweep: taking a
+published number produced by another codebase and reproducing it here, then
+running sixty-five training runs across two evidence regimes to say whether the
+paper's first claim survives a change of regime.
+
+The first pass found things that were **wrong**. This one mostly found things
+that are **missing**, and the difference matters: each of these was reached by
+writing, by hand, something every project doing this will write. None is a bug.
+
+Ordered by what it cost.
+
+### 4. Nothing in a `Recorder` knows what the run's protocol was
+
+The single most expensive fact of the whole exercise: reproducing the paper's
+`.576` took the model **and** four things around it — how the decision
+threshold was searched for, what the positive-class weight was, which epoch was
+kept, and what the loss was blended from. Measured on one seed, fixing those
+four moved the same model on the same data from `.446` to `.552`. **Eleven
+points of cp-F1, none of it architecture.**
+
+`somatize` records what ran — the graph, the fingerprints, the health, the
+curve — and nothing about the protocol around it. So a store can tell you that
+two runs used different *code* and cannot tell you they used different
+*threshold grids*, which is the harder and more common half of "are these
+comparable?". `somatize-tree trials` inherits the blind spot: it lists what ran
+with one version and has no way to refuse a comparison between two runs whose
+protocols disagree.
+
+Nothing to fix in the engine. What would close it: let `Recorder` take an
+arbitrary mapping of protocol facts and keep it beside the curve, and let
+`trials` group or split on them. The repository does this by hand — every run
+writes its knobs into `metrics.json`, and its report groups on a tuple of them,
+because a knob left out of that tuple silently averaged two experiments into
+one row that looked fine.
+
+### 5. `Trainer` has no gradient-clipping hook
+
+`Trainer(graph, objective=…, optimizer=…)` takes an optimizer and calls
+`.step()`. There is nowhere to put `clip_grad_norm_`.
+
+That is standard practice for anything with a fine-tuned encoder in it, and
+here its absence was worth about **seven points of cp-F1**: a pretrained BERT
+at `2e-5` beside a head at `1e-3` has very uneven gradient scales, and one batch
+of long timelines moves the encoder somewhere it does not come back from. The
+result reads afterwards as an architecture that will not train.
+
+The workaround is a subclass of `AdamW` whose `step()` clips first, which works
+and is three lines — but every project that fine-tunes anything will write it,
+and the ones that do not will misread the consequence. A `clipping=` argument
+on `Trainer` would end it.
+
+### 6. `fit(epochs=N)` cannot be interrupted, and a graph cannot snapshot itself
+
+Keeping the epoch with the best validation loss is ordinary practice. `fit`
+runs all N epochs and returns one `Result`, so the only way in is
+`fit(epochs=1)` in a loop — which does work, and accumulates optimizer state
+correctly, but the caller then reassembles the history by hand.
+
+The sharper half is that there is no `graph.snapshot()` / `graph.restore()`.
+Rolling back to the best epoch means collecting tensors yourself, and
+`parameters(graph)` is **not** the right set: it returns what each node
+*declares*, and a node that deliberately withholds some — as this repository's
+encoder does, so the optimiser can put its two unfrozen BERT layers on a second
+learning rate — gets silently half-restored. The best epoch's head onto the
+last epoch's encoder is a model that never existed, and it would be scored and
+reported as though it had.
+
+A per-epoch callback on `fit`, and a snapshot pair defined over *every tensor
+that learns* rather than every tensor a node chose to declare.
+
+### 7. The record and the figures cost more than the training
+
+With a warm store, a real run of that repository breaks down as:
+
+```
+corpus 0.8s · fit 18.8s · score-train 0.3s · score-test 0.3s
+threshold 0.4s · record 26.4s · figures 30.0s
+```
+
+`diagnose` + `seen` + `curve` take 26s and three figures take 30s against 19s
+of training. On the wider arms it is worse — one run measured `fit 31.6s ·
+record 79.6s · figures 82.7s`, a **5× multiplier** for the observability layer.
+Over a forty-five-run sweep that is most of the wall clock.
+
+It is also invisible without a hand-rolled timer, because `fit` reports only
+its own duration — which is the same repository's older complaint, and the
+reason it now carries a twenty-line `Phases` class that every user of
+`somatize` will end up writing.
+
+Worth profiling on this side. `figures` in particular does not have to happen
+inside a run at all: everything it draws is read back out of the store, so it
+could be a command over the store afterwards.
+
+### 8. Correct experimental practice fights the cache, and there is no lever
+
+This is not a defect and there may be nothing to do about it, but it is the
+sharpest edge encountered and it deserves to be written down where the caching
+documentation can point at it.
+
+A batch is part of a cached value's key — correct, since the input is part of
+the recipe. Choosing the epoch by validation loss needs a fold carved out of
+the training set, and carving it **per seed** is the right thing to do: the
+spread over seeds then includes the fold and not only the initialisation. Those
+two facts together mean five seeds of one arm are five different batch
+compositions, so each one re-encodes the entire corpus. Measured: `5 × 20min`
+where `20min + 4 × 2min` was available.
+
+There is no way to have both today, because the granularity of the key is the
+granularity of the call. What would help is being able to declare that a node's
+value is keyed on **the members of a batch as a set** rather than on the batch
+as an ordered tuple — the frozen prefix here is per-post and could not care
+less which fold a post landed in.
+
+### And one that went right
+
+```
+$ somatize-tree says <finding> validates <finding>
+`validates` from a finding to a finding means nothing
+```
+
+Refused rather than stored. Every entry above is a place where something could
+have warned and did not; this is what the opposite looks like.
