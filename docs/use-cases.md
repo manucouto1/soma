@@ -5898,3 +5898,208 @@ Going back:
 - [x] a move that cites no commit cannot be visited, and says so rather than guessing
 - [x] an attempt citing a commit **and** a resolved invocation restores both halves
 - [x] standing on a commit says which moves cite it, and says so when none do
+
+## Found in use — three defects, with what proves each
+
+These came out of using `somatize` and `somatize-tree` on a real investigation
+rather than on a test: `/mnt/cluster/projects/symptoms-or-shortcuts`, which
+distils a paper's model onto 1.0.1 and runs sweeps of thirty-six training runs
+on a cluster. All three are reproduced against `d198d18` (v1.0.1) and none of
+them was caught by a test, a certificate, or a red run — each cost either
+correctness or hours, and each stayed invisible because **the thing that failed
+was the thing that is supposed to be silent when it works**.
+
+Two more were found and are **not** filed here, because this document already
+took them as decisions and they held up:
+
+- **`STALE`.** Editing the body of a `forward` renames nothing and the store
+  goes on serving the old value. That is CU13's decision, `salt` is the lever,
+  and `foreseen.changes` reports `STALE`/`SUSPECT`/`SALTED` about exactly this.
+  What the user of it did instead — change the node's `__init__` to move its
+  declaration — works and is not what the API is for. The one thing worth
+  taking from that: the `stderr` line says *using what is kept, since the
+  fingerprint is not part of the key* and does not name `salt`, so the reader
+  most likely to need the lever is the one being told the lever is unnecessary.
+- **`.cached()` on a node returning a codec-less `Opaque`.** Already written up
+  in `running/what-is-remembered.md`, and the reason it cannot refuse — whether
+  a value is writable is not a fact about the graph — is right.
+
+### 1. A `.cached()` node with no `store=` recomputes, and nothing says so
+
+`Graph.forward(x)` looks a cached node up only when it is handed a store. Given
+none, every `.cached()` in the graph is ignored: the value is computed, not
+kept, and computed again next time. Nothing is printed. `Trainer` carries its
+own store and uses it for its own forwards, so a caller who fits an epoch and
+then writes its own evaluation loop gets a cache in one half of the run and not
+the other, with nothing to distinguish them.
+
+This is not the codec case. There the engine cannot know in advance; here it
+knows both halves before the first node runs — the graph says which nodes are
+cached, and the call says whether a store was given. It is also the only one of
+the three ways of not caching that is purely the caller's, and the only one
+that says nothing:
+
+| way of not caching | what it does |
+|---|---|
+| `Unsettled` / `Nameless` | raises, and stops you |
+| codec-less `Opaque` | a line on `stderr`: *could not be kept* |
+| a lookup that throws | a line on `stderr`: *could not be looked up* |
+| **no `store=`** | **nothing** |
+
+Reproduced in thirty lines — a node that sleeps 0.4 s behind `.cached()`:
+
+```python
+g = Graph.somatize(Slow().named("slow").frozen().cached())
+freeze(g)
+g.forward({"n": 1}, store=store)   # 0.54 s
+g.forward({"n": 1}, store=store)   # 0.00 s   ← kept
+g.forward({"n": 1})                # 0.40 s
+g.forward({"n": 1})                # 0.40 s   ← and stderr is empty
+```
+
+What it cost where it was found: twenty-seven training runs each re-encoded 887
+users — 516k posts — through a frozen sentence encoder **after** fitting on
+values it had cached, because the evaluation pass called `graph.forward(batch)`
+without the store. A run reported thirty-one seconds of `fit` and held a GPU for
+twelve minutes. Passing the store took the run to fifty seconds. The store also
+had no entry for the test split at all: twenty-seven runs had computed those
+embeddings and none had kept them, which is the fact that identified it.
+
+Where the fix lands: `Graph.forward`, which already knows `cached()` and already
+knows `store`. One line on `stderr`, in the voice of the two beside it, the
+first time a graph that declares something kept is run without one — not a
+raise, because `store=None` is legitimate for a smoke run, and not once per
+call, because a training loop would flood.
+
+#### Questionnaire
+
+- [ ] a graph with a `.cached()` node, run with no store, says so on `stderr`
+- [ ] it says it once and not once per `forward`, so a fitting loop stays readable
+- [ ] a graph with nothing kept in it is silent, and is not told once per node
+- [ ] `store=None` still runs, because a smoke run is not an error
+- [ ] the message names the parameter that was missing, not the node that paid
+
+### 2. `somatize`'s own version is in every node's fingerprint
+
+CU13 decided the opposite, and says so at line 1234 of this document: the
+fingerprint *"stops at what is installed, at what has no source, and at
+`somatize` itself, which goes into the client's identity instead so that
+upgrading the library does not invalidate every class at once."* The
+implementation does the first half and not the second.
+
+`OURS = "somatize"` (`_fingerprint.py:315`) is consulted only by `_is_yours`
+(`:327`), which decides whether to **recurse**. A `Node` subclass names `Node`
+and `Opaque`, both of them somatize classes; `_is_yours` correctly answers no,
+so they fall through to the `elif` at `_collect` (`:200`) that handles anything
+installed — and that branch writes `outside:{who}@{version}` into the hashed
+pieces. The framework is excluded from the walk and included in the digest.
+
+Proved without a second install, by making the version lookup answer something
+else:
+
+```python
+before = fp.digest(Mine)                                  # eeb85d38
+fp._version = lambda p: "99.99.99" if p == "somatize" else real(p)
+after  = fp.digest(Mine)                                  # 0c867b35
+```
+
+Met in the field before it was understood: a node whose source file had not
+been touched since before any of the runs came back `94acb4ac` from the store
+and `5feeec28` from the graph, across a sweep during which the engine went from
+1.0.0 to 1.0.1. The kept value was provably still correct — recomputing it from
+the cached input with the current code agreed to 3.3e-07 — so a whole afternoon
+went into deciding whether a stale-looking cache had produced any of the
+numbers. It had not, and nothing in the message could have said so.
+
+What it costs is not the cache, which still hits: it is `changes`. `STALE`
+reaches down as `SUSPECT`, so the first `foreseen.changes` after any release of
+`somatize` reports every node in every graph as stale or suspect. The finding
+that exists to say *you edited this and did not bump the salt* fires on
+everything and therefore means nothing, which is the failure mode a diagnostic
+has that a crash does not.
+
+The same branch does it for every other distribution a node names — `torch`,
+`numpy` — and there the version arguably belongs, since a node that names
+`np.array` really is different code under a different numpy. `somatize` is the
+one the decision was taken about, and the handshake (`Hello { runtime,
+offering }`, `--strict`/`--lucky`) is where CU13 put it.
+
+#### Questionnaire
+
+- [ ] a class naming `Node` and `Opaque` keeps its digest when the reported `somatize` version changes
+- [ ] it still keeps a different digest from a class that names neither
+- [ ] a class naming `torch` still moves when torch's version moves
+- [ ] `bill` lists somatize among what it stopped at, without a version beside it
+- [ ] two graphs snapshotted under two `somatize` versions produce no `STALE`
+
+### 3. `moves` draws a withdrawn edge exactly like a live one
+
+CU30 says, at line 5809: *"the edge is still written, still drawn, and says it
+was withdrawn — a standing that moved on its own has to say what moved it."*
+The model does this and the outline does not. `--json` carries
+`withdrawn: true` on the edge; the terminal shows nothing, and the hypothesis
+whose support was withdrawn simply reads `open` — which is the same word it
+would read if nobody had ever answered it.
+
+Reproduced end to end against a throwaway store:
+
+```text
+========== BEFORE the verdict ==========
+q-x · question · open · does the terminal say when a finding has been withdrawn?
+  h-x · hypothesis · validated · it does not
+    a-x · attempt · one attempt, citing HEAD
+      f-x · finding · a measurement that will turn out to be from bad code
+
+========== AFTER 'verdict invalid 3a3e35c' ==========
+q-x · question · open · ...
+  h-x · hypothesis · open · it does not          ← the only thing that moved
+    a-x · attempt · one attempt, citing HEAD
+      f-x · finding · a measurement ...          ← drawn identically
+
+========== what --json knows ==========
+  says: {'from': 'f-x', 'says': 'validates', 'to': 'h-x', ..., 'withdrawn': True}
+```
+
+Coming back to this in a month, `open` is the reading that costs: it invites
+the question to be answered again from scratch, when what actually happened is
+that it *was* answered and the answer was retracted for a reason somebody wrote
+down. The retraction is the most expensive thing in the record and it is the
+one thing the outline does not show.
+
+And there is a hole underneath it, which the same throwaway tree shows in two
+commands. A finding written with no `--in` and no commit behind it can say
+`validates` and **there is no lever to withdraw it** — `verdict` works through
+commits, and that edge hangs off none:
+
+```text
+q-x · question · open · ...
+  h-x · hypothesis · validated · it does not     ← back to validated, on f-loose
+    ...
+f-loose · finding · written with no --in and with no commit behind it
+```
+
+So a hypothesis can stand `validated` on a finding that nothing can ever
+retract, next to one that was retracted and does not say so.
+
+#### Questionnaire
+
+- [ ] `moves` marks a withdrawn `says` edge, and the outline never draws it as live
+- [ ] a hypothesis back at `open` because something was withdrawn reads differently from one nobody answered
+- [ ] what withdrew it is reachable from the outline — the commit, and the verdict's own prose
+- [ ] `verdict sound` puts the outline back exactly as it was
+- [ ] a `says` edge behind no commit is either refused when written or has a lever to retract it
+
+### Two notes that are not new defects
+
+**Rewording is already decided and not yet exposed.** `Moves::reword`
+(`moves.rs:622`) is in the library, and the table above at line 5852 already
+puts *rewording* on the command side. Only the CLI is missing. What using it
+showed is what the absence costs: a finding whose measurements were right and
+whose closing prediction was wrong could not be corrected where it stood, so a
+second finding had to be written to contradict the first, and the tree now
+carries a wrong sentence with a right one four moves away. `refutes` is not the
+escape — it only runs from a finding to a hypothesis, and the CLI says so.
+
+**Prose starting with `--` is eaten by `clap` in `-m`.** The escape is `stdin`,
+which every writing verb supports. Worth a line in the help, since the prose
+most likely to start with a dash is a list of findings.
