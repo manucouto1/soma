@@ -6231,3 +6231,235 @@ $ somatize-tree says <finding> validates <finding>
 
 Refused rather than stored. Every entry above is a place where something could
 have warned and did not; this is what the opposite looks like.
+
+---
+
+## Found in use, third pass — three that cost correctness, and eight never carried here
+
+Same repository, `/mnt/cluster/projects/symptoms-or-shortcuts`, one day after
+the second pass and against the same `1.0.1`. Its own log is
+`docs/SOMA-FRICTION.md` there, and the reasoning behind the first of these is
+the move `f-el-dropout-nunca-se-apago`.
+
+The first pass found things that were wrong about the **cache**; the second,
+things that were **missing** around a training run. These three are neither.
+All three are one sentence: **a node is the user's class, so the framework
+looks at it from the outside — and where it looked one attribute deep, or
+asked a neighbouring question, it answered rather than said it could not.**
+Two of them made a published number wrong and the third let a test assert
+nothing for weeks; none of them printed anything.
+
+### 9. Nothing in the framework ever leaves training mode
+
+There is not one `.train()` and not one `.eval()` in `somatize/torch/` — the
+single match for the word is `Learning.training()` (`_learning.py:236`), which
+is *which parameters this technique updates* and has nothing to do with the
+mode. Torch modules are born in `training=True`, `Trainer` never touches it, and
+`torch.no_grad()` disables the gradient and not dropout. So a graph with a
+`Dropout` anywhere in it answers a different thing every time it is asked, and
+the framework offers no lever:
+
+```python
+g = Graph.somatize(Head().named("head"))          # Linear + Dropout(0.5)
+with torch.no_grad():
+    a, b = g.forward(x)["x"], g.forward(x)["x"]
+
+torch.equal(a, b)                          # False  ← same input, same weights
+g.implementation("head").net[1].training   # True   ← and still true afterwards
+```
+
+What it cost where it was found is not the score, it is **which model was
+kept**. The learned regime ran with 105 live modules in three places at once:
+the pass that produces cp-F1, the injection probe, and `_validation_loss()` —
+*the one that chooses the epoch*. The symptom that gave it away was a probe
+that would not repeat on the same weights, the same seed and the same node:
+`2.52 / 3.04 / 2.81`, and `0.95 / 1.59 / 1.91` on the other arm, a range that
+runs from *blind to symptom content* to *reads symptoms*, which is the whole
+distance the probe exists to measure. Two published numbers were withdrawn and
+the replication changed sign when it was fixed: a `+0.2pp` gap became `-3.7pp`.
+The cosine arms were unaffected and measured so — zero live modules, because a
+frozen prefix carries none.
+
+The oracle had this and the re-derivation dropped it: `graph.train()` /
+`graph.eval()` at `soma-legacy/soma-python/python/soma/_orchestrator.py:210`
+and `:220`. It went out with the convention it stood on — the old filter kept
+its one module at `_module`, and a node here keeps whatever it likes wherever
+it likes — so the guarantee left with the design rather than being decided
+against, which is exactly what reading the original as a questionnaire is for.
+
+Where the fix lands: `somatize.torch.training(graph)` / `evaluating(graph)`, a
+pair over the walk that entry 10 has to fix anyway, and `Trainer` putting the
+graph into train mode for its own steps. Not an implicit `eval()` inside
+`forward` — whether this call is training is the caller's fact, not the
+graph's — and not a `Node` protocol, since asking every node for its layers is
+the trait with one implementor this project does not build.
+
+#### Questionnaire
+
+- [ ] a graph can be put into eval mode and back, and a node holding no module is not an error
+- [ ] a graph in eval mode answers the same thing twice to the same input, dropout and all
+- [ ] `Trainer` fits in train mode whatever mode it was handed the graph in
+- [ ] what it leaves the graph in when it returns is stated, and is the same every time
+- [ ] a node that hides its modules in a tuple, a list or a dict switches with the rest
+- [ ] the frozen half of a graph is a no-op, and is not an exception the caller has to know about
+
+### 10. What a node holds is looked for one attribute deep
+
+Three things ask a node for its modules, and all three ask the same way:
+`Audit.watch` (`_audit.py:123`), `architecture` (`_inside.py:550`) and `probe`
+(`_probe.py:144`), through `_modules` (`_audit.py:417`) and `_held`
+(`_inside.py:1115`) — which are the same four lines twice: `vars(node)` filtered
+by `isinstance(…, nn.Module)`. A module held one level down is not found. The
+shape that does it is not exotic: it is any node that keeps a transformer beside
+its tokenizer, `self.loaded = (tokeniser, model)`.
+
+```
+Plain     drawn=['head', 'rest.0', 'rest.1']
+          probed=['n.head', 'n.rest.0', 'n.rest.1']
+InATuple  drawn=['head']                      ← the Sequential ran on both calls
+          probed=['n.head']                   ← and is on no figure and in no audit
+```
+
+CU21's promise holds and that is the problem: *what is measured has a box*
+is true, because the figure and the audit take their scope from the same scan
+— so they agree, and they agree about what neither can see. A test that
+compares the two passes them both. The failure it produces is the one this
+document keeps calling the worst: a layer that is not measured looks exactly
+like a layer that is healthy, and a node that hides everything is audited
+green.
+
+Found there while fixing entry 9, because the same walk is what puts a module
+into eval mode: a `vars()` scan finds the projection head and leaves the
+encoder in train mode, which is the fix that looks like a fix. Their answer is
+a recursive walk through tuples, lists and dicts, with a test that hides a
+module four ways and asserts **determinism** rather than the value of the flag.
+
+Where the fix lands: one walk, in one place, that both `_audit` and `_inside`
+call — they already carry a copy each — recursing through the standard
+containers and keeping a path that reads `attr.0.weight` the way the current
+one keeps `attr`. Cycles are the only care, and the audit already has a `most`
+for depth.
+
+#### Questionnaire
+
+- [ ] a module held in a tuple, a list or a dict is drawn, and named by where it hangs
+- [ ] the audit hooks it, and a finding on it lands on a box that exists
+- [ ] the probe measures it, so the two scopes are the same scope for a reason and not by construction
+- [ ] a node that holds the same module twice is one layer, not two
+- [ ] a node holding something that holds itself terminates
+- [ ] the figure and the audit are compared against a node that hides a module four ways, not against each other
+
+### 11. `fingerprints()` answers *the same code*, where *the same node* was asked
+
+`identities()`, `declarations()` and `fingerprints()` sit on three consecutive
+lines of `_somatize.pyi` (`:59-61`). The one whose name reads like identity is
+the one that is not: a fingerprint is *which version of the class this was
+written against* — metadata, deliberately not part of a key (CU13) — so two
+nodes of the same class built with different arguments have the same
+fingerprint and different declarations. Which is CU27, correctly, in the
+neighbouring call:
+
+```python
+one = Graph.somatize(Encoder("all-mpnet-base-v2").named("enc").cached())
+two = Graph.somatize(Encoder("bdi-mpnet").named("enc").cached())
+
+one.fingerprints() == two.fingerprints()   # True   {'enc': 'b370df90'}
+one.declarations() == two.declarations()   # False  ← what names the value
+```
+
+What it cost: a test asserting that three arms of an experiment shared their
+frozen prefix — the claim the whole comparison rests on, since it is what makes
+the difference between the arms provably not what the model read — compared
+`fingerprints()` and would have called two different encoders one shared
+front-end. It had been green for weeks. The store had been right all along:
+only the assertion was weak.
+
+And there is a second edge on the same call, which is what makes a wrong
+comparison likely rather than possible: a fingerprint is noted **only for what
+is kept** (`_dsl.py:211`, since computing it means parsing an AST), so on a
+graph with nothing `.cached()` the dict is empty and any two graphs compare
+equal. The failure is silent in the direction of *yes, the same*.
+
+Where the fix lands: `frozen()` and `cached()` already return one key per node
+with `None` where there is nothing to say, and the comment above them in the
+`.pyi` says exactly why. `fingerprints()` should do the same — an absent value
+is a value and a missing key is silence — which makes the vacuous `{} == {}`
+impossible and costs nothing. The docstring is right and unread; what a reader
+comparing two graphs wants is `declarations()`, and only the one who wants to
+know whether the *code* moved wants this.
+
+#### Questionnaire
+
+- [ ] `fingerprints()` has one key per node, with `None` for whatever was not noted
+- [ ] two graphs of the same classes built with different arguments do not compare equal on it
+- [ ] a graph with nothing kept does not compare equal to another by returning nothing
+- [ ] the three readers say, each in one line, which question it is the answer to
+- [ ] `declarations()` is what the caching documentation points at for *is this the same node*
+
+### 12 and 13, from the same day, and smaller
+
+**A device declared is a device nobody enforces, part two.** `.on()` is a
+declaration each node honours itself — already the friction log's entry 10 —
+and the reload is where it bites in a new way: a node that seeds a tensor from
+a forward that already ran on the GPU works by luck, and loading a checkpoint
+copies **into** the tensor and leaves it wherever it was. So the first thing to
+reload a node without re-running that forward finds the mismatch, weeks later.
+A `somatize.torch` mixin that reads `ctx.device` and moves what the node holds
+would remove the class, and it needs the same deep walk as entry 10.
+
+**The missing axis, a fourth time.** Second pass, entry 4 said a record knows
+nothing about the protocol around a run. The count is now four: `questionnaire`,
+`drop_disclosure` and `ablate_disclosure_test` each had to be threaded by hand
+into the run name and the report's grouping key **before** a sweep, because
+every time one was left out the report averaged two experiments into one row
+that looked fine. Nothing new to say about the design; the number is the
+argument.
+
+### Eight from the friction log that were never carried here
+
+Filed so they are not lost with the repository that found them. Each names its
+scar there.
+
+**14. A `dict` on an edge has no codec, and the absence is silent.**
+`somatize.torch` registers one for a tensor and stops. Every node in that
+repository hands the next one a mapping, so nothing could be *kept*, only
+recomputed — 70 lines of `csb/_payload.py` to work around, after the time it
+took to see it. Same shape as defect 1: it is knowable at declaration time.
+
+**15. `.frozen()` declares and `freeze(graph)` is what makes the keys match.**
+Two calls for one property. Forget the second and every key differs from the
+ones the training runs wrote: the store is warm, the probe is slow, nothing
+says why. A graph asked for a key on an unsettled frozen node could say so.
+
+**16. A `.cached()` node that passes its input through balloons the store.**
+`return {**input, ...}` is right on an uncached node and writes the embeddings
+and the raw texts into every blob on a cached one: 13 MB where 0.7 was needed,
+~9 GB fetched per run. Nothing reports bytes written, so the only symptom is
+that NFS is slow. A store that has just written 13 MB for a node declared to
+produce 21 numbers per post is in a position to be surprised.
+
+**17. `maturin develop` installs a `.pth`, not the package.** The wheel drops a
+path file pointing at whichever working copy built it, so a venv silently
+follows another session's edits to the soma checkout — the engine version
+changed half way through a sweep. Documentation, and sharp for exactly the
+audience that has this repository checked out next door.
+
+**18. `.on()` declares placement and the node has to obey it itself.** Four
+nodes each doing it their own way is four chances for one to stay on the CPU;
+that repository has one function for it in one place. See 12 above.
+
+**19. A missing plotting library threw away a finished run.** The science was
+computed and written, the process died drawing. A figure call raising into user
+code that already has its results is the wrong default; `None` and a warning is
+better.
+
+**20. `_theme` is private and is the only way to draw consistently.** A report
+beside the framework's own figures either imports a private module or looks
+foreign. It is already the right shape; promote it.
+
+**21. `pip install somatize` does not give you `somatize-tree`.** The reasoning
+for that investigation — the best artifact it has — needs a Rust binary built
+from a soma checkout, pointed at an absolute path in no repository. The
+`Cargo.toml` already puts the CLI behind a default-on `cli` feature, so the
+binary exists and is simply not in the wheel. Without it the reasoning layer is
+a single-machine feature, which is the opposite of what it is for.
