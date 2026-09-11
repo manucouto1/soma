@@ -107,6 +107,22 @@ fn a_repeated_id_is_caught_at_materialization() {
 }
 
 #[test]
+fn a_checked_graph_goes_back_into_an_expression_and_is_checked_again() {
+    // What the typestate promises: `Checked` is not a passport. Fusing can
+    // collide two asked-for names, so a graph that passed goes back in as a
+    // draft and has to answer again — and the answer can be no.
+    let head = (node("a", Add(1.0)) >> node("b", Add(10.0)))
+        .checked()
+        .unwrap();
+
+    let grown = (head.clone() >> node("c", Add(100.0))).checked().unwrap();
+    assert_eq!(grown.len(), 3);
+
+    let err = (head >> node("a", Add(1.0))).checked().unwrap_err();
+    assert_eq!(err, GraphError::DuplicateNode("a".into()));
+}
+
+#[test]
 fn the_failure_survives_whatever_you_glue_on_afterwards() {
     let broken = node("a", Add(1.0)) >> node("a", Add(1.0));
     let err = (broken >> node("b", Add(1.0))).checked().unwrap_err();

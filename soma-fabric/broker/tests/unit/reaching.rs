@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex};
 
 struct Add(f64);
 
+somatize_core::somatize!(Add(0));
+
 impl Node for Add {
     fn forward(&self, input: &Value, _ctx: &Ctx<'_>) -> Result<Value, NodeError> {
         match input {

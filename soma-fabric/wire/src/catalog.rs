@@ -33,7 +33,10 @@ impl Catalog {
 
     /// Gives every node it knows about what executes it, and answers which ones
     /// it could not. A slice arrives with none.
-    pub fn implementing(&self, graph: &mut somatize_core::Graph) -> Vec<NodeId> {
+    pub fn implementing(
+        &self,
+        graph: &mut somatize_core::Graph<somatize_core::Checked>,
+    ) -> Vec<NodeId> {
         let ids: Vec<NodeId> = graph.nodes().cloned().collect();
         let mut missing = Vec::new();
         for id in ids {

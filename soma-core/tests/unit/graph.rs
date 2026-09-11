@@ -1,10 +1,10 @@
 //! The CU1 questionnaire, answered.
 
-use somatize_core::{Graph, GraphError, NodeId};
+use somatize_core::{Checked, Graph, GraphError, NodeId};
 
 /// `a → b → c`, the linear pipeline almost everything else grows from.
-fn linear() -> Graph {
-    let mut g = Graph::new();
+fn linear() -> Graph<Checked> {
+    let mut g: Graph<Checked> = Graph::new();
     for id in ["a", "b", "c"] {
         g.add_node(id).unwrap();
     }
@@ -19,7 +19,7 @@ fn ids<'g>(nodes: impl IntoIterator<Item = &'g NodeId>) -> Vec<&'g str> {
 
 #[test]
 fn an_empty_graph_is_valid() {
-    let g = Graph::new();
+    let g: Graph<Checked> = Graph::new();
     assert_eq!(g.len(), 0);
     assert!(g.is_empty());
     assert!(g.topological_sort().is_empty());
@@ -27,7 +27,7 @@ fn an_empty_graph_is_valid() {
 
 #[test]
 fn a_single_node_graph_is_valid() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     g.add_node("alone").unwrap();
     assert_eq!(ids(g.roots()), ["alone"]);
     assert_eq!(ids(g.leaves()), ["alone"]);
@@ -49,7 +49,7 @@ fn a_linear_pipeline_has_the_structure_it_says() {
 
 #[test]
 fn free_id_suffixes_until_it_finds_a_gap() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     assert_eq!(g.free_id("clean").as_str(), "clean");
     g.add_node("clean").unwrap();
     assert_eq!(g.free_id("clean").as_str(), "clean_2");
@@ -59,7 +59,7 @@ fn free_id_suffixes_until_it_finds_a_gap() {
 
 #[test]
 fn two_nodes_cannot_share_a_name() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     g.add_node("a").unwrap();
     assert_eq!(
         g.add_node("a").unwrap_err(),
@@ -70,7 +70,7 @@ fn two_nodes_cannot_share_a_name() {
 
 #[test]
 fn an_edge_needs_both_its_ends_to_exist() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     g.add_node("a").unwrap();
     assert_eq!(
         g.add_edge("a", "ghost").unwrap_err(),
@@ -129,7 +129,7 @@ fn predecessors_and_successors() {
 
 #[test]
 fn roots_and_leaves_with_branches() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     for id in ["source_1", "source_2", "join", "output"] {
         g.add_node(id).unwrap();
     }
@@ -152,7 +152,7 @@ fn topological_order_of_a_chain() {
 
 #[test]
 fn topological_order_with_parallel_branches() {
-    let mut g = Graph::new();
+    let mut g: Graph<Checked> = Graph::new();
     for id in ["input", "left", "right", "join"] {
         g.add_node(id).unwrap();
     }

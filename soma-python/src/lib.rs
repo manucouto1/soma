@@ -31,8 +31,8 @@ use pyo3::types::{PyDict, PyTuple};
 // the import gated, `--no-default-features` did not compile at all, which is
 // the one thing that build exists to prove.
 use somatize_core::{
-    CacheError, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host, Keys,
-    NodeEntry, NodeId, Packing, RunError, compile, distribute,
+    CacheError, Checked, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host,
+    Keys, NodeEntry, NodeId, Packing, RunError, compile, distribute,
 };
 use somatize_store::Cache;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -105,7 +105,12 @@ fn stamped(said: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
 struct PyGraph {
     /// What exists, where each one runs, what is remembered of it and what
     /// executes it.
-    graph: Graph,
+    ///
+    /// Checked from the start and always: this class builds by call, and every
+    /// call answers its own mistake to Python before anything is written down.
+    /// The draft state is for the Rust expression, where `>>` has nowhere to
+    /// put an error until the end.
+    graph: Graph<Checked>,
     /// The object exactly as the user passed it, unwrapped, so it can be
     /// handed back.
     implementations: HashMap<String, PyObject>,
@@ -116,7 +121,7 @@ impl PyGraph {
     #[new]
     fn new() -> Self {
         Self {
-            graph: Graph::new(),
+            graph: Graph::default(),
             implementations: HashMap::new(),
         }
     }

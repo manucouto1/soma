@@ -9,7 +9,7 @@
 //! declares the graph, a `Transport` and a [`Watcher`] by whoever **executes**.
 //! That is why a host is a name and not an address.
 
-use crate::{Graph, Keys, NodeId, Plan, Value, Watcher};
+use crate::{Checked, Graph, Keys, NodeId, Plan, Value, Watcher};
 use std::fmt;
 
 /// Knows how to execute a plan elsewhere.
@@ -53,7 +53,7 @@ pub struct Cargo<'a> {
     /// The graph this plan came from. What travels is the slice of it the plan
     /// names — [`Graph::slice`] — since everything a node carries is data but
     /// what implements it, and the far side has its own.
-    pub graph: &'a Graph,
+    pub graph: &'a Graph<Checked>,
 }
 
 /// What came back from executing a plan elsewhere.

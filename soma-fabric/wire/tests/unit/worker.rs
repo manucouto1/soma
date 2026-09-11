@@ -6,8 +6,8 @@
 
 use crate::doubles::{Add, Dir, catalog};
 use somatize_core::{
-    Cached, Device, Executor, Fact, Frozen, Graph, Host, NodeId, Plan, RunError, Value, Watcher,
-    compile, distribute, node,
+    Cached, Checked, Device, Executor, Fact, Frozen, Graph, Host, NodeId, Plan, RunError, Value,
+    Watcher, compile, distribute, node,
 };
 use somatize_core::{Codec, CodecError};
 use somatize_fabric_wire::Catalog;
@@ -32,7 +32,7 @@ fn number(v: &Value) -> f64 {
 
 /// A graph built by hand, implemented from the catalog both sides know. The
 /// worker has its own copy of it: that both know who `a` is **is** the contract.
-fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
+fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for id in nodes {
         g.add_node(*id).unwrap();
@@ -46,7 +46,7 @@ fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
 }
 
 /// Sends these nodes to these hosts.
-fn on_hosts(mut graph: Graph, hosts: &[(&str, &str)]) -> Graph {
+fn on_hosts(mut graph: Graph<Checked>, hosts: &[(&str, &str)]) -> Graph<Checked> {
     for (id, host) in hosts {
         graph
             .entry_mut(&NodeId::from(*id))
@@ -56,7 +56,7 @@ fn on_hosts(mut graph: Graph, hosts: &[(&str, &str)]) -> Graph {
     graph
 }
 
-fn run(graph: &Graph, worker: &Worker, input: Value) -> Result<Value, RunError> {
+fn run(graph: &Graph<Checked>, worker: &Worker, input: Value) -> Result<Value, RunError> {
     let plan = distribute(&compile(graph).unwrap(), graph);
     Executor::new(graph)
         .reaching("worker1", worker)
@@ -588,7 +588,7 @@ fn adds(spec: &str) -> Artifact {
     Artifact::new("adds", format!("text:{spec}"), spec.as_bytes().to_vec())
 }
 
-fn run_provisioned(g: &Graph, w: &Worker, input: Value) -> Result<Value, RunError> {
+fn run_provisioned(g: &Graph<Checked>, w: &Worker, input: Value) -> Result<Value, RunError> {
     let plan = distribute(&compile(g).unwrap(), g);
     Executor::new(g).reaching("worker1", w).run(&plan, input)
 }
@@ -1154,7 +1154,7 @@ fn keeping(store: &std::path::Path) -> Command {
 /// `counts`, as both sides know it, and what is remembered of it: settled, so
 /// keeping its output is honest, and named, or there is nothing to build a key
 /// out of. All of it on the node, which is why it is one value and not two.
-fn counting() -> Graph {
+fn counting() -> Graph<Checked> {
     let mut g = Graph::new();
     g.add("counts", Arc::new(Add(1.0)), "Counts").unwrap();
     let counts = g.entry_mut(&NodeId::from("counts")).unwrap();
@@ -1164,7 +1164,7 @@ fn counting() -> Graph {
 }
 
 /// `counts`, executed over there, with a keeper here.
-fn run_counting(g: &Graph, w: &Worker) -> Value {
+fn run_counting(g: &Graph<Checked>, w: &Worker) -> Value {
     let here = Dir::new();
     let store = Local::at(here.path()).unwrap();
     let cache = Cache::over(&store);

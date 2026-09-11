@@ -7,7 +7,7 @@ use arrow_array::{Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::ArrowWriter;
 use parquet::file::properties::WriterProperties;
-use somatize_core::{Cached, Executor, Frozen, Graph, Node, NodeId, Value, compile};
+use somatize_core::{Cached, Checked, Executor, Frozen, Graph, Node, NodeId, Value, compile};
 use somatize_data::{Frame, Parquet, Span};
 use somatize_store::{Cache, Digest, Local, Meta, Store};
 use std::sync::Arc;
@@ -215,6 +215,9 @@ fn and_the_bytes_arrive_once_however_many_spans_are_asked_for() {
 /// Counts the rows it was handed, and how many times it was asked at all.
 pub struct Rows(pub AtomicUsize);
 
+// Its only field is the count of how many times it was asked.
+somatize_core::somatize!(Rows);
+
 impl Node for Rows {
     fn forward(
         &self,
@@ -231,7 +234,7 @@ impl Node for Rows {
 ///
 /// `keeping` is whether the **source**'s own output is worth keeping, which is
 /// only honest once there is a codec that can write a frame down.
-pub fn reading(source: Parquet, keeping: bool) -> (Graph, Arc<Rows>) {
+pub fn reading(source: Parquet, keeping: bool) -> (Graph<Checked>, Arc<Rows>) {
     let mut graph = Graph::new();
 
     // The version, said the way the digest of settled weights is said: the

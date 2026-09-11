@@ -140,3 +140,7 @@ impl Drop for Dir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+// Only `Add` says anything: the rest answer the same whatever you build them
+// with, because there is nothing to build them with.
+somatize_core::somatize!(Add(0), Mean, WhereIRan, Opaque, Reads, Fail, WhichDevice);

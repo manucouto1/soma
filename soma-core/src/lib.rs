@@ -50,7 +50,8 @@ pub mod prelude {
     pub use crate::{Ctx, Device, Graph, Host, IntoGraph, Node, NodeError, NodeId, Value, node};
 }
 pub use graph::{
-    CacheError, Cached, Ctx, Edge, Frozen, Graph, GraphError, Node, NodeEntry, NodeError, NodeId,
+    CacheError, Cached, Checked, Ctx, Declare, Draft, Edge, Frozen, Graph, GraphError, Node,
+    NodeEntry, NodeError, NodeId, wrote,
 };
 pub use memory::{Keeper, KeeperError, Kept, Key, Keys, Value};
 pub use placement::{Device, DeviceError, Host};

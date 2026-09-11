@@ -10,11 +10,18 @@
 //! wants something injected instead is the **channel**: [`Ctx`] is where the
 //! executor hands a node what it knows, and adding to it changes no signature.
 
-use crate::{Device, Value};
+use crate::{Device, IntoGraph, Value};
 
 /// Something a node knows how to do. `Send + Sync` because a Python `Graph` is
 /// a pyclass — which PyO3 requires to be `Send` — and it carries the catalog.
-pub trait Node: Send + Sync {
+///
+/// [`IntoGraph`] as well, so that a node nobody somatized fails **where it is
+/// declared** rather than where somebody tries to use it. Without it the
+/// failure is whichever side of a `>>` happens to be missing an operator, which
+/// names neither the node nor the fix. It costs no object safety: `into_graph`
+/// consumes `self` and is excused from the vtable by `where Self: Sized`, so
+/// `dyn Node` is exactly what it was.
+pub trait Node: IntoGraph + Send + Sync {
     /// Runs it. `input` is what arrived along the edges. It runs to the end:
     /// whatever it takes happens inside, and the engine neither counts nor
     /// bounds it.

@@ -12,6 +12,14 @@ use std::fmt;
 )]
 pub struct Digest(String);
 
+/// A digest is text that says the same thing in every process, which is what a
+/// declaration needs — it is the hash of the content and nothing else.
+impl somatize_core::Declare for Digest {
+    fn declared(&self) -> String {
+        self.0.clone()
+    }
+}
+
 impl Digest {
     /// What identifies these bytes.
     pub fn of(bytes: &[u8]) -> Self {

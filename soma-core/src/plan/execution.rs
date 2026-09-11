@@ -14,8 +14,8 @@
 //! (injected, does not).
 
 use crate::{
-    Cargo, Ctx, Device, Fact, Graph, Host, Keeper, Kept, Key, Keys, NodeEntry, NodeError, NodeId,
-    Outcome, Plan, Transport, TransportError, Value, Watcher,
+    Cargo, Checked, Ctx, Device, Fact, Graph, Host, Keeper, Kept, Key, Keys, NodeEntry, NodeError,
+    NodeId, Outcome, Plan, Transport, TransportError, Value, Watcher,
 };
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -45,7 +45,7 @@ pub const OURS: [&str; 3] = [NODE, FINGERPRINT, INPUT];
 pub struct Executor<'a> {
     /// What exists, where each one runs and what is remembered of it. All of it
     /// declared: it belongs to whoever wrote the graph, and it travels.
-    graph: &'a Graph,
+    graph: &'a Graph<Checked>,
     /// Who hashes and where what is named ends up. **Injected**, like the
     /// transports: it belongs to whoever runs, and it does not travel.
     keeper: Option<&'a dyn Keeper>,
@@ -67,7 +67,7 @@ pub struct Executor<'a> {
 
 impl<'a> Executor<'a> {
     /// An executor over this graph, with nothing injected yet.
-    pub fn new(graph: &'a Graph) -> Self {
+    pub fn new(graph: &'a Graph<Checked>) -> Self {
         Self {
             graph,
             keeper: None,

@@ -5,22 +5,22 @@
 //! graph — and `cacheable` is its own, since there is no second thing to hand it.
 
 use crate::doubles::Add;
-use somatize_core::{CacheError, Cached, Frozen, Graph, NodeEntry, NodeId, node};
+use somatize_core::{CacheError, Cached, Checked, Frozen, Graph, NodeEntry, NodeId, node};
 
 /// `a >> b >> c`, which is the shape the prefix rule is about.
-fn chain() -> Graph {
+fn chain() -> Graph<Checked> {
     (node("a", Add(1.0)) >> node("b", Add(1.0)) >> node("c", Add(1.0)))
         .checked()
         .unwrap()
 }
 
-fn said<'g>(graph: &'g Graph, id: &str) -> &'g NodeEntry {
+fn said<'g>(graph: &'g Graph<Checked>, id: &str) -> &'g NodeEntry {
     graph
         .entry(&NodeId::from(id))
         .expect("a node of this graph")
 }
 
-fn write(graph: &mut Graph, id: &str, what: impl FnOnce(&mut NodeEntry)) {
+fn write(graph: &mut Graph<Checked>, id: &str, what: impl FnOnce(&mut NodeEntry)) {
     what(
         graph
             .entry_mut(&NodeId::from(id))
@@ -30,7 +30,7 @@ fn write(graph: &mut Graph, id: &str, what: impl FnOnce(&mut NodeEntry)) {
 
 /// Everything in this graph named, and everything frozen but the ones said to
 /// be still training. With none, it is the state a legitimate cache starts from.
-fn settled_but(graph: &Graph, moving: &[&str]) -> Graph {
+fn settled_but(graph: &Graph<Checked>, moving: &[&str]) -> Graph<Checked> {
     let mut settled = graph.clone();
     let ids: Vec<NodeId> = graph.nodes().cloned().collect();
     for id in ids {
@@ -42,12 +42,12 @@ fn settled_but(graph: &Graph, moving: &[&str]) -> Graph {
     settled
 }
 
-fn settled(graph: &Graph) -> Graph {
+fn settled(graph: &Graph<Checked>) -> Graph<Checked> {
     settled_but(graph, &[])
 }
 
 /// A chain with nothing said about any node.
-fn blank() -> Graph {
+fn blank() -> Graph<Checked> {
     let mut graph = chain();
     let ids: Vec<NodeId> = graph.nodes().cloned().collect();
     for id in ids {

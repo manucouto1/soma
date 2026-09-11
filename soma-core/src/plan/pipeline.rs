@@ -37,7 +37,7 @@
 //! wraps what runs elsewhere in [`Plan::Remote`]. Two steps because a
 //! [`Device`](crate::Device) is inert for the traversal and a [`Host`] is not.
 
-use crate::{Graph, Host, NodeId};
+use crate::{Checked, Graph, Host, NodeId};
 use std::fmt;
 
 /// How a graph is walked.
@@ -74,7 +74,7 @@ pub enum Plan {
 
 /// Decides how this graph is walked. What each node *is* only gets consulted to
 /// check that it has an implementation at all: the shape does not depend on it.
-pub fn compile(graph: &Graph) -> Result<Plan, CompileError> {
+pub fn compile(graph: &Graph<Checked>) -> Result<Plan, CompileError> {
     if graph.is_empty() {
         return Ok(Plan::Empty);
     }
@@ -171,7 +171,7 @@ impl<'p> Iterator for Destinations<'p> {
 /// Wraps the slices that run on another host in [`Plan::Remote`], grouping as
 /// much as it can and descending only where a slice is spread across places.
 /// Idempotent; a plan with no hosts comes out unchanged.
-pub fn distribute(plan: &Plan, graph: &Graph) -> Plan {
+pub fn distribute(plan: &Plan, graph: &Graph<Checked>) -> Plan {
     if graph.is_local() {
         return plan.clone();
     }
@@ -188,7 +188,7 @@ enum Where {
     Mixed,
 }
 
-fn wrap(plan: &Plan, graph: &Graph) -> Plan {
+fn wrap(plan: &Plan, graph: &Graph<Checked>) -> Plan {
     if matches!(plan, Plan::Remote { .. }) {
         return plan.clone();
     }
@@ -210,7 +210,7 @@ fn wrap(plan: &Plan, graph: &Graph) -> Plan {
 
 /// The steps of a sequence, merging **consecutive** runs bound for the same
 /// host — consecutive only, because the order is the topological one.
-fn runs(plans: &[Plan], graph: &Graph) -> Vec<Plan> {
+fn runs(plans: &[Plan], graph: &Graph<Checked>) -> Vec<Plan> {
     let mut out: Vec<Plan> = Vec::new();
     let mut run: Vec<Plan> = Vec::new();
     let mut destination: Option<Host> = None;
@@ -252,7 +252,7 @@ fn close(out: &mut Vec<Plan>, run: &mut Vec<Plan>, destination: Option<Host>) {
 }
 
 /// Whether the whole plan lands in the same place. `None` means "here".
-fn uniform(plan: &Plan, graph: &Graph) -> Where {
+fn uniform(plan: &Plan, graph: &Graph<Checked>) -> Where {
     let places: Vec<Option<Host>> = plan
         .destinations()
         .map(|destination| match destination {
@@ -270,7 +270,7 @@ fn uniform(plan: &Plan, graph: &Graph) -> Where {
 /// The shape of a subset of nodes, in topological order. The subset is always
 /// closed under paths, which is why reachability inside the subgraph coincides
 /// with reachability in the whole graph.
-fn decompose<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Plan {
+fn decompose<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Plan {
     match nodes {
         [] => Plan::Empty,
         [only] => step(graph, only),
@@ -299,7 +299,7 @@ fn decompose<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Plan {
 
 /// A lone step, with where its input comes from — the whole graph's
 /// predecessors, not the subset's.
-fn step(graph: &Graph, node: &NodeId) -> Plan {
+fn step(graph: &Graph<Checked>, node: &NodeId) -> Plan {
     Plan::Execute {
         node: node.clone(),
         from: graph.predecessors(node).cloned().collect(),
@@ -308,7 +308,7 @@ fn step(graph: &Graph, node: &NodeId) -> Plan {
 
 /// The connected components — ignoring direction — of the subgraph, each
 /// keeping the input's topological order and ordered by their first node.
-fn components<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>> {
+fn components<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>> {
     let mut unassigned: Vec<bool> = vec![true; nodes.len()];
     let mut out = Vec::new();
 
@@ -337,18 +337,18 @@ fn components<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>
 }
 
 /// Whether there is an edge between the two, in either direction.
-fn adjacent(graph: &Graph, a: &NodeId, b: &NodeId) -> bool {
+fn adjacent(graph: &Graph<Checked>, a: &NodeId, b: &NodeId) -> bool {
     graph.successors(a).any(|s| s == b) || graph.successors(b).any(|s| s == a)
 }
 
 /// Where the sequence splits: the smallest series cut, if there is one.
-fn series_cut(graph: &Graph, nodes: &[&NodeId]) -> Option<usize> {
+fn series_cut(graph: &Graph<Checked>, nodes: &[&NodeId]) -> Option<usize> {
     (1..nodes.len()).find(|cut| is_series_cut(graph, &nodes[..*cut], &nodes[*cut..]))
 }
 
 /// Whether `before >> after` is exactly what lies between the two: nothing
 /// crosses outside the ends, and every sink reaches every source.
-fn is_series_cut(graph: &Graph, before: &[&NodeId], after: &[&NodeId]) -> bool {
+fn is_series_cut(graph: &Graph<Checked>, before: &[&NodeId], after: &[&NodeId]) -> bool {
     let sinks: Vec<&NodeId> = before
         .iter()
         .copied()

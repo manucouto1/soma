@@ -4,7 +4,9 @@
 //! you do not need a worker to find out. What does need testing here and nowhere
 //! else is what **does not** cross.
 
-use somatize_core::{Cached, Device, Frozen, Graph, Host, Key, Keys, NodeId, Outcome, Plan, Value};
+use somatize_core::{
+    Cached, Checked, Device, Frozen, Graph, Host, Key, Keys, NodeId, Outcome, Plan, Value,
+};
 use somatize_fabric_wire::{Answer, Label, MessageError, Request};
 use std::sync::Arc;
 
@@ -19,7 +21,7 @@ fn work(input: Value) -> Request {
 }
 
 /// A graph of loose nodes with an implementation each, to say things about.
-fn loose(ids: &[&str]) -> Graph {
+fn loose(ids: &[&str]) -> Graph<Checked> {
     let mut graph = Graph::new();
     for id in ids {
         graph
@@ -29,7 +31,7 @@ fn loose(ids: &[&str]) -> Graph {
     graph
 }
 
-fn write(graph: &mut Graph, id: &str, what: impl FnOnce(&mut somatize_core::NodeEntry)) {
+fn write(graph: &mut Graph<Checked>, id: &str, what: impl FnOnce(&mut somatize_core::NodeEntry)) {
     what(
         graph
             .entry_mut(&NodeId::from(id))

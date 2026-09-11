@@ -6,20 +6,20 @@
 //! counterexamples that decided the shape.
 
 use crate::doubles::Add;
-use somatize_core::{Device, Graph, Host, NodeId, compile, node};
+use somatize_core::{Checked, Device, Graph, Host, NodeId, compile, node};
 
 /// What was said about one node, for the assertions that read like the old
 /// `placement.of(&id)` did.
-fn device_of<'g>(graph: &'g Graph, id: &str) -> Option<&'g Device> {
+fn device_of<'g>(graph: &'g Graph<Checked>, id: &str) -> Option<&'g Device> {
     graph.entry(&NodeId::from(id))?.device.as_ref()
 }
 
-fn host_of<'g>(graph: &'g Graph, id: &str) -> Option<&'g Host> {
+fn host_of<'g>(graph: &'g Graph<Checked>, id: &str) -> Option<&'g Host> {
     graph.entry(&NodeId::from(id))?.host.as_ref()
 }
 
 /// A graph of loose nodes, for the questions that are about the places alone.
-fn loose(ids: &[&str]) -> Graph {
+fn loose(ids: &[&str]) -> Graph<Checked> {
     let mut graph = Graph::new();
     for id in ids {
         graph.add_node(*id).unwrap();
@@ -27,7 +27,7 @@ fn loose(ids: &[&str]) -> Graph {
     graph
 }
 
-fn place(graph: &mut Graph, id: &str, device: Device) -> Option<Device> {
+fn place(graph: &mut Graph<Checked>, id: &str, device: Device) -> Option<Device> {
     graph
         .entry_mut(&NodeId::from(id))
         .expect("a node of this graph")
@@ -35,7 +35,7 @@ fn place(graph: &mut Graph, id: &str, device: Device) -> Option<Device> {
         .replace(device)
 }
 
-fn place_at(graph: &mut Graph, id: &str, host: Host) -> Option<Host> {
+fn place_at(graph: &mut Graph<Checked>, id: &str, host: Host) -> Option<Host> {
     graph
         .entry_mut(&NodeId::from(id))
         .expect("a node of this graph")

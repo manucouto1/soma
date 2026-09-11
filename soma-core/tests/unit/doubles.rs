@@ -2,8 +2,8 @@
 //! what tells them apart is what they answer.
 
 use somatize_core::{
-    Cargo, Ctx, Device, Fact, Graph, Keeper, KeeperError, Kept, Key, Keys, Node, NodeError, NodeId,
-    Outcome, Plan, Transport, TransportError, Value, Watcher,
+    Cargo, Checked, Ctx, Device, Fact, Graph, Keeper, KeeperError, Kept, Key, Keys, Node,
+    NodeError, NodeId, Outcome, Plan, Transport, TransportError, Value, Watcher,
 };
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
@@ -254,7 +254,7 @@ pub struct Trip {
     pub keys: Vec<(NodeId, Keys)>,
     /// The slice as a real worker would be handed it: only this plan's nodes,
     /// and `detached`, since a host has already done its deciding.
-    pub slice: Graph,
+    pub slice: Graph<Checked>,
 }
 
 impl Mirror {
@@ -507,4 +507,22 @@ impl Watcher for Told {
 
 // The DSL over the doubles, which is how a user writes a graph: one line, and
 // `>>` and `|` work on the bare types.
-somatize_core::somatize!(Add, Mean, Immediate);
+//
+// What each one declares is what tells it apart from another of its class, not
+// what it happens to hold: the journals, ledgers and meeting points are shared
+// fixtures every copy points at, and a node that counts has no business putting
+// its count in a key.
+somatize_core::somatize!(
+    Add(0),
+    Witness(0),
+    Ubiquitous(0),
+    Rendezvous { how_many, fails },
+    Anything,
+    EachOne,
+    Fail,
+    Immediate,
+    Mean,
+    Miscounts,
+    Opaquely,
+    Panics,
+);

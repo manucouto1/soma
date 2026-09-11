@@ -2,13 +2,15 @@
 //! arrives when it is over, a fact when it happens.
 
 use crate::doubles::{Add, Cable, EachOne, Fail, Journal, Mirror, Notebook, Told, Witness};
-use somatize_core::{Executor, Fact, Graph, Host, NodeId, Plan, Value, compile, distribute, node};
+use somatize_core::{
+    Checked, Executor, Fact, Graph, Host, NodeId, Plan, Value, compile, distribute, node,
+};
 use std::sync::Arc;
 
 /// A chain of `Add`s. One graph: what used to be a second catalog "over there"
 /// travels inside it now, and the double that plays the far side reads it from
 /// the slice it is handed.
-fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
+fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, how_much) in nodes {
         g.add(*id, Arc::new(Add(*how_much)), "Add").unwrap();
@@ -20,7 +22,7 @@ fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
 }
 
 /// Sends these nodes to `there`.
-fn away(mut g: Graph, ids: &[&str]) -> Graph {
+fn away(mut g: Graph<Checked>, ids: &[&str]) -> Graph<Checked> {
     for id in ids {
         g.entry_mut(&NodeId::from(*id))
             .expect("a node of this graph")

@@ -56,7 +56,7 @@
 
 use crate::{Label, Outcome};
 use serde::{Deserialize, Serialize};
-use somatize_core::{Fact, Graph, Keys, NodeId, Plan, Value};
+use somatize_core::{Checked, Fact, Graph, Keys, NodeId, Plan, Value};
 use std::fmt;
 
 /// What the client says.
@@ -96,8 +96,10 @@ pub enum Request {
         /// produces and the chain of keys does not stop at the wire.
         keys: Vec<(NodeId, Keys)>,
         /// The slice's nodes, whole: everything about each except what executes
-        /// it, which the far side has its own of.
-        slice: Graph,
+        /// it, which the far side has its own of. Already checked — it was cut
+        /// from a graph that had to be, and what carries an error does not
+        /// serialize.
+        slice: Graph<Checked>,
     },
 }
 
@@ -204,7 +206,7 @@ enum Sending<'a> {
         input: &'a Value,
         known: &'a [(NodeId, Value)],
         keys: &'a [(NodeId, Keys)],
-        slice: &'a Graph,
+        slice: &'a Graph<Checked>,
     },
 }
 
@@ -223,7 +225,7 @@ enum Received {
         input: Value,
         known: Vec<(NodeId, Value)>,
         keys: Vec<(NodeId, Keys)>,
-        slice: Graph,
+        slice: Graph<Checked>,
     },
 }
 

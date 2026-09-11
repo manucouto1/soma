@@ -2,6 +2,7 @@
 //! purpose: another crate, so it can only lean on the public API.
 
 mod build;
+mod declare;
 mod device;
 mod doubles;
 mod execution;

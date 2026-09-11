@@ -6,13 +6,14 @@
 
 use crate::doubles::Add;
 use somatize_core::{
-    CompileError, Destination, Device, Graph, Host, NodeId, Plan, compile, distribute, node,
+    Checked, CompileError, Destination, Device, Graph, Host, NodeId, Plan, compile, distribute,
+    node,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A graph with these nodes and these edges, all with an implementation.
-fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
+fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for id in nodes {
         g.add(*id, Arc::new(Add(1.0)), "Add").unwrap();
@@ -23,7 +24,7 @@ fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
     g
 }
 
-fn with_filters(ids: &[&str]) -> Graph {
+fn with_filters(ids: &[&str]) -> Graph<Checked> {
     graph_with(ids, &[])
 }
 
@@ -32,7 +33,7 @@ fn with_filters(ids: &[&str]) -> Graph {
 /// `distribute` reads one thing off a graph — where each node it is about was
 /// sent — so a graph of exactly these ids says exactly what the old bare map
 /// said, down to how it answers about an id it does not know: nowhere.
-fn placed(hosts: &[(&str, &str)]) -> Graph {
+fn placed(hosts: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, host) in hosts {
         g.add_node(*id).unwrap();

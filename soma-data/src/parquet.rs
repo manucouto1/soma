@@ -112,6 +112,8 @@ impl Parquet {
     }
 }
 
+somatize_core::somatize!(Parquet { name, version });
+
 impl Node for Parquet {
     /// A span in, a [`Frame`] out.
     fn forward(&self, input: &Value, _ctx: &Ctx<'_>) -> Result<Value, NodeError> {

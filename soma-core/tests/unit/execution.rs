@@ -5,8 +5,8 @@ use crate::doubles::{
     Miscounts, Notebook, Opaquely, Panics, Rendezvous, Told, Ubiquitous, Witness,
 };
 use somatize_core::{
-    Cached, Ctx, Device, Executor, Frozen, Graph, Host, Key, Keys, Node, NodeError, NodeId,
-    Outcome, Plan, RunError, Value, compile, distribute, node,
+    Cached, Checked, Ctx, Device, Executor, Frozen, Graph, Host, Key, Keys, Node, NodeError,
+    NodeId, Outcome, Plan, RunError, Value, compile, distribute, node,
 };
 use std::sync::Arc;
 
@@ -123,6 +123,9 @@ fn what_a_node_kept_is_still_there_the_next_time_the_graph_runs() {
     // without memory is the only kind there is — and now that a node runs to the
     // end on its own, whatever it keeps is entirely its own business.
     struct Counts(std::sync::Mutex<f64>);
+    // Nothing declared: what it holds is the count, and a count that goes into
+    // a key is the bug CU27 paid for.
+    somatize_core::somatize!(Counts);
     impl Node for Counts {
         fn forward(&self, _input: &Value, _ctx: &Ctx<'_>) -> Result<Value, NodeError> {
             let mut times = self.0.lock().expect("nobody poisons this mutex");
@@ -446,7 +449,7 @@ fn a_graph_that_is_not_series_parallel_still_executes_correctly() {
 }
 
 /// A graph of witnesses that note where they were told to run.
-fn witnesses(ids: &[&'static str], ledger: &Arc<Ledger>) -> Graph {
+fn witnesses(ids: &[&'static str], ledger: &Arc<Ledger>) -> Graph<Checked> {
     let mut g = Graph::new();
     for id in ids {
         g.add(*id, Arc::new(Ubiquitous(id, ledger.clone())), "Ubiquitous")
@@ -610,7 +613,7 @@ fn what_runs_away_still_counts_as_a_leaf() {
 /// A chain of `Add`s. It used to be built twice — one catalog for here, one for
 /// "there" — and there is one graph now: what the far side needs travels inside
 /// the slice, and the double that plays it reads it from there.
-fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
+fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, how_much) in nodes {
         g.add(*id, Arc::new(Add(*how_much)), "Add").unwrap();
@@ -622,7 +625,7 @@ fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
 }
 
 /// Sends these nodes to `there`.
-fn away(mut g: Graph, ids: &[&str]) -> Graph {
+fn away(mut g: Graph<Checked>, ids: &[&str]) -> Graph<Checked> {
     for id in ids {
         g.entry_mut(&NodeId::from(*id))
             .expect("a node of this graph")
@@ -929,7 +932,7 @@ fn an_outcome_leaves_behind_what_cannot_travel_and_keeps_what_it_answers_with() 
 }
 
 /// A graph of one node that writes itself down when it runs.
-fn watched(who: &'static str) -> (Graph, Arc<Journal>) {
+fn watched(who: &'static str) -> (Graph<Checked>, Arc<Journal>) {
     let journal = Journal::new();
     let graph = node(who, Witness(who, journal.clone()))
         .frozen()
@@ -1267,7 +1270,7 @@ fn what_is_remembered_travels_with_nobody_here_to_keep_anything() {
 
 /// A one-node graph whose node maps, cached, with a journal of what it was made
 /// to look at.
-fn mapping() -> (Graph, Arc<Journal>) {
+fn mapping() -> (Graph<Checked>, Arc<Journal>) {
     let journal = Journal::new();
     let graph = node("embed", EachOne(journal.clone()))
         .frozen()
@@ -1453,7 +1456,7 @@ fn what_reads_a_mapped_node_is_named_after_the_whole_list() {
 }
 
 /// An encoder under a head, both settled and only the head kept.
-fn under_a_kept_head() -> (Arc<Journal>, Graph) {
+fn under_a_kept_head() -> (Arc<Journal>, Graph<Checked>) {
     let journal = Journal::new();
     let g = (node("encoder", Witness("encoder", journal.clone())).frozen()
         >> node("head", Witness("head", journal.clone()))
@@ -1633,7 +1636,7 @@ fn and_a_slice_nobody_needs_is_not_sent_at_all() {
 }
 
 /// A chain of three, all named by `somatize`, the middle one kept.
-fn a_chain_kept_in_the_middle(salt: Option<&str>) -> Graph {
+fn a_chain_kept_in_the_middle(salt: Option<&str>) -> Graph<Checked> {
     let mut g = (node("a", Add(1.0)) >> node("b", Add(10.0)) >> node("c", Add(100.0)))
         .checked()
         .unwrap();
@@ -1693,7 +1696,7 @@ fn a_changed_recipe_renames_what_is_under_it_and_nothing_above() {
     let salted = a_chain_kept_in_the_middle(Some("a100-fp16"));
     let plan = compile(&plain).unwrap();
     let notebook = Notebook::new();
-    let names = |g: &Graph| {
+    let names = |g: &Graph<Checked>| {
         Executor::new(g)
             .keeping(&notebook)
             .foreseen(&plan, &Value::number(0.0))
@@ -1754,7 +1757,7 @@ fn what_a_node_was_built_with_is_in_its_name() {
     let g = a_chain_kept_in_the_middle(None);
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
-    let names = |g: &Graph| {
+    let names = |g: &Graph<Checked>| {
         Executor::new(g)
             .keeping(&notebook)
             .foreseen(&plan, &Value::number(0.0))

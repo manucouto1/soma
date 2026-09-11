@@ -64,6 +64,12 @@ impl PyNode {
     }
 }
 
+// This never stands in a Rust expression — it wraps an object that came from
+// Python, and what it was built with is said by `declared_as` on the way in.
+// The impl is here because `Node` asks for it, which is what makes forgetting
+// it impossible for everybody who does write Rust.
+somatize_core::somatize!(PyNode);
+
 impl Node for PyNode {
     fn forward(&self, input: &Value, ctx: &Ctx<'_>) -> Result<Value, NodeError> {
         Python::with_gil(|py| {

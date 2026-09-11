@@ -249,6 +249,23 @@ impl Node for Slow {
     }
 }
 
+// `Counts` and `Times` hold tallies, which move while the graph runs; the rest
+// answer the same however they were built.
+somatize_core::somatize!(
+    Add(0),
+    Counts,
+    Fail,
+    Mean,
+    Opaque,
+    Reads,
+    Rendezvous,
+    Slow,
+    Times,
+    Unwritable,
+    WhereIRan,
+    WhichDevice,
+);
+
 fn catalog() -> Catalog {
     let mut catalog = Catalog::new();
     for id in ["a", "b", "c", "d", "left", "right"] {

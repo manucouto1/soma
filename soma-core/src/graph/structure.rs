@@ -11,7 +11,18 @@ use super::entry::NodeEntry;
 use crate::{Device, Host, Node, NodeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
+
+/// A graph still being written, which may be carrying an error.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Draft;
+
+/// A graph that answered [`Graph::checked`]: its invariant holds, so it can be
+/// compiled and run. The only way to one is through that call, which is what
+/// keeps a broken expression from being executed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Checked;
 
 /// A directed connection between two nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,24 +37,30 @@ pub struct Edge {
 ///
 /// The invariant — unique ids, edges between nodes that exist, no cycles — is
 /// upheld as it is built, so `topological_sort` cannot fail.
-#[derive(Default, Clone)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(from = "Vec<NodeEntry>", into = "Vec<NodeEntry>")
+    serde(from = "Vec<NodeEntry>", into = "Vec<NodeEntry>", bound = "")
 )]
-pub struct Graph {
+pub struct Graph<S = Draft> {
     entries: Vec<NodeEntry>,
     by_id: HashMap<NodeId, usize>,
     /// The first thing that went wrong, carried instead of returned because `>>`
     /// is an operator and cannot answer a `Result`.
     broken: Option<GraphError>,
+    state: PhantomData<S>,
 }
 
-impl Graph {
-    /// An empty graph.
-    pub fn new() -> Self {
-        Self::default()
+/// Writing one by expression, where the error has nowhere to go until the end:
+/// `>>` is an operator and cannot answer a `Result`, so it is carried and what
+/// comes out is a draft until [`checked`](Graph::checked) reads it.
+impl Graph<Draft> {
+    /// One node, named after its type, saying what it was built with. What
+    /// [`somatize!`](crate::somatize) calls when it was given the fields.
+    pub fn declaring<N: Node + 'static>(implementation: N, declaration: String) -> Graph<Draft> {
+        let mut graph = Graph::of(implementation);
+        graph.entries[0].declaration = Some(declaration);
+        graph
     }
 
     /// One node, named after its type. The start of every expression.
@@ -61,31 +78,70 @@ impl Graph {
         graph
     }
 
-    /// Adds a node, unless the id is taken. For a topology built in a loop or
-    /// arriving from outside.
-    pub fn add_node(&mut self, id: impl Into<NodeId>) -> Result<&NodeId, GraphError> {
-        let id = id.into();
-        if self.contains(&id) {
-            return Err(GraphError::DuplicateNode(id));
+    /// This graph, or the first thing that went wrong building it. The only way
+    /// to one you can run, which is what keeps a broken expression out.
+    pub fn checked(self) -> Result<Graph<Checked>, GraphError> {
+        match self.broken {
+            Some(why) => Err(why),
+            None => Ok(Graph {
+                entries: self.entries,
+                by_id: self.by_id,
+                broken: None,
+                state: PhantomData,
+            }),
         }
-        let at = self.push(id, None, true);
-        Ok(&self.entries[at].id)
     }
 
-    /// Adds a node with what implements it.
-    pub fn add(
-        &mut self,
-        id: impl Into<NodeId>,
-        implementation: Arc<dyn Node>,
-        identity: impl Into<String>,
-    ) -> Result<&NodeId, GraphError> {
-        let id = id.into();
-        if self.contains(&id) {
-            return Err(GraphError::DuplicateNode(id));
+    /// `a >> b`: everything leaving `a` enters everything starting `b`. Where
+    /// each side begins and ends is derived from its roots and leaves.
+    pub fn series(mut self, other: Graph) -> Graph {
+        let sinks: Vec<usize> = self.open(|e| e.outputs.is_empty());
+        let base = self.absorb(other);
+        let sources: Vec<usize> = (base..self.entries.len())
+            .filter(|at| self.entries[*at].inputs.is_empty())
+            .collect();
+        for from in sinks {
+            for &to in &sources {
+                if self.broken.is_none() && !self.entries[from].outputs.contains(&to) {
+                    self.join(from, to);
+                }
+            }
         }
-        let at = self.push(id, Some(identity.into()), true);
-        self.entries[at].implementation = Some(implementation);
-        Ok(&self.entries[at].id)
+        self
+    }
+
+    /// `a | b`: two branches that do not touch. Whatever comes in reaches both,
+    /// and whatever leaves either one leaves here.
+    pub fn parallel(mut self, other: Graph) -> Graph {
+        self.absorb(other);
+        self
+    }
+
+    /// Renames this node. On a piece of more than one there is nothing it could
+    /// mean, so it is refused rather than ignored.
+    pub fn named(mut self, id: impl Into<NodeId>) -> Graph {
+        match self.entries.len() {
+            1 => {
+                let fresh = id.into();
+                self.by_id.clear();
+                self.by_id.insert(fresh.clone(), 0);
+                self.entries[0].id = fresh;
+                self.entries[0].given = true;
+            }
+            _ => self.break_with(GraphError::NamedAPiece(self.entries.len())),
+        }
+        self
+    }
+}
+
+/// Reading one, saying things about its nodes, and adding to it **by call** —
+/// `add_node` and `add_edge` answer a `Result` where the mistake is made, so
+/// they defer nothing and a checked graph stays checked.
+impl<S> Graph<S> {
+    /// An empty graph, in whatever state the use of it calls for: empty is
+    /// valid either way, so building by call never has to name the state.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Connects two nodes that exist, unless the edge is already there or would
@@ -119,6 +175,33 @@ impl Graph {
         }
         self.join(from, to);
         Ok(())
+    }
+
+    /// Adds a node with what implements it.
+    pub fn add(
+        &mut self,
+        id: impl Into<NodeId>,
+        implementation: Arc<dyn Node>,
+        identity: impl Into<String>,
+    ) -> Result<&NodeId, GraphError> {
+        let id = id.into();
+        if self.contains(&id) {
+            return Err(GraphError::DuplicateNode(id));
+        }
+        let at = self.push(id, Some(identity.into()), true);
+        self.entries[at].implementation = Some(implementation);
+        Ok(&self.entries[at].id)
+    }
+
+    /// Adds a node, unless the id is taken. For a topology built in a loop or
+    /// arriving from outside.
+    pub fn add_node(&mut self, id: impl Into<NodeId>) -> Result<&NodeId, GraphError> {
+        let id = id.into();
+        if self.contains(&id) {
+            return Err(GraphError::DuplicateNode(id));
+        }
+        let at = self.push(id, None, true);
+        Ok(&self.entries[at].id)
     }
 
     /// How many nodes there are.
@@ -236,7 +319,7 @@ impl Graph {
     /// Just these nodes, with the edges between them, as a graph: what a slice
     /// of plan takes to another machine. Copies whole entries, so there is no
     /// list of facts to project a part of. Ids naming no node here are skipped.
-    pub fn slice<'a>(&self, ids: impl IntoIterator<Item = &'a NodeId>) -> Graph {
+    pub fn slice<'a>(&self, ids: impl IntoIterator<Item = &'a NodeId>) -> Graph<S> {
         let mut taken: Vec<usize> = ids
             .into_iter()
             .filter_map(|id| self.by_id.get(id).copied())
@@ -244,7 +327,9 @@ impl Graph {
         taken.sort_unstable();
         taken.dedup();
 
-        let mut cut = Graph::new();
+        // A cut of a checked graph is checked: a subgraph of a DAG has no cycles,
+        // and the ids it keeps were already unique.
+        let mut cut = Graph::<S>::default();
         for &at in &taken {
             let mut entry = self.entries[at].clone();
             entry.inputs = shifted(&entry.inputs, &taken);
@@ -255,9 +340,24 @@ impl Graph {
         cut
     }
 
+    /// The same graph as a draft, **error and all**.
+    ///
+    /// What a checked graph becomes when it goes back into an expression, since
+    /// fusing can collide two asked-for names. Not a trip through
+    /// `Vec<NodeEntry>`: that is serde's conversion, and it drops what is
+    /// carried beside the entries.
+    pub fn drafted(self) -> Graph<Draft> {
+        Graph {
+            entries: self.entries,
+            by_id: self.by_id,
+            broken: self.broken,
+            state: PhantomData,
+        }
+    }
+
     /// The same graph with no host on any node: this slice arrived where it was
     /// going. Left in, the far side would read its own work as somebody else's.
-    pub fn detached(mut self) -> Graph {
+    pub fn detached(mut self) -> Graph<S> {
         for entry in &mut self.entries {
             entry.host = None;
         }
@@ -308,64 +408,20 @@ impl Graph {
                         nameless: up.id.clone(),
                     });
                 }
+                if up.declaration.is_none() {
+                    return Err(CacheError::Undeclared {
+                        cached: entry.id.clone(),
+                        undeclared: up.id.clone(),
+                    });
+                }
             }
         }
         Ok(())
     }
 
-    /// This graph, or the first thing that went wrong building it. The only way
-    /// to one you can run, which is what keeps a broken expression out.
-    pub fn checked(self) -> Result<Graph, GraphError> {
-        match self.broken {
-            Some(why) => Err(why),
-            None => Ok(self),
-        }
-    }
-
-    /// `a >> b`: everything leaving `a` enters everything starting `b`. Where
-    /// each side begins and ends is derived from its roots and leaves.
-    pub fn series(mut self, other: Graph) -> Graph {
-        let sinks: Vec<usize> = self.open(|e| e.outputs.is_empty());
-        let base = self.absorb(other);
-        let sources: Vec<usize> = (base..self.entries.len())
-            .filter(|at| self.entries[*at].inputs.is_empty())
-            .collect();
-        for from in sinks {
-            for &to in &sources {
-                if self.broken.is_none() && !self.entries[from].outputs.contains(&to) {
-                    self.join(from, to);
-                }
-            }
-        }
-        self
-    }
-
-    /// `a | b`: two branches that do not touch. Whatever comes in reaches both,
-    /// and whatever leaves either one leaves here.
-    pub fn parallel(mut self, other: Graph) -> Graph {
-        self.absorb(other);
-        self
-    }
-
-    /// Renames this node. On a piece of more than one there is nothing it could
-    /// mean, so it is refused rather than ignored.
-    pub fn named(mut self, id: impl Into<NodeId>) -> Graph {
-        match self.entries.len() {
-            1 => {
-                let fresh = id.into();
-                self.by_id.clear();
-                self.by_id.insert(fresh.clone(), 0);
-                self.entries[0].id = fresh;
-                self.entries[0].given = true;
-            }
-            _ => self.break_with(GraphError::NamedAPiece(self.entries.len())),
-        }
-        self
-    }
-
     /// This whole piece on one device. The innermost one wins:
     /// `(a.on(Cuda(0)) >> b).on(Cuda(1))` leaves `a` on 0 and `b` on 1.
-    pub fn on(self, device: Device) -> Graph {
+    pub fn on(self, device: Device) -> Graph<S> {
         self.fill(|e| {
             e.device.get_or_insert_with(|| device.clone());
         })
@@ -373,7 +429,7 @@ impl Graph {
 
     /// This whole piece in one process, likewise, and **independent** of the
     /// device: the two can be written in any order.
-    pub fn at(self, host: impl Into<Host>) -> Graph {
+    pub fn at(self, host: impl Into<Host>) -> Graph<S> {
         let host = host.into();
         self.fill(|e| {
             e.host.get_or_insert_with(|| host.clone());
@@ -381,7 +437,7 @@ impl Graph {
     }
 
     /// This whole piece settled: its state does not change while the graph runs.
-    pub fn frozen(self) -> Graph {
+    pub fn frozen(self) -> Graph<S> {
         self.fill(|e| {
             e.frozen.get_or_insert_with(Default::default);
         })
@@ -389,7 +445,7 @@ impl Graph {
 
     /// This whole piece worth keeping: what each node produces is looked up
     /// before being computed and kept after.
-    pub fn cached(self) -> Graph {
+    pub fn cached(self) -> Graph<S> {
         self.fill(|e| {
             e.cached.get_or_insert_with(Default::default);
         })
@@ -397,7 +453,7 @@ impl Graph {
 
     /// This whole piece maps over the items of its input: a list in, a list as
     /// long out. What gives a cache the grain of an **item**.
-    pub fn mapped(self) -> Graph {
+    pub fn mapped(self) -> Graph<S> {
         self.fill(|e| e.mapped = true)
     }
 
@@ -467,7 +523,7 @@ impl Graph {
         }
     }
 
-    fn fill(mut self, mut what: impl FnMut(&mut NodeEntry)) -> Graph {
+    fn fill(mut self, mut what: impl FnMut(&mut NodeEntry)) -> Graph<S> {
         for entry in &mut self.entries {
             what(entry);
         }
@@ -541,15 +597,39 @@ impl Graph {
 }
 
 /// Everything but the implementations, which have no equality.
-impl PartialEq for Graph {
+/// By hand, all three, because `derive` would ask `S` for `Clone`, `Default`
+/// and `PartialEq` — and `S` is only ever a marker behind a `PhantomData`.
+impl<S> Clone for Graph<S> {
+    fn clone(&self) -> Self {
+        Graph {
+            entries: self.entries.clone(),
+            by_id: self.by_id.clone(),
+            broken: self.broken.clone(),
+            state: PhantomData,
+        }
+    }
+}
+
+impl<S> Default for Graph<S> {
+    fn default() -> Self {
+        Graph {
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            broken: None,
+            state: PhantomData,
+        }
+    }
+}
+
+impl<S> PartialEq for Graph<S> {
     fn eq(&self, other: &Self) -> bool {
         self.entries == other.entries && self.broken == other.broken
     }
 }
 
-impl Eq for Graph {}
+impl<S> Eq for Graph<S> {}
 
-impl fmt::Debug for Graph {
+impl<S> fmt::Debug for Graph<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Graph")
             .field("entries", &self.entries)
@@ -560,7 +640,7 @@ impl fmt::Debug for Graph {
 
 /// What travels is the entries; the index is rebuilt, and a graph that travels
 /// has already been checked.
-impl From<Vec<NodeEntry>> for Graph {
+impl<S> From<Vec<NodeEntry>> for Graph<S> {
     fn from(entries: Vec<NodeEntry>) -> Self {
         let by_id = entries
             .iter()
@@ -571,12 +651,13 @@ impl From<Vec<NodeEntry>> for Graph {
             entries,
             by_id,
             broken: None,
+            state: PhantomData,
         }
     }
 }
 
-impl From<Graph> for Vec<NodeEntry> {
-    fn from(graph: Graph) -> Self {
+impl<S> From<Graph<S>> for Vec<NodeEntry> {
+    fn from(graph: Graph<S>) -> Self {
         graph.entries
     }
 }
@@ -669,6 +750,14 @@ pub enum CacheError {
         /// The one nobody said what it is.
         nameless: NodeId,
     },
+    /// Something a cached node depends on never said what it was built with, so
+    /// two of its class would share a key.
+    Undeclared {
+        /// The one that says to keep its output.
+        cached: NodeId,
+        /// The one nobody said what it was built with.
+        undeclared: NodeId,
+    },
 }
 
 impl fmt::Display for CacheError {
@@ -694,6 +783,19 @@ impl fmt::Display for CacheError {
                 f,
                 "`{cached}` keeps its output and nobody said what implements `{nameless}`, \
                  which it reads: a chain of keys with a hole in it reaches nothing below"
+            ),
+            Self::Undeclared { cached, undeclared } if cached == undeclared => write!(
+                f,
+                "`{cached}` keeps its output and nobody said what it was built with, so \
+                 two of its class would share a key and the second would be handed the \
+                 first one's value: say `somatize!({undeclared} {{ .. }})` with the fields \
+                 that tell them apart, or with none if there are none"
+            ),
+            Self::Undeclared { cached, undeclared } => write!(
+                f,
+                "`{cached}` keeps its output and nobody said what `{undeclared}`, which it \
+                 reads, was built with: two of that class would share a key, and what is \
+                 kept below them would be the wrong value"
             ),
         }
     }
