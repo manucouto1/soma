@@ -100,6 +100,11 @@ impl NodeEntry {
         self.inputs.len()
     }
 
+    /// Whether what it produces was said to be worth keeping.
+    pub fn is_cached(&self) -> bool {
+        self.cached.is_some()
+    }
+
     /// The digest of the state it is frozen at, if it is frozen and has one.
     pub fn state(&self) -> Option<&str> {
         self.frozen.as_ref()?.state.as_deref()

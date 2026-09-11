@@ -26,7 +26,7 @@ use pyo3::types::{PyDict, PyTuple};
 // `--no-default-features`, which is what that build exists to prove.
 use somatize_core::{
     CacheError, Checked, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host,
-    Keys, NodeEntry, NodeId, Packing, Plan, RunError,
+    Keys, NodeEntry, NodeId, Packing, Plan, Recipe, RunError,
 };
 use somatize_store::Cache;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -325,12 +325,12 @@ impl PyGraph {
         let kept = store::opened(store)?;
         let cache = kept.as_ref().map(|kept| Cache::over(&**kept));
         let packing = cache.as_ref().map(|cache| Packing::over(cache, &Codecs));
-        let mut executor = Executor::new(&self.graph);
-        if let Some(packing) = &packing {
-            executor = executor.keeping(packing);
-        }
-
-        let (named, unneeded) = executor.foreseen(&plan, &start);
+        // No engine: asking what things will be called runs nothing, and without
+        // a keeper there is no algorithm to hash with, so nothing has a name.
+        let (named, unneeded) = match &packing {
+            Some(packing) => Recipe::over(&self.graph, packing).foreseen(&plan, &start),
+            None => Default::default(),
+        };
         let named: BTreeMap<&NodeId, &Keys> = named.iter().collect();
         let unneeded: BTreeSet<&NodeId> = unneeded.iter().collect();
         serde_json::to_string(&serde_json::json!({

@@ -30,7 +30,7 @@ pub use graph::{
     CacheError, Cached, Checked, Ctx, Declare, Draft, Edge, Frozen, Graph, GraphError, Node,
     NodeEntry, NodeError, NodeId, Value, wrote,
 };
-pub use memory::{Keeper, KeeperError, Kept, Key, Keys};
+pub use memory::{Keeper, KeeperError, Kept, Key, Keys, Recipe};
 pub use placement::{Device, DeviceError, Host};
 pub use plan::{
     CompileError, Destination, Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, Plan, RunError, Step,

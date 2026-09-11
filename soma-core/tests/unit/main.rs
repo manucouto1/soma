@@ -13,5 +13,6 @@ mod key;
 mod memory;
 mod placement;
 mod plan;
+mod recipe;
 mod value;
 mod watcher;

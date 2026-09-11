@@ -7,7 +7,7 @@
 
 use crate::{
     Cargo, Checked, Ctx, Device, Fact, Graph, Host, Keeper, Kept, Key, Keys, NodeEntry, NodeError,
-    NodeId, Outcome, Plan, Transport, TransportError, Value, Watcher,
+    NodeId, Outcome, Plan, Recipe, Transport, TransportError, Value, Watcher,
 };
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -40,8 +40,9 @@ pub struct Executor<'a> {
     since: Option<Instant>,
     /// What else to write beside what this run keeps. See [`stamping`](Self::stamping).
     stamp: Vec<(String, String)>,
-    /// The name of the input, worked out once per [`run`](Self::run).
-    input: Option<Key>,
+    /// How this walk names what it produces. Made by [`since`](Self::since), so
+    /// it is one walk's and never the executor's.
+    recipe: Option<Recipe<'a>>,
 }
 
 impl<'a> Executor<'a> {
@@ -54,7 +55,7 @@ impl<'a> Executor<'a> {
             watcher: None,
             since: None,
             stamp: Vec::new(),
-            input: None,
+            recipe: None,
         }
     }
 
@@ -94,9 +95,7 @@ impl<'a> Executor<'a> {
     /// since a slice is not a `forward`.
     pub fn run(&self, plan: &Plan, input: Value) -> Result<Value, RunError> {
         let began = Instant::now();
-        // `None` with no keeper, or an input that cannot leave: all nameless below.
-        let named = self.keeper.and_then(|keeper| keeper.key_of(&input));
-        let walking = self.since(began).fed(named);
+        let walking = self.since(began).fed(&input);
         let answer = walking.running(plan, input);
         match &answer {
             Ok(_) => walking.saw(|| Fact::Finished {
@@ -118,14 +117,16 @@ impl<'a> Executor<'a> {
             watcher: self.watcher,
             since: Some(began),
             stamp: self.stamp.clone(),
-            // Not carried: `resume` leaves it empty, a slice's input not being a graph's.
-            input: None,
+            // Made here and not carried: `resume` names nothing after an input,
+            // a slice's not being a graph's.
+            recipe: self.keeper.map(|keeper| Recipe::over(self.graph, keeper)),
         }
     }
 
-    /// The same walk, knowing what the graph was fed.
-    fn fed(mut self, input: Option<Key>) -> Self {
-        self.input = input;
+    /// The same walk, knowing what the graph was fed. `None` below everything,
+    /// with no keeper or with an input that cannot leave the process.
+    fn fed(mut self, input: &Value) -> Self {
+        self.recipe = self.recipe.map(|recipe| recipe.fed(input));
         self
     }
 
@@ -138,7 +139,10 @@ impl<'a> Executor<'a> {
     fn running(&self, plan: &Plan, input: Value) -> Result<Value, RunError> {
         let mut produced: HashMap<NodeId, Value> = HashMap::new();
         // The names first, and then what will not be needed because of them.
-        let (mut keys, unneeded) = self.foreseen(plan, &input);
+        let (mut keys, unneeded) = match &self.recipe {
+            Some(recipe) => recipe.foreseen(plan, &input),
+            None => Default::default(),
+        };
         let last = self.walk(plan, &input, &mut produced, &mut keys, &unneeded)?;
 
         // A graph's output is its leaves': one gives a value, several a map.
@@ -212,7 +216,10 @@ impl<'a> Executor<'a> {
                 // content; twice would cost exactly what asking early saves.
                 let key = match keys.get(node) {
                     Some(Keys::One(named)) => Some(named.clone()),
-                    _ => self.key_for(node, from, graph_input, keys),
+                    _ => self
+                        .recipe
+                        .as_ref()
+                        .and_then(|recipe| recipe.key_for(node, from, graph_input, keys)),
                 };
                 if let Some(key) = &key {
                     keys.insert(node.clone(), Keys::One(key.clone()));
@@ -285,7 +292,10 @@ impl<'a> Executor<'a> {
             });
         };
 
-        let mine = self.keys_for_items(node, from, items, keys);
+        let mine = self
+            .recipe
+            .as_ref()
+            .and_then(|recipe| recipe.keys_for_items(node, from, items, keys));
         let kept: Vec<Option<Value>> = match &mine {
             Some(mine) => self.recalled_items(node, mine),
             None => vec![None; items.len()],
@@ -345,45 +355,6 @@ impl<'a> Executor<'a> {
         }
         produced.insert(node.clone(), output.clone());
         Ok(output)
-    }
-
-    /// One name per item, built from those above or hashed by content — a
-    /// position would not make the same document in another list the same item.
-    fn keys_for_items(
-        &self,
-        node: &NodeId,
-        from: &[NodeId],
-        items: &[Value],
-        keys: &HashMap<NodeId, Keys>,
-    ) -> Option<Vec<Key>> {
-        let (keeper, entry) = (self.keeper?, self.graph.entry(node)?);
-        let identity = entry.identity.as_deref()?;
-        let above: Vec<Key> = match from {
-            [one] => match keys.get(one) {
-                Some(Keys::PerItem(each)) if each.len() == items.len() => each.clone(),
-                _ => items
-                    .iter()
-                    .map(|item| keeper.key_of(item))
-                    .collect::<Option<Vec<_>>>()?,
-            },
-            _ => items
-                .iter()
-                .map(|item| keeper.key_of(item))
-                .collect::<Option<Vec<_>>>()?,
-        };
-        Some(
-            above
-                .iter()
-                .map(|one| {
-                    keeper.combine(&[
-                        identity,
-                        entry.state().unwrap_or(""),
-                        entry.salt().unwrap_or(""),
-                        one.as_str(),
-                    ])
-                })
-                .collect(),
-        )
     }
 
     /// What is kept for each, in one call: a thousand items is a thousand trips.
@@ -551,92 +522,6 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// The name this node's output will have before it has one. `None` if any
-    /// ingredient is missing, which means nothing below it can be kept either.
-    fn key_for(
-        &self,
-        node: &NodeId,
-        from: &[NodeId],
-        graph_input: &Value,
-        keys: &HashMap<NodeId, Keys>,
-    ) -> Option<Key> {
-        let (keeper, entry) = (self.keeper?, self.graph.entry(node)?);
-        let identity = entry.identity.as_deref()?;
-        let keeper: &dyn Keeper = keeper;
-        // Reuses `run`'s digest of the input: weighing a 19 MB batch twice is
-        // 245 ms where CU24 measured 121, which is what asking early saves.
-        let above: Vec<Key> = match from {
-            [] => vec![match &self.input {
-                Some(named) => named.clone(),
-                None => keeper.key_of(graph_input)?,
-            }],
-            many => many
-                .iter()
-                .map(|id| keys.get(id).map(|keys| whole(keeper, keys)))
-                .collect::<Option<Vec<_>>>()?,
-        };
-
-        // Empty for an unfrozen node, which is never kept anyway.
-        let mut parts = vec![
-            identity,
-            entry.declaration.as_deref().unwrap_or(""),
-            entry.state().unwrap_or(""),
-            entry.salt().unwrap_or(""),
-        ];
-        parts.extend(above.iter().map(Key::as_str));
-        Some(keeper.combine(&parts))
-    }
-
-    /// The names the plan will produce, and what will not have to produce them:
-    /// name all, ask [`present`](Keeper::present), then walk back from the leaves.
-    pub fn foreseen(
-        &self,
-        plan: &Plan,
-        graph_input: &Value,
-    ) -> (HashMap<NodeId, Keys>, HashSet<NodeId>) {
-        let nothing = (HashMap::new(), HashSet::new());
-        let Some(keeper) = self.keeper else {
-            return nothing;
-        };
-
-        // Plan order is topological, so a predecessor's name is always in hand.
-        let mut named: HashMap<NodeId, Keys> = HashMap::new();
-        let mut asked: Vec<(NodeId, Key)> = Vec::new();
-        for step in plan.steps() {
-            if self.maps(step.node) {
-                continue;
-            }
-            let Some(key) = self.key_for(step.node, step.from, graph_input, &named) else {
-                continue;
-            };
-            if self.is_cached(step.node) {
-                asked.push((step.node.clone(), key.clone()));
-            }
-            named.insert(step.node.clone(), Keys::One(key));
-        }
-        if asked.is_empty() {
-            return (named, HashSet::new());
-        }
-
-        let keys: Vec<&Key> = asked.iter().map(|(_, key)| key).collect();
-        let there = match keeper.present(&keys) {
-            Ok(there) => there,
-            // A keeper that cannot answer just means nothing is skipped.
-            Err(why) => {
-                eprintln!("what is already kept could not be looked up: {why}");
-                return (named, HashSet::new());
-            }
-        };
-        let kept: HashSet<&NodeId> = asked
-            .iter()
-            .zip(&there)
-            .filter(|(_, there)| **there)
-            .map(|((node, _), _)| node)
-            .collect();
-
-        (named, plan.unneeded(&kept))
-    }
-
     /// What is kept under this node's name. A keeper that cannot answer recomputes.
     fn recalled(&self, node: &NodeId, key: Option<&Key>) -> Option<Value> {
         let keeper = self.keeper?;
@@ -680,7 +565,7 @@ impl<'a> Executor<'a> {
         if let Some(written) = self.fingerprint_of(node) {
             meta.push((FINGERPRINT, written));
         }
-        if let Some(fed) = &self.input {
+        if let Some(fed) = self.recipe.as_ref().and_then(Recipe::input) {
             meta.push((INPUT, fed.as_str()));
         }
         // Dropped and not appended: reading a list of pairs takes the last.
@@ -719,7 +604,7 @@ impl<'a> Executor<'a> {
     }
 
     fn is_cached(&self, node: &NodeId) -> bool {
-        self.entry(node).is_some_and(|e| e.cached.is_some())
+        self.entry(node).is_some_and(NodeEntry::is_cached)
     }
 
     fn fingerprint_of(&self, node: &NodeId) -> Option<&'a str> {
@@ -863,14 +748,6 @@ fn gather(
                 .map(|id| Ok((id.to_string(), recall(id)?)))
                 .collect::<Result<Vec<_>, RunError>>()?,
         )),
-    }
-}
-
-/// One name for what a node produced, be it one or a thousand.
-fn whole(keeper: &dyn Keeper, keys: &Keys) -> Key {
-    match keys {
-        Keys::One(key) => key.clone(),
-        Keys::PerItem(each) => keeper.combine(&each.iter().map(Key::as_str).collect::<Vec<_>>()),
     }
 }
 
