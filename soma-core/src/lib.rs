@@ -9,6 +9,7 @@
 #![warn(missing_docs)]
 
 mod build;
+mod engine;
 mod graph;
 mod memory;
 mod placement;
@@ -26,15 +27,14 @@ pub mod prelude {
     pub use crate::somatize;
     pub use crate::{Ctx, Device, Graph, Host, IntoGraph, Node, NodeError, NodeId, Value, node};
 }
+pub use engine::{Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, RunError};
 pub use graph::{
     CacheError, Cached, Checked, Ctx, Declare, Draft, Edge, Frozen, Graph, GraphError, Node,
     NodeEntry, NodeError, NodeId, Value, wrote,
 };
 pub use memory::{Keeper, KeeperError, Kept, Key, Keys, Recipe};
 pub use placement::{Device, DeviceError, Host};
-pub use plan::{
-    CompileError, Destination, Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, Plan, RunError, Step,
-};
+pub use plan::{CompileError, Destination, Plan, Step};
 pub use transport::{
     Cargo, Codec, CodecError, Outcome, Packing, Transport, TransportError, Watcher,
     anything_written, as_written, packed_all, unpacked_all, written_down,

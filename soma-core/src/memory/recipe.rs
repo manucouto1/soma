@@ -9,6 +9,7 @@ use crate::{Checked, Graph, Keeper, Key, Keys, NodeId, Plan, Value};
 use std::collections::{HashMap, HashSet};
 
 /// Names what a graph produces. One per run: it holds the name of the input.
+#[derive(Clone)]
 pub struct Recipe<'a> {
     /// What exists and what was said about each node — half of every recipe.
     graph: &'a Graph<Checked>,
