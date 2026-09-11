@@ -1,13 +1,8 @@
 """The client, without writing any worker.
 
-On the other side runs `python -m somatize.worker`, which comes with the
-package and starts empty. With `--no-send` the package that has to travel is
-deliberately left out, to see what it says.
-
-`sys.path` and not `PYTHONPATH`: the first belongs to this process and the
-second would be inherited by the worker, and then it could import `net` on its
-own and `send=` would be doing nothing. The difference is exactly what this
-client tests.
+`python -m somatize.worker` runs on the other side and starts empty; `--no-send`
+leaves out what has to travel, to see what it says. `sys.path` and not
+`PYTHONPATH`, which the worker would inherit and then import `net` by itself.
 """
 
 import os

@@ -1,7 +1,7 @@
 //! The reasoning read back: names instead of ids, and what folds.
 //!
-//! Against a real `Local`, like `moves`: what is defended is a derivation over
-//! what a store holds, and a double would be defending the double.
+//! Against a real `Local`: a derivation over what a store holds, and a double
+//! would be defending the double.
 
 use somatize_store::Local;
 use somatize_tree::journal::{Journal, Verdict};
@@ -33,8 +33,7 @@ fn seen<'a>(read: &'a Reasoning, name: &str) -> &'a somatize_tree::reasoning::Se
 
 #[test]
 fn every_cross_reference_comes_back_as_a_name() {
-    // The id stops identifying a move the moment nobody holds it in a variable,
-    // and reading a store back is exactly that moment.
+    // An id identifies a move only while somebody holds it, and this is after that.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = named(
@@ -87,8 +86,7 @@ fn a_standing_is_carried_by_the_move_it_is_about_and_nothing_else_has_one() {
 
 #[test]
 fn an_attempt_nobody_ran_is_abandoned_although_it_cites_no_commit() {
-    // The half `decided` cannot answer: it maps commits, and the move a
-    // decision most needs to be able to abandon is one that never ran.
+    // `decided` maps commits, and what a decision most needs to abandon never ran.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let a = named(
@@ -148,8 +146,7 @@ fn what_folds_says_how_many_it_hides_and_the_reason_in_words() {
 
 #[test]
 fn taking_a_line_up_again_unfolds_it_and_yesterdays_reason_is_still_written() {
-    // Deciding again is how you change your mind, and the later decision is
-    // the one that counts — without the earlier one being deleted.
+    // Deciding again is how you change your mind, without deleting the earlier one.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let a = named(&moves, Kind::Attempt, "xattn", "cross-attention");
@@ -171,8 +168,7 @@ fn taking_a_line_up_again_unfolds_it_and_yesterdays_reason_is_still_written() {
 
 #[test]
 fn a_decision_that_hangs_nowhere_belongs_beside_what_it_abandons() {
-    // Its scope is the only thing tying it to the line it ended, so a reader
-    // with only `under` would draw it floating on its own.
+    // Its scope is the only tie to the line it ended; `under` alone draws it floating.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let a = named(&moves, Kind::Attempt, "xattn", "cross-attention");
@@ -193,8 +189,7 @@ fn a_decision_that_hangs_nowhere_belongs_beside_what_it_abandons() {
 
 #[test]
 fn a_scope_covers_a_dag_and_not_a_subtree() {
-    // `under` is multivalued, so the one move that hangs under two questions is
-    // reached from both — which a reader walking a tree by hand would miss.
+    // `under` is multivalued: a move under two questions is reached from both.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let one = named(
@@ -276,8 +271,7 @@ fn an_outline_folds_an_abandoned_line_and_all_lines_opens_it() {
             .any(|line| line.contains("⋯ 2 folded · abandon"))
     );
     assert!(!folded.iter().any(|line| line.contains("xattn-a")));
-    // And nothing was deleted: a line that did not work is the most reusable
-    // thing an investigation produces.
+    // Nothing is deleted: a line that did not work is the most reusable thing here.
     let all = outlined(&read, None, true);
     assert!(all.iter().any(|line| line.contains("xattn-a")));
 }
@@ -323,8 +317,7 @@ fn a_move_under_two_parents_is_written_under_both_and_walked_once() {
 
 #[test]
 fn what_an_attempt_cites_comes_back_whole_so_the_way_back_needs_no_index() {
-    // Both halves: a commit is only half of what ran, and the same one under
-    // two configurations is two experiments.
+    // A commit is half of what ran; the same one twice configured is two experiments.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let mut writing = Writing::new(
@@ -354,8 +347,7 @@ fn what_an_attempt_cites_comes_back_whole_so_the_way_back_needs_no_index() {
 
 #[test]
 fn a_hypothesis_goes_back_to_open_when_what_refuted_it_is_judged_wrong() {
-    // The whole reason a standing is not a field: overwriting one loses the
-    // previous fact, and the previous fact is what it goes back to.
+    // Why a standing is not a field: the previous fact is what it goes back to.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = named(
@@ -391,8 +383,7 @@ fn a_hypothesis_goes_back_to_open_when_what_refuted_it_is_judged_wrong() {
         .expect("a verdict");
 
     assert_eq!(moves.standing().unwrap()[&h], Standing::Open);
-    // And nothing was deleted: the edge is still written, and says why it no
-    // longer counts.
+    // The edge is still written, and says why it no longer counts.
     let read = reasoned("t", &kept).expect("read back");
     assert_eq!(read.says.len(), 1);
     assert!(read.says[0].withdrawn);
@@ -400,8 +391,7 @@ fn a_hypothesis_goes_back_to_open_when_what_refuted_it_is_judged_wrong() {
 
 #[test]
 fn and_a_later_sound_puts_it_back_without_anybody_saying_it_again() {
-    // The journal keeps the last word, so a mistaken `invalid` does not poison
-    // a refutation for good — and withdrawing a verb still has no gesture.
+    // The last word wins, so a mistaken `invalid` does not poison a refutation.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = named(&moves, Kind::Hypothesis, "wider-helps", "width is it");
@@ -445,9 +435,7 @@ fn and_a_later_sound_puts_it_back_without_anybody_saying_it_again() {
 
 #[test]
 fn a_finding_is_withdrawn_by_the_attempt_it_hangs_under_and_not_only_by_its_own_citation() {
-    // The shape a real investigation has, and the one the first draft missed: a
-    // finding cites the trial it was seen in, and it is the **attempt** that
-    // names the commit.
+    // A finding cites the trial it was seen in; the **attempt** names the commit.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = named(&moves, Kind::Hypothesis, "wider-helps", "width is it");
@@ -484,8 +472,7 @@ fn a_finding_is_withdrawn_by_the_attempt_it_hangs_under_and_not_only_by_its_own_
 
 #[test]
 fn a_finding_on_a_commit_nobody_judged_goes_on_counting() {
-    // A commit under an invalid one inherits doubt and not a judgement, and
-    // nothing here asks git for an ancestry to find out.
+    // Doubt is inherited, not a judgement, and nothing asks git for an ancestry.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = named(&moves, Kind::Hypothesis, "wider-helps", "width is it");

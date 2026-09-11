@@ -1,36 +1,16 @@
 //! Who carries a slice of plan elsewhere and brings back what it produced.
 //!
-//! The core does not know what a wire is: a [`Host`](crate::Host) is a name and
-//! a `Transport` is someone who knows how to reach it. It neither serializes nor
-//! spawns processes nor knows about sockets — a wire format would require
-//! `serde`, and the core has no dependencies.
-//!
-//! Declared versus injected: a [`Node`](crate::Node) is put there by whoever
-//! declares the graph, a `Transport` and a [`Watcher`] by whoever **executes**.
-//! That is why a host is a name and not an address.
+//! The core does not know what a wire is: a host is a name and a `Transport` is
+//! whoever reaches it. Declared by one person, injected by another — which is
+//! why a host is a name and not an address.
 
 use crate::{Checked, Graph, Keys, NodeId, Plan, Value, Watcher};
 use std::fmt;
 
 /// Knows how to execute a plan elsewhere.
 pub trait Transport: Send + Sync {
-    /// Executes `plan` over there, with what it needs in order to do so, and
-    /// tells `seen` whatever the far side says while it is at it.
-    ///
-    /// A [`Value::Opaque`] has to fail here: it carries something that only
-    /// exists in this process.
-    ///
-    /// # Why `seen` is an argument and not a field of either
-    ///
-    /// It is not in [`Cargo`] because everything in a `Cargo` **travels**, and a
-    /// watcher is injected and stays. And it is not given to the transport when
-    /// the transport is built because a worker is opened once and used for many
-    /// runs, while a watcher belongs to **one** run. A watcher is of the call,
-    /// so it goes in the call.
-    ///
-    /// Whatever comes back is passed on as it was emitted: saying *where* it
-    /// happened is the engine's, which is the only one that knows the host by
-    /// the name the graph gave it.
+    /// Executes `plan` over there, telling `seen` what it says; fails on an opaque.
+    /// `seen` is of the call because a transport is opened for many runs.
     fn dispatch(
         &self,
         plan: &Plan,
@@ -43,16 +23,11 @@ pub trait Transport: Send + Sync {
 pub struct Cargo<'a> {
     /// The graph's input, for the steps over there that read from nobody.
     pub input: &'a Value,
-    /// What was already produced **here** that the plan over there reads and
-    /// does not produce. Only that: the wire is the expensive part.
+    /// What was produced here that the plan over there reads. Only that.
     pub known: &'a [(NodeId, Value)],
-    /// What each of those is called. Without them the slice over there can name
-    /// nothing it produces, and a cache that stops at the process boundary is a
-    /// cache nobody can rely on.
+    /// What each of those is called, so the chain of keys crosses the wire.
     pub keys: &'a [(NodeId, Keys)],
-    /// The graph this plan came from. What travels is the slice of it the plan
-    /// names — [`Graph::slice`] — since everything a node carries is data but
-    /// what implements it, and the far side has its own.
+    /// The graph this came from; what travels is the [`slice`](Graph::slice) of it.
     pub graph: &'a Graph<Checked>,
 }
 
@@ -60,29 +35,17 @@ pub struct Cargo<'a> {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Outcome {
-    /// What the last step returned, exactly as it would have returned it here.
-    /// Not "the last one in the map": a wave has no single output.
+    /// What the last step returned, which is not "the last one in the map".
     pub last: Value,
     /// What each node produced, to be merged with what is here.
     pub produced: Vec<(NodeId, Value)>,
-    /// And what each of those is called, so the chain of keys carries on below
-    /// the slice that went away.
+    /// What each of those is called, so keys carry on below the slice.
     pub keys: Vec<(NodeId, Keys)>,
 }
 
 impl Outcome {
-    /// The same outcome with whatever cannot leave this process left out of
-    /// `produced`.
-    ///
-    /// An intermediate value of a slice is read by the steps of that slice,
-    /// which ran where it did: sending it back was never the point, and
-    /// refusing the whole answer over one is refusing the case this exists for —
-    /// two steps on one host, with something live in between them. What is
-    /// **not** filtered is `last`, which is the value of the slice itself: that
-    /// one has a reader here by definition.
-    ///
-    /// Whoever does read one of the dropped values gets [`RunError::Lost`](crate::RunError::Lost),
-    /// naming both ends.
+    /// The same, without what cannot leave that process. `last` is never dropped,
+    /// and reading one that was gives [`RunError::Lost`](crate::RunError::Lost).
     pub fn travelling(mut self) -> Self {
         self.produced.retain(|(_, value)| value.travels());
         self

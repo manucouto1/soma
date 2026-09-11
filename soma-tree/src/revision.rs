@@ -1,10 +1,7 @@
 //! A commit, put somewhere it can be imported from.
 //!
-//! `git` as a subprocess and not `gix`, for now. What is needed here is
-//! `rev-parse` and a worktree, both of which the binary already does correctly,
-//! and a library earns its place when there is work it does better — reading
-//! many blobs, or naming a commit's contents without materialising them. There
-//! is none of that yet.
+//! `git` as a subprocess and not `gix`: what is needed is `rev-parse` and a
+//! worktree, and a library earns its place when there is work it does better.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -20,14 +17,9 @@ pub struct Worktree {
 }
 
 impl Worktree {
-    /// Resolves a revspec and lays that commit out under `beneath`, in a
-    /// directory called `as_`.
-    ///
-    /// The name is the caller's and not the commit's, because the two sides of
-    /// a comparison are allowed to be the **same** commit — asking what a store
-    /// already holds is a diff of one revision against itself — and two
-    /// worktrees of one commit under one name is a refusal from git. Detached
-    /// for the same reason: a branch checked out twice is another one.
+    /// Lays a revspec out under `beneath`, named by the caller and detached:
+    /// both sides of a comparison may be the same commit, and git refuses two
+    /// worktrees of one under one name.
     pub fn of(repo: &Path, revspec: &str, beneath: &Path, as_: &str) -> Result<Self, Trouble> {
         let commit = git(
             repo,
@@ -69,8 +61,7 @@ impl Worktree {
         &self.commit[..12.min(self.commit.len())]
     }
 
-    /// The whole hash, which is what a cache is keyed on: twelve characters is
-    /// plenty to read and too few to name a stored answer after.
+    /// The whole hash, since twelve characters are too few to key a cache on.
     pub fn commit(&self) -> &str {
         &self.commit
     }
@@ -78,10 +69,8 @@ impl Worktree {
 
 impl Drop for Worktree {
     fn drop(&mut self) {
-        // A worktree left behind is not just a directory: git keeps a record
-        // of it and the next `worktree add` on the same commit refuses. Said
-        // out loud, because the fix is `git worktree prune` and nobody guesses
-        // that.
+        // git keeps a record of a worktree left behind and refuses the next
+        // `add`; said out loud because the fix is `git worktree prune`.
         let removing = git(
             &self.repo,
             &[
@@ -105,22 +94,13 @@ impl Drop for Worktree {
 /// What to ask for when what is wanted is the whole investigation.
 pub const ALL: &str = "--all";
 
-/// The commits to walk, newest first — git's own order.
-///
-/// Three ways of asking: a **range**, `main~10..main`, which is exactly what
-/// somebody meant; a **revspec**, `HEAD`, meaning the history back from there
-/// capped at `most`; and [`ALL`], every branch, which is the default because
-/// that is the shape an investigation has.
-///
-/// A range cannot be the default, because `HEAD~10..HEAD` in a repository with
-/// four commits is not an empty answer but an unknown-revision error, and that
-/// is not something to hand somebody who typed nothing at all.
+/// The commits to walk, newest first. [`ALL`] is the default: a range would be
+/// an unknown-revision error in a repository with fewer commits than it names.
 pub fn commits_in(repo: &Path, asked: &str, most: usize) -> Result<Vec<String>, Trouble> {
     let capped = most.to_string();
     let how: Vec<&str> = match (asked, asked.contains("..")) {
-        // Every branch, because a walk from one tip cannot see its own
-        // siblings: `rev-list HEAD` follows ancestry and three variants of one
-        // idea are three branches off one commit, not ancestors of each other.
+        // Every branch: a walk from one tip follows ancestry and cannot see the
+        // siblings three variants of one idea actually are.
         (ALL, _) => vec!["rev-list", "--all", "-n", &capped],
         (_, true) => vec!["rev-list", asked],
         (_, false) => vec!["rev-list", "-n", &capped, asked],
@@ -132,11 +112,8 @@ pub fn commits_in(repo: &Path, asked: &str, most: usize) -> Result<Vec<String>, 
     Ok(said.lines().map(str::to_string).collect())
 }
 
-/// The commit under each of these that is not one of them.
-///
-/// A range says which commits to **show**, and a step needs the one below it:
-/// with three branches that is one under **each**, since every line needs
-/// something of its own to be compared against.
+/// The commit under each of these that is not one of them — one per branch,
+/// since every line needs something of its own to be compared against.
 pub fn beneath(repo: &Path, commits: &[String]) -> Vec<String> {
     let inside: std::collections::HashSet<&str> = commits.iter().map(String::as_str).collect();
     let mut under: Vec<String> = parents_of(repo, commits)
@@ -149,19 +126,13 @@ pub fn beneath(repo: &Path, commits: &[String]) -> Vec<String> {
     under
 }
 
-/// The commit before this one, if it has one.
-///
-/// Reaches past the range for the same reason `git log -p` does: otherwise the
-/// oldest commit shown could not say what it did.
+/// The commit before this one, reaching past the range as `git log -p` does.
 pub fn parent_of(repo: &Path, commit: &str) -> Option<String> {
     git(repo, &["rev-parse", "--verify", &format!("{commit}^")]).ok()
 }
 
-/// The full hash a revspec names.
-///
-/// Resolved before anything is written down, never stored as somebody typed
-/// it: `HEAD~2` is another commit tomorrow, and a note has to stay about the
-/// commit it was about.
+/// The full hash a revspec names, resolved before anything is written down:
+/// `HEAD~2` is another commit tomorrow.
 pub fn named(repo: &Path, revspec: &str) -> Result<String, Trouble> {
     git(
         repo,
@@ -173,15 +144,8 @@ pub fn named(repo: &Path, revspec: &str) -> Result<String, Trouble> {
     })
 }
 
-/// One file, as that commit had it.
-///
-/// `git show` and not a read off the disk: what is wanted is the file **at
-/// that commit**, and it saves the worktree, which is the expensive part of
-/// everything else here.
-///
-/// Nothing is trimmed. A `trim` on the way through would eat the trailing
-/// newline git wants and the blank lines above it, and a file that comes back
-/// different from how it went out is an edit that deletes code silently.
+/// One file as that commit had it, via `git show`, so no worktree is needed.
+/// Nothing is trimmed: a file that comes back different deletes code silently.
 pub fn read(repo: &Path, commit: &str, file: &str) -> Result<String, Trouble> {
     let of = |said: String| Trouble::NoSuchFile {
         file: file.to_string(),
@@ -200,11 +164,7 @@ pub fn read(repo: &Path, commit: &str, file: &str) -> Result<String, Trouble> {
     }
 }
 
-/// The path, checked to be inside the repository.
-///
-/// One with `..` in it leaves, and serving that would be a browser reading and
-/// writing wherever it liked on somebody's disk. Reading and forking need the
-/// same check, so it is written once.
+/// The path, checked to be inside the repository: one with `..` in it leaves.
 fn within(file: &str) -> Result<PathBuf, String> {
     let inside = PathBuf::from(file);
     match inside.is_absolute() || inside.components().any(|of| of.as_os_str() == "..") {
@@ -213,10 +173,7 @@ fn within(file: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Who each of these commits comes from, in one call.
-///
-/// A walk prints a line and a **DAG has edges**: a range flattens three
-/// branches into an order that says nothing about which came from which.
+/// Who each commit comes from, in one call: a range flattens the DAG's edges.
 pub fn parents_of(repo: &Path, commits: &[String]) -> Vec<(String, Vec<String>)> {
     let mut asking = vec!["rev-list", "--no-walk", "--parents"];
     asking.extend(commits.iter().map(String::as_str));
@@ -247,9 +204,7 @@ impl Splice {
         let from = self.line.saturating_sub(1) as usize;
         let to = from + self.lines as usize;
         if from > lines.len() || to > lines.len() {
-            // The file at that commit is not the file the panel read. Refusing
-            // is the only safe answer: splicing at a guessed offset would cut
-            // the class in half and commit it.
+            // Refusing, since splicing at a guessed offset cuts a class in half.
             return Err(format!(
                 "lines {}..{} are not in a file of {}: the source moved since it was read",
                 self.line,
@@ -269,12 +224,8 @@ impl Splice {
     }
 }
 
-/// A checkout of `from` with one class replaced, and nothing committed.
-///
-/// Shared by checking and forking on purpose: what gets measured has to be the
-/// same tree that gets committed, or a green light means nothing. `branch`
-/// cuts one; `None` leaves it detached, which is what a check wants — asking
-/// whether an edit survives should not litter a repository with the noes.
+/// A checkout of `from` with one class replaced, shared by checking and forking
+/// so that what is measured is the tree that would be committed.
 pub fn laid_out(
     repo: &Path,
     from: &str,
@@ -313,9 +264,7 @@ pub fn laid_out(
     git(repo, &how).map_err(of)?;
 
     let writing = working.join(&inside);
-    // The panel shows one class and a file usually holds four. Writing what
-    // the panel showed would silently drop the imports, the sibling classes
-    // and the `build()` that ties them together.
+    // The panel shows one class of four: writing it back drops the rest.
     let spliced = std::fs::read_to_string(&writing)
         .map_err(|why| of(why.to_string()))
         .and_then(|whole| at.into(&whole, what).map_err(of))?;
@@ -323,8 +272,7 @@ pub fn laid_out(
     Ok((held, working))
 }
 
-/// Takes a worktree back out, so the next `worktree add` on that commit is not
-/// refused by a record git kept of one nobody removed.
+/// Takes a worktree back out, so the next `add` on that commit is not refused.
 pub fn forget(repo: &Path, working: &Path) -> Result<String, String> {
     git(
         repo,
@@ -337,13 +285,8 @@ pub fn forget(repo: &Path, working: &Path) -> Result<String, String> {
     )
 }
 
-/// Cuts a branch at `from`, replaces one class in `file`, and commits it.
-///
-/// **Editing is forking.** A commit is a version that has already been
-/// measured, so wanting to change one is wanting another variant from here:
-/// this never touches an existing branch and never rewrites anything, and the
-/// worst it can do is leave a branch nobody asked for. In a worktree of its
-/// own, so somebody's checkout, index and unstaged work are left alone.
+/// Cuts a branch at `from`, replaces one class, and commits. **Editing is
+/// forking**: nothing existing is touched, and it happens in its own worktree.
 pub fn forked(
     repo: &Path,
     from: &str,
@@ -362,8 +305,7 @@ pub fn forked(
         .and_then(|_| git(&working, &["commit", "-q", "-m", said]))
         .and_then(|_| git(&working, &["rev-parse", "HEAD"]));
 
-    // The worktree goes either way. The branch stays: on success it is the
-    // point, and on failure it is the only trace of what was attempted.
+    // The branch stays even on failure: it is the only trace of the attempt.
     let _ = git(
         repo,
         &[
@@ -385,13 +327,8 @@ pub fn whoami(repo: &Path) -> String {
         .unwrap_or_else(|| "nobody".to_string())
 }
 
-/// What each commit was called and when it was made, in one call.
-///
-/// The time is not decoration: which of three variants was tried first is a
-/// question about **when**, and the order a walk arrives in cannot answer it —
-/// for commits made in the same second `rev-list` falls back to the order it
-/// traverses refs, which is their names, so branches would come out
-/// alphabetically and look chronological.
+/// What each commit was called and when. The time is not decoration: within one
+/// second `rev-list` falls back to ref order, so branches look chronological.
 pub fn told(repo: &Path, commits: &[String]) -> HashMap<String, (u64, String)> {
     let mut asking = vec!["log", "--no-walk", "--format=%H%x00%ct%x00%s"];
     asking.extend(commits.iter().map(String::as_str));
@@ -452,15 +389,8 @@ impl fmt::Display for Trouble {
 
 impl std::error::Error for Trouble {}
 
-/// What is **tracked** and changed, as `git` says it.
-///
-/// Asked before going anywhere: an edit to a tracked file belongs to the
-/// version it was written against, and carrying it to another one is the kind
-/// of help that loses an afternoon.
-///
-/// Untracked files are not it, deliberately. A scratch notebook beside the
-/// code is not work that belongs to where somebody was, and refusing over one
-/// would make the verb unusable on the machine of anybody who keeps one.
+/// What is tracked and changed, asked before going anywhere. Untracked is not
+/// it: refusing over a scratch notebook would make the verb unusable.
 pub fn dirty(repo: &Path) -> Result<String, Trouble> {
     git(repo, &["status", "--porcelain", "--untracked-files=no"]).map_err(|said| {
         Trouble::NoWorktree {
@@ -470,17 +400,11 @@ pub fn dirty(repo: &Path) -> Result<String, Trouble> {
     })
 }
 
-/// Cuts a branch at that commit and moves onto it.
-///
-/// **A branch of its own and never an existing one.** A commit is a version
-/// that has already been measured, so arriving at one is arriving to make the
-/// next variant — and a `checkout` that landed on somebody's branch would put
-/// the next commit on the end of a line that was not being extended.
+/// Cuts a branch at that commit and moves onto it — its own and never an
+/// existing one, which would extend a line nobody was extending.
 pub fn went_to(repo: &Path, branch: &str, commit: &str) -> Result<(), Trouble> {
-    // Asked rather than read off the failure. git speaks the caller's language
-    // — the first draft matched `already exists` and said nothing at all on a
-    // Spanish machine, where it is `ya existe`. A ref either resolves or it
-    // does not, in every locale there is.
+    // Asked, not read off the failure: git speaks the caller's language, and
+    // matching `already exists` said nothing on a machine saying `ya existe`.
     if git(
         repo,
         &["rev-parse", "--verify", &format!("refs/heads/{branch}")],

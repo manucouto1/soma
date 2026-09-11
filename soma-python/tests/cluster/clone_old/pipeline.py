@@ -1,9 +1,7 @@
-"""The same module, one version behind, mounted into `worker-old`.
+"""The same module one version behind, mounted into `worker-old`.
 
-Nothing here is staged: it is another file in another container's mount, and its
-fingerprint comes out different because the code **is** different. What the
-client sends says which version it was written against; this worker compares and
-decides — stopping with `--strict`, and running its own with `--lucky`.
+Another file in another container's mount, so the fingerprint differs because
+the code does. The worker compares and decides: `--strict` stops, `--lucky` runs.
 """
 
 from somatize import Node

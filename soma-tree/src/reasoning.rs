@@ -1,20 +1,8 @@
 //! The reasoning, read back: every move with what it stands at, and what folds.
 //!
-//! [`walk`](crate::walk) is the record read this way and the argument is the
-//! same one: what the terminal prints and what a notebook draws are the **same
-//! answer** read twice, so it is worked out once and here. A second copy in
-//! Python would be a view that quietly disagreed with the terminal about what
-//! an investigation contains.
-//!
-//! It answers in **names** and not in ids. A move carries a name because the
-//! store's slot stops identifying it the moment nobody is holding it in a
-//! variable — and reading it back is exactly that moment. The id is kept as a
-//! field, because it is what says in which order these were made.
-//!
-//! What is added here and is in no store: whether a move is on a line somebody
-//! abandoned. [`Moves::decided`] answers that for commits only, and an attempt
-//! nobody ever ran cites none — which is precisely the move a decision needs to
-//! be able to abandon.
+//! In **names** and not ids, because a slot stops identifying a move the moment
+//! nobody holds it in a variable. The id stays as a field: it is what orders
+//! siblings. Worked out here so a notebook and the terminal cannot disagree.
 
 use crate::moves::{
     Cited, Course, Kind, Move, MoveId, Moves, Says, Scope, Standing, Trouble, Undernath,
@@ -27,24 +15,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[derive(Debug, Clone, Serialize)]
 pub struct Seen {
     pub name: String,
-    /// The store's slot. Kept because it is what orders siblings by when they
-    /// were made, which no walk can recover.
+    /// The store's slot, kept because it is what orders siblings.
     pub id: MoveId,
     pub kind: Kind,
     pub prose: String,
     pub who: String,
     pub when: u64,
     pub under: Vec<String>,
-    /// Where it belongs on the page when nothing hangs it: a decision's scope
-    /// names what is abandoned, and a decision drawn floating beside the line
-    /// it ended is the one thing a reader cannot join up.
+    /// Where it belongs on the page when nothing hangs it, so a decision is not
+    /// drawn floating beside the line it ended.
     pub about: Vec<String>,
     pub scope: Vec<String>,
     pub cites: Vec<Cited>,
     /// Only a decision carries one.
     pub course: Option<Course>,
-    /// Only a question or a hypothesis. `None` and not `open`: an attempt is
-    /// not a question nobody has answered.
+    /// Only a question or a hypothesis: an attempt is not an open question.
     pub standing: Option<Standing>,
     /// Whether something abandoned the line it is on. Derived, never stored.
     pub pruned: bool,
@@ -58,9 +43,8 @@ pub struct Told {
     pub to: String,
     pub scope: Vec<String>,
     pub partly: bool,
-    /// Whether it no longer counts towards a standing, because the commit its
-    /// evidence came from was judged `invalid`. Still written and still drawn:
-    /// a standing that moved on its own has to say what moved it.
+    /// No longer counts towards a standing, its commit being `invalid`. Still
+    /// drawn: a standing that moved on its own has to say what moved it.
     pub withdrawn: bool,
 }
 
@@ -72,8 +56,7 @@ pub struct Folded {
     /// The decision that said so.
     pub by: String,
     pub course: Course,
-    /// The decision's own prose. **Pruning says why or it is deletion with a
-    /// nicer name.**
+    /// The decision's prose: pruning says why or it is deletion renamed.
     pub why: String,
     /// What folds with it, in the order they were made, the root among them.
     pub hides: Vec<String>,
@@ -95,8 +78,7 @@ impl Reasoning {
         self.moves.iter().find(|seen| seen.name == name)
     }
 
-    /// What hangs under that move, in the order they were made — a decision
-    /// that named it and hangs nowhere included.
+    /// What hangs under that move, in the order they were made.
     pub fn below(&self, name: &str) -> Vec<&Seen> {
         self.moves
             .iter()
@@ -110,13 +92,8 @@ impl Reasoning {
             .collect()
     }
 
-    /// What a scope with those roots reaches: the roots and everything under
-    /// them, in the order they were made.
-    ///
-    /// The one derivation a reader cannot redo by hand and get right — `under`
-    /// is multivalued, so it is a walk over a DAG and not a subtree. With it,
-    /// *do these two scopes touch* is an intersection. Fails if a name is not
-    /// one of these moves.
+    /// What a scope reaches: a DAG walk and not a subtree, since `under` is
+    /// multivalued. Fails if a name is not one of these moves.
     pub fn covers(&self, by: &[String]) -> Result<Vec<String>, Trouble> {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         for seen in &self.moves {
@@ -147,8 +124,7 @@ impl Reasoning {
     }
 }
 
-/// Reads a whole reasoning out of a store. Nothing is run and no repository is
-/// touched: it is what was written down, plus what follows from it.
+/// Reads a whole reasoning out of a store: what was written, plus what follows.
 pub fn reasoned(tree: &str, kept: &dyn Store) -> Result<Reasoning, Trouble> {
     let moves = Moves::of(tree, kept);
     let known = moves.all()?;
@@ -157,9 +133,8 @@ pub fn reasoned(tree: &str, kept: &dyn Store) -> Result<Reasoning, Trouble> {
     let courses = moves.courses()?;
     let withdrawn = moves.withdrawn()?;
     let named = |id: MoveId| known.get(&id).map(|body| body.name.clone());
-    // A name that resolves to nothing is a move somebody wrote an edge to and
-    // then could not read back — dropped rather than drawn as a blank, since a
-    // box with no name is worse than an edge that is not there.
+    // A name resolving to nothing is dropped: a box with no name reads worse
+    // than a missing edge.
     let names = |ids: Vec<MoveId>| ids.into_iter().filter_map(named).collect();
 
     let seen = known
@@ -215,11 +190,8 @@ pub fn reasoned(tree: &str, kept: &dyn Store) -> Result<Reasoning, Trouble> {
     })
 }
 
-/// The lines somebody abandoned, one row per root a decision named.
-///
-/// Only the decision that **won** the root gets a row: pursuing a line again is
-/// deciding again, and yesterday's abandonment is still written with its reason
-/// without being what folds today.
+/// The lines somebody abandoned. Only the decision that won a root gets a row,
+/// since pursuing a line again is deciding again.
 fn folded(
     known: &BTreeMap<MoveId, Move>,
     under: &Undernath,
@@ -238,8 +210,7 @@ fn folded(
             let Some(named) = known.get(&root) else {
                 continue;
             };
-            // What actually folds, and not everything below: a branch that was
-            // taken up again is under an abandoned root and is not hidden.
+            // Not everything below: a branch taken up again is not hidden.
             let mut hides: Vec<MoveId> = Scope::of([root])
                 .covers(under)
                 .into_iter()
@@ -267,11 +238,7 @@ fn folded(
     rows
 }
 
-/// An indented outline of what is there, the way the terminal prints it.
-///
-/// One line per move, because what an outline is read for is the shape. Here
-/// and not in the command for the reason the whole module is: an outline that
-/// disagreed with the figure about what folds would be two tools.
+/// An indented outline, one line per move, since an outline is read for shape.
 pub fn outlined(reasoning: &Reasoning, from: Option<&str>, all_lines: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let hidden: BTreeMap<&str, &Folded> = match all_lines {
@@ -284,8 +251,7 @@ pub fn outlined(reasoning: &Reasoning, from: Option<&str>, all_lines: bool) -> V
     };
     let roots: Vec<&Seen> = match from {
         Some(name) => reasoning.moves.iter().filter(|s| s.name == name).collect(),
-        // What hangs nowhere is a root, which is how a move nobody hung is
-        // drawn: work waiting for a place, not a move that hides.
+        // What hangs nowhere is a root: work waiting for a place, not hidden.
         None => reasoning
             .moves
             .iter()
@@ -311,8 +277,7 @@ fn outline_from<'a>(
     lines: &mut Vec<String>,
 ) {
     let pad = "  ".repeat(depth);
-    // A move under two parents is written under both, and its subtree once: the
-    // second reading says where it also belongs without repeating the branch.
+    // Under two parents it is written under both, and its subtree once.
     let again = !drawn.insert(seen.name.as_str());
     let said = match (seen.standing, seen.course) {
         (Some(standing), _) => format!(" · {standing}"),

@@ -1,19 +1,9 @@
-//! What happened while a plan ran: the vocabulary of level 1, the engine's.
+//! What happened while a plan ran: the engine's vocabulary, and facts only —
+//! whether 400 ms is slow is an opinion, and it lives elsewhere.
 //!
-//! A fact and not a judgement. Whether 400 ms is slow or a gradient is dying is
-//! an opinion about the record, and the invariant is that the opinion has to be
-//! reproducible from the record without running again.
-//!
-//! An enum because the set is closed and the engine knows it. What the original
-//! got wrong was not the number of variants but putting three vocabularies in
-//! one — a fact beside an opinion about facts. Here each level keeps its own:
-//! this is the engine's, a training run's is Python's, a study's is a record on
-//! disk. **They do not meet in Rust, they meet in the record**, and
-//! [`Fact::flattened`] is that meeting: a name and text-to-text pairs.
-//!
-//! Every measurement is a [`Duration`] and never an instant. A duration from
-//! another machine is worth reading; two wall clocks disagree. **When** it was
-//! written down is the store's business, and it stamps it.
+//! Each level keeps its own vocabulary and they meet in the record, not in Rust,
+//! through [`Fact::flattened`]. Every measurement is a [`Duration`] and never an
+//! instant, because two wall clocks disagree.
 
 use crate::{Device, Host, Key, NodeId};
 use std::time::Duration;
@@ -26,34 +16,26 @@ pub enum Fact {
     Ran {
         /// Which one.
         node: NodeId,
-        /// How long after this run started it began. An offset into a slice
-        /// is a fact about the slice, so one that ran elsewhere counts from its
-        /// own start and a timeline adds the [`Fact::Left`] it arrived under.
+        /// How long after the run started it began — of its own slice, if remote.
         began: Duration,
-        /// How long its `forward` took. Whatever it did in there is inside
-        /// that number: the engine does not look inside a node.
+        /// How long its `forward` took, all of it.
         took: Duration,
         /// Where it was told to run, if it was told.
         device: Option<Device>,
     },
-    /// A node was advanced and did not answer. Emitted **before** the run
-    /// stops, so a watcher learns which node while it is happening.
+    /// A node did not answer. Emitted before the run stops, so a watcher hears it.
     Failed {
         /// Which one.
         node: NodeId,
         /// What it said.
         why: String,
     },
-    /// A node was not run because nobody needed what it makes.
-    ///
-    /// A fact and not an absence: a node missing from a record cannot be told
-    /// from one that was never in the graph.
+    /// Not run because nobody needed it — a fact, since an absence says nothing.
     Spared {
         /// Which one.
         node: NodeId,
     },
-    /// A node was not advanced at all: what it would have produced was already
-    /// kept under that name.
+    /// Not advanced: what it would produce was already kept under that name.
     Recalled {
         /// Which one.
         node: NodeId,
@@ -67,8 +49,7 @@ pub enum Fact {
         /// The name it was written under.
         key: Key,
     },
-    /// A node that maps over its items, item by item — it runs the new ones
-    /// and reads the rest back, so one number would not say what happened.
+    /// A mapped node, item by item: it runs the new ones and reads the rest back.
     Items {
         /// Which one.
         node: NodeId,
@@ -77,8 +58,7 @@ pub enum Fact {
         /// How many of them did not have to be computed.
         recalled: usize,
     },
-    /// A slice of the plan crossed to another machine, and came back. `took`
-    /// is the whole round trip, which is not the sum of what happened there.
+    /// A slice crossed to another machine; `took` is the whole round trip.
     Left {
         /// Whose machine.
         host: Host,
@@ -87,36 +67,27 @@ pub enum Fact {
         /// How long the round trip took.
         took: Duration,
     },
-    /// And this is what happened over there. Recursive, so a slice that
-    /// carried on to a third host still says where each thing happened and
-    /// nothing that travelled is rewritten; flattening turns it into a `host`.
+    /// What happened over there. Recursive, so a third host still says where.
     Elsewhere {
         /// Whose machine.
         host: Host,
         /// What it saw there.
         saw: Box<Fact>,
     },
-    /// A level that is **not** the engine had something to say, already flat.
-    ///
-    /// The carrier and not the vocabulary: the core does not learn what a load
-    /// average is, only that other levels exist and one may be speaking from
-    /// another machine. Not for level 2, whose loss is computed where the
-    /// notebook is and goes straight into the record.
+    /// Another level spoke, already flat: a carrier, so the core learns no word.
     Said {
-        /// What kind of thing it is, which is what it will be written down as.
+        /// What kind it is, which is what it is written down as.
         kind: String,
-        /// And its fields, text to text, already in the written form.
+        /// Its fields, text to text, already written.
         pairs: Vec<(String, String)>,
     },
-    /// The whole thing is over. Emitted by [`Executor::run`](crate::Executor::run)
-    /// and not by [`resume`](crate::Executor::resume): a slice is not a
-    /// `forward`. It is what tells a writer where one record ends.
+    /// It is over. From [`run`](crate::Executor::run) only — a slice is not a
+    /// `forward` — so a writer knows where a record ends.
     Finished {
         /// How long all of it took.
         took: Duration,
     },
-    /// ...or it is over because of this: the other terminal fact, so a record
-    /// is closed either way. A node that failed said so as [`Fact::Failed`].
+    /// Or it is over because of this: the other terminal fact.
     Broke {
         /// What stopped it.
         why: String,
@@ -124,11 +95,8 @@ pub enum Fact {
 }
 
 impl Fact {
-    /// This fact as a name and text-to-text fields: **how it is written down**,
-    /// which is not how it is emitted.
-    ///
-    /// [`Fact::Elsewhere`] does not survive as a name — it becomes a `host`
-    /// field on whatever it wrapped, so a reader gets columns and not a tree.
+    /// This fact as a name and text-to-text fields, which is how it is written.
+    /// [`Fact::Elsewhere`] becomes a `host` field, so a reader gets columns.
     pub fn flattened(&self) -> (&str, Vec<(String, String)>) {
         match self {
             Self::Ran {
@@ -185,13 +153,10 @@ impl Fact {
                     took_us(took),
                 ],
             ),
-            // Already flat, and reshaping it here would be this crate deciding
-            // something about a vocabulary it does not know.
             Self::Said { kind, pairs } => (kind.as_str(), pairs.clone()),
             Self::Elsewhere { host, saw } => {
                 let (kind, mut said) = saw.flattened();
-                // Last, so that a fact which crossed two machines keeps the
-                // nearest host last and the reader sees the route in order.
+                // Last, so two machines leave the route in order.
                 said.push(("host".into(), host.to_string()));
                 (kind, said)
             }
@@ -200,21 +165,18 @@ impl Fact {
         }
     }
 
-    /// Whether this fact ends a run, whichever way. Asked by whoever writes
-    /// records so it does not have to know the vocabulary.
+    /// Whether it ends a run, so a writer need not know the vocabulary.
     pub fn ends_a_run(&self) -> bool {
         matches!(self, Self::Finished { .. } | Self::Broke { .. })
     }
 }
 
-/// A duration as whole microseconds — an integer, because this is text somebody
-/// reads with `cat` and something else parses.
+/// A duration as whole microseconds, since this is text people read and parse.
 fn took_us(took: &Duration) -> (String, String) {
     ("took_us".into(), took.as_micros().to_string())
 }
 
-/// And where it sat on the run's own timeline, which is what makes a picture of
-/// *what ran when* possible at all.
+/// Where it sat on the run's timeline, which is what makes a gantt possible.
 fn began_us(began: &Duration) -> (String, String) {
     ("began_us".into(), began.as_micros().to_string())
 }

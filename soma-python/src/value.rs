@@ -1,13 +1,7 @@
-//! Translating between `Value` and Python objects. Only that.
+//! Translating between `Value` and Python objects, symmetrically: what goes in as
+//! a list comes out as a list.
 //!
-//! The correspondence is deliberately symmetric: what goes in as a list comes
-//! out as a list. A conversion that does not round-trip is the kind of surprise
-//! nobody understands later.
-//!
-//! [`PyOpaque`] is the explicit exception: what you wrap with `Opaque(x)`
-//! crosses **without being converted** and comes out as the same object. It is
-//! asked for by hand precisely so it does not happen by accident — an unknown
-//! object still raises rather than slipping through opaque.
+//! `Opaque(x)` is the exception, asked for by hand so it never happens by accident.
 
 use crate::frame::PyFrame;
 use pyo3::exceptions::PyTypeError;
@@ -17,8 +11,7 @@ use somatize_core::Value;
 use somatize_data::Frame;
 use std::sync::Arc;
 
-/// Marks a value so it crosses the graph untouched. The node that receives it
-/// sees it **unwrapped**, so it is only written on returning.
+/// Marks a value so it crosses untouched; the receiver sees it unwrapped.
 #[pyclass(name = "Opaque", module = "somatize._somatize", frozen)]
 pub struct PyOpaque {
     /// The object as it is.
@@ -48,13 +41,9 @@ impl PyOpaque {
 /// What to do with something there is no variant for.
 #[derive(Clone, Copy)]
 enum Unknown {
-    /// Refuse it, which is what an **edge** does: there a bare tensor is a
-    /// mistake with two right answers — convert it, or say `Opaque` and mean it
-    /// — and the refusal is what makes the cost of the first one visible.
+    /// Refuse it, as an **edge** does: a bare tensor there has two right answers.
     Refused,
-    /// Wrap it, which is what a **store** does: there it is bytes either way, so
-    /// the refusal defends nothing and only makes whoever is keeping a map of
-    /// tensors write `Opaque` a hundred times.
+    /// Wrap it, as a **store** does: it is bytes either way, so refusing defends nothing.
     Wrapped,
 }
 
@@ -63,8 +52,7 @@ pub fn from_py(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     convert(obj, Unknown::Refused)
 }
 
-/// The same, for something on its way into a store: whatever has no variant is
-/// handed to the codecs instead of refused.
+/// The same into a store: what has no variant goes to the codecs, not refused.
 pub fn to_be_kept(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     convert(obj, Unknown::Wrapped)
 }
@@ -73,8 +61,7 @@ fn convert(obj: &Bound<'_, PyAny>, unknown: Unknown) -> PyResult<Value> {
     if let Ok(wrapped) = obj.downcast::<PyOpaque>() {
         return Ok(Value::opaque(wrapped.get().value.clone_ref(obj.py())));
     }
-    // A frame goes back the way it came: what crosses is the batch itself, an
-    // `Arc` clone of buffers that never left, and not a conversion of anything.
+    // A frame goes back as it came: an `Arc` clone of buffers that never left.
     if let Ok(frame) = obj.downcast::<PyFrame>() {
         return Ok(frame.get().frame().clone().value());
     }
@@ -144,9 +131,7 @@ pub fn to_py(py: Python<'_>, value: &Value) -> PyResult<PyObject> {
         }
         Value::Opaque(_) => match value.downcast::<PyObject>() {
             Some(obj) => obj.clone_ref(py),
-            // Not everything opaque was put there by Python any more: a source
-            // is a Rust node, and what it produced has to be something a Python
-            // node can be handed.
+            // Not everything opaque came from Python: a source is a Rust node.
             None => match Frame::of(value) {
                 Some(frame) => Py::new(py, PyFrame::new(frame.clone()))?.into_any(),
                 None => {

@@ -1,9 +1,6 @@
-//! The seam with Python. It translates, it does not decide.
-//!
-//! The topology and the contract live in `somatize_core`, which does not know
-//! there is Python behind it. What this crate adds is the one thing the core
-//! cannot have: the id → Python object map, and the two calling conventions. If
-//! a domain rule ends up written here, it is in the wrong place.
+//! The seam with Python: it translates, it does not decide. What it adds is the
+//! id → Python object map and the two calling conventions. A domain rule written
+//! here is in the wrong place.
 
 #[cfg(feature = "remote")]
 mod broker;
@@ -25,11 +22,8 @@ use node::{PyCtx, PyNode};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-// Not behind `remote`, and it was: `Host`, `Packing` and `distribute` are the
-// **core's** — where a node runs, what is packed for it and how a plan is cut
-// are facts about the graph, and the wire is only who carries the result. With
-// the import gated, `--no-default-features` did not compile at all, which is
-// the one thing that build exists to prove.
+// Not behind `remote`: these are the core's, and gating them broke
+// `--no-default-features`, which is what that build exists to prove.
 use somatize_core::{
     CacheError, Checked, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host,
     Keys, NodeEntry, NodeId, Packing, RunError, compile, distribute,
@@ -53,8 +47,7 @@ fn compile_err(e: CompileError) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
-/// The same for a cache that was declared where it cannot be honoured. It is
-/// raised **before** the first node runs, which is the whole point of asking.
+/// A cache declared where it cannot be honoured, raised before the first node runs.
 fn memory_err(e: CacheError) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
@@ -64,10 +57,8 @@ fn run_err(e: RunError) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
-/// What was handed to `stamping=`, as pairs of text. Text on both sides and
-/// refused otherwise, rather than `str()` over whatever arrived: a `Path` that
-/// stringifies into somebody's home directory is provenance that means nothing
-/// on the machine that reads it.
+/// What was handed to `stamping=`. Text on both sides, never `str()`: a `Path`
+/// that stringifies into a home directory means nothing on the reading machine.
 fn stamped(said: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
     let map = said.downcast::<PyDict>().map_err(|_| {
         PyValueError::new_err(format!(
@@ -81,10 +72,8 @@ fn stamped(said: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
         .map(
             |(what, told)| match (what.extract::<String>(), told.extract::<String>()) {
                 (Ok(what), Ok(told)) => match somatize_core::OURS.contains(&what.as_str()) {
-                    // Refused and not quietly dropped. Somebody stamping `node`
-                    // believes they are saying something, and a value that came
-                    // back saying another node produced it would be the one kind of
-                    // mistake this whole mechanism exists to make impossible.
+                    // Refused, not dropped: a value claiming another node produced it is the mistake
+                    // this exists to make impossible.
                     true => Err(PyValueError::new_err(format!(
                         "`{what}` is written by the engine itself, so `stamping` cannot set it: \
                      {} are its own. Anything else is yours",
@@ -103,16 +92,10 @@ fn stamped(said: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
 /// `somatize.Graph` — the core's topology plus the implementations.
 #[pyclass(name = "Graph", module = "somatize._somatize", subclass)]
 struct PyGraph {
-    /// What exists, where each one runs, what is remembered of it and what
-    /// executes it.
-    ///
-    /// Checked from the start and always: this class builds by call, and every
-    /// call answers its own mistake to Python before anything is written down.
-    /// The draft state is for the Rust expression, where `>>` has nowhere to
-    /// put an error until the end.
+    /// What exists, where each runs, what is remembered, and what executes it. Checked
+    /// always: this builds by call, and every call answers its own mistake.
     graph: Graph<Checked>,
-    /// The object exactly as the user passed it, unwrapped, so it can be
-    /// handed back.
+    /// The object as the user passed it, so it can be handed back.
     implementations: HashMap<String, PyObject>,
 }
 
@@ -126,8 +109,8 @@ impl PyGraph {
         }
     }
 
-    /// Adds a node — any object with `forward(input, ctx)` — and returns its
-    /// id. `node(obj)` names it for you, `node("id", obj)` you name it.
+    /// Adds a node and returns its id. `node(obj)` names it for you, `node("id", obj)`
+    /// you name it.
     #[pyo3(signature = (*args))]
     fn node(&mut self, args: &Bound<'_, PyTuple>) -> PyResult<String> {
         let (id, implementation) = self.name_and_object(args)?;
@@ -135,8 +118,7 @@ impl PyGraph {
         // Before touching the graph: an object that cannot be a node fails here.
         let wrapped = PyNode::new(&implementation)?;
 
-        // What implements it, said here because here is where the object is:
-        // the class's name is half of what a key is built out of.
+        // Said here, where the object is: the class's name is half of a key.
         self.graph
             .add(id.clone(), Arc::new(wrapped), type_name(&implementation)?)
             .map_err(to_py_err)?;
@@ -151,8 +133,7 @@ impl PyGraph {
         Ok(())
     }
 
-    /// Places a node on a device. The primitive the DSL's `.on()` ends up
-    /// calling, and what you use when you only have the id.
+    /// Places a node on a device: the primitive `.on()` ends at.
     fn place(&mut self, node_id: &str, device: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         let device: Device = device.parse().map_err(device_err)?;
@@ -160,19 +141,15 @@ impl PyGraph {
         Ok(())
     }
 
-    /// Sends a node to a host, by name: the other half of `place`, independent
-    /// of it. What the name resolves to is decided by whoever executes, in
-    /// `forward(broker=…)`.
+    /// Sends a node to a host by name; what it resolves to is `forward(broker=…)`'s.
     fn place_at(&mut self, node_id: &str, host: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         self.said(&id, |e| e.host = Some(Host::from(host)));
         Ok(())
     }
 
-    /// Says this node's state does not change from here on, with the digest of
-    /// the state it is settled at if the caller knows how to hash weights. The
-    /// primitive `.frozen()` ends at, and it **declares**: making it true is
-    /// `somatize.torch.freeze`.
+    /// Says its state does not change from here, with a digest if the caller can hash.
+    /// It **declares**: making it true is `somatize.torch.freeze`.
     #[pyo3(signature = (node_id, state = None))]
     fn freeze(&mut self, node_id: &str, state: Option<String>) -> PyResult<()> {
         let id = self.known(node_id)?;
@@ -180,16 +157,14 @@ impl PyGraph {
         Ok(())
     }
 
-    /// Says this node maps over the items of its input: a list in, a list as
-    /// long out. What it buys is a cache with the grain of an **item**.
+    /// Says it maps over its input's items, which buys a cache with the grain of one.
     fn mapped(&mut self, node_id: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         self.said(&id, |e| e.mapped = true);
         Ok(())
     }
 
-    /// Says this node's output is worth keeping, with the salt that tells apart
-    /// two runs the key cannot tell apart on its own.
+    /// Says its output is worth keeping, with a salt to tell apart two runs.
     #[pyo3(signature = (node_id, salt = None))]
     fn cache(&mut self, node_id: &str, salt: Option<String>) -> PyResult<()> {
         let id = self.known(node_id)?;
@@ -197,17 +172,15 @@ impl PyGraph {
         Ok(())
     }
 
-    /// Notes what this node was built with, digested. **In the key**, beside
-    /// the identity: `Embed(512)` and `Embed(64)` are one class and two answers.
+    /// What it was built with, digested. In the key: `Embed(512)` and `Embed(64)` are
+    /// one class and two answers.
     fn declared_as(&mut self, node_id: &str, declaration: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         self.said(&id, |e| e.declaration = Some(declaration.to_string()));
         Ok(())
     }
 
-    /// Notes which version of the code this graph was written against.
-    /// **Metadata**: never in a key, compared on a hit and said on `stderr` if
-    /// it differs.
+    /// Which version of the code it was written against. Never in a key.
     fn written_as(&mut self, node_id: &str, fingerprint: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         self.said(&id, |e| e.fingerprint = Some(fingerprint.to_string()));
@@ -229,21 +202,18 @@ impl PyGraph {
         self.about(py, |e| e.identity.clone().map(Some))
     }
 
-    /// What each node was built with, digested, for those where it could be
-    /// said.
+    /// What each node was built with, where it could be said.
     fn declarations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         self.about(py, |e| e.declaration.clone().map(Some))
     }
 
-    /// Which version of the code each node was written against, for those
-    /// where it was noted.
+    /// Which version of the code each node was written against, where noted.
     fn fingerprints<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         self.about(py, |e| e.fingerprint.clone().map(Some))
     }
 
-    /// Which nodes map over the items of their input, in declaration order. A
-    /// list and not a dict, since mapping carries nothing beside it — and
-    /// `mapped_nodes` rather than `mapped`, which is already the setter.
+    /// Which nodes map over their input's items. `mapped_nodes`, since `mapped` is
+    /// already the setter.
     fn mapped_nodes(&self) -> Vec<String> {
         self.graph
             .entries()
@@ -328,36 +298,21 @@ impl PyGraph {
     }
 
     /// How this graph will be walked: the decided shape, already distributed.
-    /// With no host set, `distribute` changes nothing.
     fn plan(&self) -> PyResult<String> {
         let plan = compile(&self.graph).map_err(compile_err)?;
         Ok(format!("{:?}", distribute(&plan, &self.graph)))
     }
 
-    /// The same shape, as **data**: `Plan`'s own serde form, as JSON text.
-    ///
-    /// Two methods because they answer to different readers: `plan()` is for a
-    /// person, and this one is for whoever draws it — parsing a `Debug` to find
-    /// out what runs beside what is how a renderer starts lying.
+    /// The same shape as data, for whoever draws it: parsing a `Debug` is how a
+    /// renderer starts lying.
     fn plan_json(&self) -> PyResult<String> {
         let plan = compile(&self.graph).map_err(compile_err)?;
         serde_json::to_string(&distribute(&plan, &self.graph))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    /// What each node's output will be called, with **nothing executed**.
-    ///
-    /// The pass `forward` makes before its first node, asked for on its own:
-    /// `{"keys": {node: name}, "unneeded": [node, ...]}`, where `unneeded` is
-    /// what would not have to run because something below it is already kept.
-    ///
-    /// `store=` for the same reason `forward` takes one — without a keeper
-    /// nothing is named. A directory nothing was written to answers fine.
-    ///
-    /// Two kinds of node are missing from `keys` and it is not an omission: a
-    /// `.mapped()` one, and anything under an input that cannot be written down.
-    /// Read the absence as *cannot tell*, never as *did not change*. Both parts
-    /// are ordered by id, because this crosses a process boundary.
+    /// What each node's output will be called, with nothing executed. A `.mapped()` node
+    /// is absent, which means *cannot tell* and never *did not change*.
     #[pyo3(signature = (input = None, *, store = None))]
     fn foreseen_json(
         &self,
@@ -389,23 +344,8 @@ impl PyGraph {
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    /// Executes the whole graph and returns what it produced.
-    ///
-    /// `broker=` says who knows where each host is; a node sent to a host that
-    /// is not there is **not executed here just in case**. `store=` is a
-    /// directory: whatever was declared `.cached()` is looked up before being
-    /// computed and kept after, and whether it can honestly be kept is asked
-    /// **here**, before the first node runs.
-    ///
-    /// `watching=` is told what happens as it happens — a `Recorder`, any
-    /// callable, or a list. What a worker saw comes back down the connection
-    /// that was already open, saying which host it was.
-    ///
-    /// `stamping=` is a `{str: str}` written beside everything this run keeps,
-    /// on top of the node, the fingerprint and the input. A store outlives every
-    /// process that wrote to it and a key does not run backwards, so what cannot
-    /// be recovered is written down now. The core is not told what any of those
-    /// words mean.
+    /// Executes the whole graph. `broker=` says where each host is, `store=` is where
+    /// `.cached()` looks, `watching=` is told as it happens, `stamping=` is written down.
     #[pyo3(signature = (input = None, *, broker = None, store = None, watching = None, stamping = None))]
     fn forward(
         &self,
@@ -423,9 +363,7 @@ impl PyGraph {
         let plan = compile(&self.graph).map_err(compile_err)?;
         let plan = distribute(&plan, &self.graph);
 
-        // One handle per host the graph names, and **the broker's own**: the
-        // same one that was provisioned a moment ago, because a second handle
-        // for a host would carry the catalog nobody dispatches through.
+        // The broker's own handle: a second one would carry a catalog nobody dispatches.
         #[cfg(feature = "remote")]
         let met: Vec<(Host, std::sync::Arc<somatize_fabric_broker::Reaching>)> = match broker {
             None => Vec::new(),
@@ -446,8 +384,7 @@ impl PyGraph {
             }
         };
 
-        // Without the wire there is nowhere for a slice to go, and saying so is
-        // better than running the graph here and quietly ignoring `.at()`.
+        // Better than running it here and quietly ignoring `.at()`.
         #[cfg(not(feature = "remote"))]
         if broker.is_some() {
             return Err(PyValueError::new_err(
@@ -456,22 +393,16 @@ impl PyGraph {
             ));
         }
 
-        // Before anything else, and **whether or not there is a store**: a
-        // `.cached()` over something that can still change is wrong today, not
-        // the day somebody adds a directory to the call. It costs a walk of the
-        // graph, and only to whoever declared a cache.
+        // Whether or not there is a store: a wrong `.cached()` is wrong today.
         if self.keeps_anything() {
             self.graph.cacheable().map_err(memory_err)?;
         }
         let kept = store::opened(store)?;
         let cache = kept.as_ref().map(|kept| Cache::over(&**kept));
-        // The codecs in front, so what reaches the store is bytes and the store
-        // never learns Python exists.
+        // Codecs in front, so the store never learns Python exists.
         let packing = cache.as_ref().map(|cache| Packing::over(cache, &Codecs));
 
-        // What is remembered always goes in, keeper or no keeper: it is the
-        // graph's, and it travels with a slice sent to a worker that may well be
-        // the only one keeping anything.
+        // In with or without a keeper: a worker may be the only one keeping anything.
         let mut executor = Executor::new(&self.graph);
         #[cfg(feature = "remote")]
         for (host, reaching) in &met {
@@ -480,22 +411,18 @@ impl PyGraph {
         if let Some(packing) = &packing {
             executor = executor.keeping(packing);
         }
-        // Sorted, so two runs of the same thing write the same record: a `dict`
-        // iterates in insertion order, and provenance that depends on the order
-        // somebody built a dictionary is provenance you cannot compare.
+        // Sorted: provenance that depends on how a dict was built cannot be compared.
         if let Some(stamping) = stamping {
             let mut said = stamped(stamping)?;
             said.sort();
             executor = executor.stamping(said);
         }
-        // Built before the GIL is released, like the workers: what it holds is
-        // a Python object, and that cannot be reached for once the GIL is gone.
+        // Before the GIL is released: what it holds cannot be reached for without it.
         let told = watching.map(watcher::watching).transpose()?;
         if let Some(told) = &told {
             executor = executor.watching(told.as_ref());
         }
-        // Mandatory, not an optimization: a wave spawns threads that call
-        // Python `forward`s, and they would all hang waiting for the GIL.
+        // Mandatory: a wave's threads would all hang waiting for the GIL.
         let out = py
             .allow_threads(|| executor.run(&plan, start))
             .map_err(run_err)?;
@@ -520,8 +447,7 @@ impl PyGraph {
 }
 
 impl PyGraph {
-    /// Reads `(obj)` or `(id, obj)`. Without an id the name comes from the
-    /// class: `CleanText` → `clean_text`, suffixed if already taken.
+    /// Reads `(obj)` or `(id, obj)`; without an id, `CleanText` → `clean_text`.
     fn name_and_object<'py>(
         &self,
         args: &Bound<'py, PyTuple>,
@@ -542,9 +468,7 @@ impl PyGraph {
         }
     }
 
-    /// What is remembered about each node that has anything said about it, in
-    /// declaration order. The shape of `devices()` and `hosts()`, written once
-    /// for the four questions it answers.
+    /// What is said about each node, in declaration order. Written once for four.
     fn about<'py>(
         &self,
         py: Python<'py>,
@@ -564,9 +488,7 @@ impl PyGraph {
         what(self.graph.entry_mut(id).expect("`known` checked it"));
     }
 
-    /// Whether any node of this graph says its output is worth keeping. What
-    /// the checks before a run hang off: a graph that declares nothing pays for
-    /// nothing.
+    /// Whether any node keeps its output, so a graph declaring nothing pays nothing.
     fn keeps_anything(&self) -> bool {
         self.graph.entries().any(|e| e.cached.is_some())
     }

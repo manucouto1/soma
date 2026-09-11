@@ -10,8 +10,7 @@ fn the_same_bytes_give_the_same_digest() {
 
 #[test]
 fn it_says_which_algorithm_it_is() {
-    // The prefix is what allows another one the day it is needed without every
-    // stored name becoming ambiguous.
+    // The prefix allows another algorithm without every stored name going ambiguous.
     let digest = Digest::of(b"hello").to_string();
 
     assert!(digest.starts_with("sha256:"), "{digest}");
@@ -20,8 +19,7 @@ fn it_says_which_algorithm_it_is() {
 
 #[test]
 fn it_is_the_sha256_everyone_else_computes() {
-    // Not our own hash: `sha256sum`, `hashlib`, and the `sha256:` ids the Python
-    // client already writes have to agree with this.
+    // Not our own hash: `sha256sum`, `hashlib` and the Python client have to agree.
     assert_eq!(
         Digest::of(b"abc").to_string(),
         "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

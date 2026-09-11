@@ -1,13 +1,8 @@
 """A real end-to-end pipeline: text → encoder → bottleneck → LSTM.
 
-It is the case that motivated `Opaque`, and it is here in full for two reasons:
-it checks that the gradients cross several nodes, and it **documents the
-pattern** — how a node with parameters is written, where the training loop goes
-and what happens when a node in the pipeline has no gradients.
-
-The "LLM" is an `Embedding` + `TransformerEncoderLayer`, not a real model: what
-is tested is the seam, not the model. With a HuggingFace `AutoModel` the pattern
-is identical.
+The case that motivated `Opaque`, here in full because it checks that gradients
+cross several nodes and documents the pattern. The "LLM" is an `Embedding` plus
+a `TransformerEncoderLayer`: what is tested is the seam, not the model.
 """
 
 import pytest
@@ -21,11 +16,7 @@ VOCAB, DIM, BOTTLENECK, CLASSES, LENGTH = 64, 32, 8, 3, 6
 
 
 def _ids(texts):
-    """A toy tokenizer, deliberately deterministic.
-
-    `hash()` of a str is salted per process in Python, so a test using it would
-    give a different tokenization on every run.
-    """
+    """A toy tokenizer, deterministic: `hash()` of a str is salted per process."""
     rows = []
     for t in texts:
         words = [sum(map(ord, w)) % VOCAB for w in t.split()][:LENGTH]
@@ -38,12 +29,7 @@ class Lemmatizer(Node):
         return [t.strip().lower().replace("running", "run") for t in texts]
 
 
-# The three with parameters. Note: they hold the modules, they do not
-# inherit from nn.Module.
-#
-# Inheriting from `nn.Module` registers the parameters on its own, but breaks
-# calling the node as a module: our `forward` carries `ctx` and torch calls it
-# without one.
+# They hold the modules: `nn.Module` would call `forward` without a `ctx`.
 
 
 class Encoder(Node):

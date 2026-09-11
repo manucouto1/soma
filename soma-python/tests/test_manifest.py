@@ -29,12 +29,8 @@ BASE = """
 
 @pytest.fixture
 def write(tmp_path, monkeypatch):
-    """Writes a module and imports it fresh, even under the same name.
-
-    Rewriting a file in place is how a worker with a half-updated clone is
-    simulated, and it takes evicting three caches: `sys.modules`, the import
-    finders\' and `linecache`\'s — the last is where `inspect.getsource` reads
-    from, so without clearing it the fingerprint would come out of the old text.
+    """Writes a module and imports it fresh, evicting three caches: `sys.modules`, the
+    finders' and `linecache`'s — the last is where `inspect.getsource` reads.
     """
     monkeypatch.syspath_prepend(str(tmp_path))
     written = []
@@ -56,8 +52,7 @@ def test_the_kind_is_what_the_wire_calls_it():
 
 
 def test_the_state_travels_and_the_code_does_not(write):
-    # The whole point: a `Filter(5)` is a class name plus a `__dict__`, not
-    # bytecode. `cloudpickle` of the same thing goes past ten kilobytes.
+    # A class name plus a `__dict__`: cloudpickle of it goes past ten kilobytes.
     module = write(BASE)
     blob = pack({"f": module.Filter(5)})
 
@@ -78,8 +73,7 @@ def test_another_version_of_the_class_stops_it(write):
     module = write(BASE)
     blob = pack({"f": module.Filter(5)})
 
-    # The same module rewritten in place: the name resolves, the fingerprint
-    # does not match.
+    # Rewritten in place: the name resolves and the fingerprint does not match.
     changed = BASE.replace("len(w) > self.threshold", "len(w) >= self.threshold")
     assert changed != BASE
     write(changed, name=module.__name__)
@@ -107,8 +101,7 @@ def test_lucky_executes_whatever_it_has_and_warns(write):
 
 
 def test_a_class_that_is_not_yours_is_not_versioned(write):
-    # A `dict` or a `str` inside the state resolves as always: there is nothing
-    # to version in the standard library.
+    # Nothing in the standard library has a version to check.
     module = write(BASE)
     node = module.Filter(5)
     node.extra = {"a": [1, 2]}
@@ -116,10 +109,7 @@ def test_a_class_that_is_not_yours_is_not_versioned(write):
     assert unpack(pack({"f": node}))["f"].extra == {"a": [1, 2]}
 
 
-#
-# Moving a class between files without touching it does not change its
-# fingerprint — on purpose, so it stays the same version. Then the hint stops
-# holding and the name still does.
+# Moving a class between files keeps its fingerprint, so only the hint stops.
 
 
 @pytest.fixture

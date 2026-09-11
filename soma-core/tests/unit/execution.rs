@@ -112,19 +112,10 @@ fn a_filters_failure_says_which_node_it_was() {
 
 #[test]
 fn what_a_node_kept_is_still_there_the_next_time_the_graph_runs() {
-    // The catalog holds **the node**, not a copy per run, so its state outlives
-    // a `forward`. That is not incidental — a worker keeping its catalog is what
-    // lets an activation stay alive on the far side of a cut, and CU14 rests on
-    // it.
-    //
-    // The other face of it is a trap, and this is where it is written down: a
-    // node that counts answers a second run differently from the first, and
-    // nothing warns. The engine promises the same **plan**, not that a node
-    // without memory is the only kind there is — and now that a node runs to the
-    // end on its own, whatever it keeps is entirely its own business.
+    // A node outlives a `forward`, which is what lets an activation stay alive
+    // across a cut — and means a node that counts answers a second run differently.
     struct Counts(std::sync::Mutex<f64>);
-    // Nothing declared: what it holds is the count, and a count that goes into
-    // a key is the bug CU27 paid for.
+    // Nothing declared: a count in a key is the bug CU27 paid for.
     somatize_core::somatize!(Counts);
     impl Node for Counts {
         fn forward(&self, _input: &Value, _ctx: &Ctx<'_>) -> Result<Value, NodeError> {
@@ -154,8 +145,7 @@ fn what_a_node_kept_is_still_there_the_next_time_the_graph_runs() {
     );
 }
 
-/// Builds the graph, compiles it and runs it with nodes that note where they
-/// went. Returns the journal and what came out.
+/// Runs the graph with nodes that note where they went.
 fn run_noting(
     nodes: &[&'static str],
     edges: &[(&str, &str)],
@@ -176,9 +166,7 @@ fn run_noting(
 
 #[test]
 fn the_real_execution_order_respects_the_edges() {
-    // The plan states an order; this checks the one that **actually** happens,
-    // with threads in the way. A node cannot have executed before any of its
-    // predecessors.
+    // The order that actually happens, with threads in the way.
     let edges = [
         ("a", "b"),
         ("b", "b2"),
@@ -208,9 +196,7 @@ fn the_real_execution_order_respects_the_edges() {
 
 #[test]
 fn a_whole_branch_runs_on_the_same_thread() {
-    // It is what decomposing by branch rather than by topological level buys:
-    // the branch is pinned to a thread, and the day a node has a device — which
-    // in torch is *thread-local* — it is set once and not at every step.
+    // What branch-wise decomposition buys: a device, thread-local in torch, is set once.
     let (journal, output) = run_noting(
         &["a", "b", "b2", "b3", "c", "c2", "d"],
         &[
@@ -242,9 +228,7 @@ fn a_whole_branch_runs_on_the_same_thread() {
 
 #[test]
 fn the_branches_of_a_wave_really_do_run_at_the_same_time() {
-    // Without sleeping for a millisecond: the two nodes agree to meet, and were
-    // they executed one after the other the first would wait for the second
-    // until the deadline ran out.
+    // Without sleeping a millisecond: run in sequence, the first waits out the deadline.
     let point = MeetingPoint::new();
     let mut g = Graph::new();
     for id in ["left", "right"] {
@@ -311,9 +295,7 @@ fn the_diamond_gives_the_same_result_with_a_wave_as_without_one() {
 
 #[test]
 fn what_each_branch_produces_reaches_whoever_reads_it() {
-    // Branches work on a copy of what was produced and are merged on rejoining;
-    // the join node has to see what both produced, including what happened
-    // inside each branch.
+    // Branches work on a copy and merge on rejoining, so the join sees both.
     let mut g = Graph::new();
     for (id, how_much) in [
         ("a", 1.0),
@@ -344,9 +326,7 @@ fn what_each_branch_produces_reaches_whoever_reads_it() {
 
 #[test]
 fn two_failing_branches_always_give_the_first_ones_error() {
-    // Both genuinely fail at the same time — they agree to meet before breaking
-    // — so which one fails first on the clock is a race. The error that counts
-    // cannot depend on it: it is the first declared branch's.
+    // Both fail at once, so which is first on the clock is a race: declaration order wins.
     let point = MeetingPoint::new();
     let mut g = Graph::new();
     for (id, message) in [
@@ -376,9 +356,7 @@ fn two_failing_branches_always_give_the_first_ones_error() {
 
 #[test]
 fn one_branchs_failure_does_not_hide_the_others_if_that_one_comes_first() {
-    // The same graph with the branches the other way round gives the other
-    // error: it is not that "left" always wins, it is that declaration order
-    // wins.
+    // Branches the other way round give the other error: declaration order, not "left".
     let mut g = Graph::new();
     g.add("right", Arc::new(Fail), "Fail").unwrap();
     g.add("left", Arc::new(Fail), "Fail").unwrap();
@@ -421,8 +399,7 @@ fn a_wave_that_is_the_whole_plan_returns_the_map_of_its_leaves() {
 
 #[test]
 fn a_graph_that_is_not_series_parallel_still_executes_correctly() {
-    // The N: not a single wave, but the result is right and `d` sees both
-    // inputs.
+    // The N: not a single wave, but `d` still sees both inputs.
     let mut g = Graph::new();
     for (id, how_much) in [("a", 1.0), ("b", 2.0), ("c", 100.0)] {
         g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
@@ -501,8 +478,7 @@ fn each_node_sees_its_own_and_only_its_own() {
 
 #[test]
 fn the_branches_of_a_wave_see_different_devices_each_on_its_own_thread() {
-    // It is the reason CU9 came before this: a whole branch runs on one thread,
-    // so it can set its device once and have it hold.
+    // A whole branch runs on one thread, so it sets its device once and it holds.
     let ledger = Ledger::new();
     let mut g = witnesses(&["source", "left", "right"], &ledger);
     g.add_edge("source", "left").unwrap();
@@ -521,12 +497,7 @@ fn the_branches_of_a_wave_see_different_devices_each_on_its_own_thread() {
 
 #[test]
 fn a_place_cannot_be_given_to_someone_who_is_not_there() {
-    // This used to say that a bare `Placement` cannot check its ids, and that
-    // checking happens where there is a graph in front of you. There is always
-    // a graph in front of you now — a device is a field of a node — so naming a
-    // stranger is not harmless, it is **unrepresentable**, which is the
-    // stronger half of what the old test was protecting. That no node swallows
-    // a neighbour's device is `each_node_sees_its_own_and_only_its_own`.
+    // Naming a stranger is unrepresentable now that a device is a field of a node.
     let ledger = Ledger::new();
     let mut g = witnesses(&["a"], &ledger);
 
@@ -576,9 +547,7 @@ fn a_slice_on_another_host_without_a_transport_stops_saying_which() {
 
 #[test]
 fn without_distributing_the_same_graph_runs_as_always() {
-    // The other half of the test above: what stops the execution is the
-    // distribution, not the placement. The same graph, said to run on the same
-    // host, and a plan that has not been through `distribute` runs in full.
+    // What stops execution is the distribution, not the placement.
     let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
         .checked()
         .unwrap();
@@ -592,10 +561,7 @@ fn without_distributing_the_same_graph_runs_as_always() {
 
 #[test]
 fn what_runs_away_still_counts_as_a_leaf() {
-    // `terminals` goes through a `Remote`: distributing does not change what the
-    // graph produces, only where. If it did not go through, the output of a
-    // distributed plan would stop being a map and nobody would find out until
-    // there was a transport.
+    // `terminals` goes through a `Remote`: distributing changes where, not what.
     let g = (node("a", Add(1.0)).at("w1") | node("b", Add(2.0)))
         .checked()
         .unwrap();
@@ -610,9 +576,7 @@ fn what_runs_away_still_counts_as_a_leaf() {
     );
 }
 
-/// A chain of `Add`s. It used to be built twice — one catalog for here, one for
-/// "there" — and there is one graph now: what the far side needs travels inside
-/// the slice, and the double that plays it reads it from there.
+/// A chain of `Add`s. What the far side needs travels inside the slice.
 fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, how_much) in nodes {
@@ -636,8 +600,7 @@ fn away(mut g: Graph<Checked>, ids: &[&str]) -> Graph<Checked> {
 
 #[test]
 fn the_transport_is_sent_only_what_the_slice_needs() {
-    // `c` reads from `b`, and `b` ran here. What travels is `b` and nothing
-    // else: `a` was also produced here and nobody over there looks at it.
+    // What travels is `b` alone: `a` was produced here and nobody there reads it.
     let g = both_sides(
         &[("a", 1.0), ("b", 10.0), ("c", 100.0)],
         &[("a", "b"), ("b", "c")],
@@ -750,8 +713,7 @@ fn whatever_the_transport_says_is_attributed_to_the_host() {
 
 #[test]
 fn distributed_or_not_the_result_is_the_same() {
-    // The invariant that makes distributing a decision and not a change of
-    // semantics. Over a diamond, which is where most things can go wrong.
+    // Distributing is a decision, not a change of semantics. Over a diamond.
     let mut g = Graph::new();
     for id in ["s", "l", "r"] {
         g.add(id, Arc::new(Add(1.0)), "Add").unwrap();
@@ -834,8 +796,7 @@ fn resume_does_not_return_what_arrived() {
 
 #[test]
 fn resume_returns_what_was_produced_ordered_by_id() {
-    // A `HashMap` iterates differently in each process, and this crosses exactly
-    // that boundary: without an order, two equal runs would give different bytes.
+    // Crosses a process boundary: without an order, two equal runs give different bytes.
     let mut g = Graph::new();
     for id in ["z", "a", "m"] {
         g.add(id, Arc::new(Add(1.0)), "Add").unwrap();
@@ -872,13 +833,8 @@ fn resume_of_an_empty_plan_returns_its_input_and_nothing_produced() {
 
 #[test]
 fn what_stayed_over_there_names_both_ends_when_somebody_here_reads_it() {
-    // The slice answers fine: what it produced in the middle was read where it
-    // ran, and its own value travels. What cannot happen is somebody **here**
-    // reading that middle — and the walk says which value and which reader,
-    // instead of finding a hole where a predecessor should be.
-    // `opaque` runs over there and produces something that only exists in the
-    // process it ran in, so it cannot come back — the double executes the very
-    // slice that crossed, which is where `Opaquely` sits.
+    // The middle of a slice is read where it ran; what cannot happen is reading it here.
+    // `Opaquely` sits in the slice that crossed, and what it makes cannot come back.
     let mut g = Graph::new();
     g.add("opaque", Arc::new(Opaquely), "Opaquely").unwrap();
     g.add("reads", Arc::new(Anything), "Anything").unwrap();
@@ -914,8 +870,7 @@ fn what_stayed_over_there_names_both_ends_when_somebody_here_reads_it() {
 
 #[test]
 fn an_outcome_leaves_behind_what_cannot_travel_and_keeps_what_it_answers_with() {
-    // `last` has a reader on the other side by definition, so it is not
-    // filtered; what is, is the middle of the slice, read where it ran.
+    // `last` has a reader by definition; what is filtered is the middle.
     let outcome = Outcome {
         last: Value::number(1.0),
         produced: vec![
@@ -944,14 +899,8 @@ fn watched(who: &'static str) -> (Graph<Checked>, Arc<Journal>) {
 
 #[test]
 fn the_graph_input_is_weighed_once_and_not_once_more_for_the_root() {
-    // A toll, and the only one naming cannot argue away: everything but the
-    // input is already a name, so a cache has to look at all of the input, on
-    // every step, hit or miss. CU24 measured 121 ms for a 19 MB batch.
-    //
-    // `run` weighs it for the record before the walk begins and a root's name
-    // is built on that very digest, so weighing it again pays the toll twice —
-    // which is exactly what asking early saves. It came back once already, and
-    // silently: every other test in this file passes either way.
+    // The one toll naming cannot argue away: CU24 measured 121 ms for a 19 MB batch,
+    // and weighing it twice pays it twice — a regression every other test passes either way.
     let (g, _journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1000,8 +949,7 @@ fn what_is_kept_is_not_computed_again() {
 
 #[test]
 fn a_different_input_is_a_different_name_and_the_node_runs() {
-    // Why the root is the one place content is hashed: a cache that answers the
-    // same for two inputs is not a cache.
+    // Why a root hashes content: a cache that answers the same for two inputs is none.
     let (g, journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1019,8 +967,7 @@ fn a_different_input_is_a_different_name_and_the_node_runs() {
 
 #[test]
 fn what_is_above_names_what_is_below() {
-    // The Merkle rule, seen from outside: the same node, the same code, and a
-    // predecessor settled at another state — another name, and no hit.
+    // The Merkle rule from outside: a predecessor at another state is another name.
     let name_of_head = |state: &str| {
         let mut g = (node("encoder", Add(1.0)).frozen().cached()
             >> node("head", Add(1.0)).frozen().cached())
@@ -1046,8 +993,7 @@ fn what_is_above_names_what_is_below() {
 
 #[test]
 fn the_fingerprint_of_the_code_is_not_part_of_the_name() {
-    // Deliberate: the fingerprint is beside the value and not in the key, so a
-    // cosmetic refactor does not invalidate half the store in silence.
+    // The fingerprint sits beside the value, so a cosmetic refactor invalidates nothing.
     let (g, journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1091,8 +1037,7 @@ fn the_fingerprint_of_the_code_is_not_part_of_the_name() {
 
 #[test]
 fn a_node_that_keeps_nothing_still_passes_its_name_on() {
-    // `.cached()` is opt-in; not declaring it must not break the chain, or
-    // declaring it node by node would declare it for the whole graph.
+    // Not declaring `.cached()` must not break the chain of keys.
     let journal = Journal::new();
     let g = (node("encoder", Witness("encoder", journal.clone())).frozen()
         >> node("head", Witness("head", journal.clone()))
@@ -1130,8 +1075,7 @@ fn a_node_that_keeps_nothing_still_passes_its_name_on() {
 
 #[test]
 fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
-    // An `Opaque` root: there is nothing to hash, so nothing below it has a
-    // name. The run goes on exactly as it did before any of this existed.
+    // An `Opaque` root has nothing to hash, so nothing below it has a name.
     let journal = Journal::new();
     let g = node("encoder", Witness("encoder", journal.clone()))
         .frozen()
@@ -1154,8 +1098,7 @@ fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
 
 #[test]
 fn nothing_is_named_without_somebody_to_hash_it() {
-    // The whole thing is behind `keeping`: a graph that declares a cache and an
-    // executor that was given no keeper runs as it always did.
+    // All of it is behind `keeping`: no keeper, and it runs as it always did.
     let (g, journal) = watched("encoder");
     let plan = compile(&g).unwrap();
 
@@ -1167,8 +1110,7 @@ fn nothing_is_named_without_somebody_to_hash_it() {
 
 #[test]
 fn the_names_a_slice_brings_are_not_the_names_it_gives() {
-    // What a worker answers with. The same retention as `produced`: what came in
-    // does not come back, or every hop would grow the answer.
+    // The same retention as `produced`, or every hop would grow the answer.
     let g = (node("encoder", Add(1.0)).frozen().cached()
         >> node("head", Add(1.0)).frozen().cached())
     .checked()
@@ -1205,9 +1147,7 @@ fn the_names_a_slice_brings_are_not_the_names_it_gives() {
 
 #[test]
 fn the_names_and_what_is_remembered_cross_to_the_other_side() {
-    // A slice that leaves has to name what it produces, so it needs the keys of
-    // what it reads and the table that says what any of it is. Both travel in
-    // the `Cargo`, like the placement: they are data.
+    // A slice names what it produces, so keys and the table travel in the `Cargo`.
     let g = (node("encoder", Add(1.0)).frozen().cached()
         >> node("head", Add(1.0)).frozen().cached().at("worker1"))
     .checked()
@@ -1245,8 +1185,7 @@ fn the_names_and_what_is_remembered_cross_to_the_other_side() {
 
 #[test]
 fn what_is_remembered_travels_with_nobody_here_to_keep_anything() {
-    // Not one call, for exactly this: a coordinator that keeps nothing still
-    // has to say what the nodes are.
+    // Not one call: a coordinator that keeps nothing still says what the nodes are.
     let g = node("head", Add(1.0))
         .frozen()
         .cached()
@@ -1268,8 +1207,7 @@ fn what_is_remembered_travels_with_nobody_here_to_keep_anything() {
     assert_eq!(head.identity.as_deref(), Some("Add"));
 }
 
-/// A one-node graph whose node maps, cached, with a journal of what it was made
-/// to look at.
+/// A one-node mapped graph, cached, journalling what it was made to look at.
 fn mapping() -> (Graph<Checked>, Arc<Journal>) {
     let journal = Journal::new();
     let graph = node("embed", EachOne(journal.clone()))
@@ -1311,8 +1249,7 @@ fn a_node_that_maps_answers_one_for_each_item() {
 
 #[test]
 fn and_it_maps_with_nobody_keeping_anything_at_all() {
-    // `.mapped()` is a contract before it is an optimization: hand it a list,
-    // get a list as long. That stays true with no keeper in sight.
+    // `.mapped()` is a contract before an optimization: a list in, a list as long out.
     let (g, _) = mapping();
     let plan = compile(&g).unwrap();
 
@@ -1346,9 +1283,8 @@ fn the_second_run_looks_at_nothing() {
 
 #[test]
 fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
-    // The whole reason this exists: with one name per node a new document makes
-    // all of them miss; with one per item the old ones are read back — and the
-    // answer keeps the input's order, not the order things were computed.
+    // One name per node and a new document misses all; per item, the old ones read back
+    // — and the answer keeps the input's order, not the order things were computed.
     let (g, journal) = mapping();
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1372,8 +1308,7 @@ fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
 
 #[test]
 fn an_item_is_named_after_itself_and_not_after_where_it_sits() {
-    // The same document in another list is the same item. If a name were built
-    // out of a position, this would miss on all four.
+    // A name built out of a position would miss on all four.
     let (g, journal) = mapping();
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1422,8 +1357,7 @@ fn and_so_is_an_answer_with_the_wrong_number_of_items() {
 
 #[test]
 fn what_reads_a_mapped_node_is_named_after_the_whole_list() {
-    // A node downstream is not mapped: it reads the list, all of it, so its name
-    // has to depend on all of it. Change one item and it has to miss.
+    // A downstream node reads all of the list, so one item changing has to miss.
     let journal = Journal::new();
     let g = (node("embed", EachOne(journal.clone()))
         .frozen()
@@ -1469,8 +1403,7 @@ fn under_a_kept_head() -> (Arc<Journal>, Graph<Checked>) {
 
 #[test]
 fn what_only_fed_an_answer_that_was_kept_is_not_run() {
-    // The expensive half is usually the top: a settled encoder, a dataset. This
-    // is what stops it running to have its result dropped a microsecond later.
+    // The expensive half is the top: this stops it running to be dropped a moment later.
     let (journal, g) = under_a_kept_head();
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1527,8 +1460,7 @@ fn and_it_says_so_rather_than_leaving_a_hole_in_the_record() {
 
 #[test]
 fn but_what_somebody_else_still_reads_is_run() {
-    // The rule is about **every** reader: skipping because one of them already
-    // has its answer would be wrong output, not a slow run.
+    // Every reader: skipping because one has its answer is wrong output, not a slow run.
     let journal = Journal::new();
     let mut g = Graph::new();
     for id in ["encoder", "head", "other"] {
@@ -1564,9 +1496,7 @@ fn but_what_somebody_else_still_reads_is_run() {
 
 #[test]
 fn a_node_that_maps_keeps_everything_above_it() {
-    // The one place this gives up, and in the safe direction: a mapped node's
-    // names are made out of its items, so they are unknowable until it has
-    // them. It counts as a miss and what feeds it stays.
+    // Gives up in the safe direction: a mapped node's names are unknowable until it runs.
     let journal = Journal::new();
     let mut g = Graph::new();
     g.add(
@@ -1610,8 +1540,7 @@ fn a_node_that_maps_keeps_everything_above_it() {
 
 #[test]
 fn and_a_slice_nobody_needs_is_not_sent_at_all() {
-    // The saving is the round trip and not the work: nothing reads what comes
-    // back, so no message is written at all.
+    // The saving is the round trip: no message is written at all.
     let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
     let mut g = away(g, &["a"]);
     for id in ["a", "b"] {
@@ -1656,8 +1585,7 @@ fn only_name(named: &std::collections::HashMap<NodeId, Keys>, id: &str) -> Key {
 
 #[test]
 fn the_names_foreseen_are_the_names_things_are_kept_under() {
-    // The whole contract in one assertion: what the cold pass says a node will
-    // be called is what the run calls it. Drift here is a diff that lies.
+    // What the cold pass says a node will be called is what the run calls it.
     let g = a_chain_kept_in_the_middle(None);
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1671,8 +1599,7 @@ fn the_names_foreseen_are_the_names_things_are_kept_under() {
 
 #[test]
 fn nothing_ran_to_find_out() {
-    // The recipe is enough, which is what makes the question askable about a
-    // graph nobody can execute here — no GPU, no dataset, no weights.
+    // The recipe is enough, so it can be asked of a graph nobody can execute here.
     let mut g = (node("a", Add(1.0)) >> node("b", Panics))
         .checked()
         .unwrap();
@@ -1689,9 +1616,8 @@ fn nothing_ran_to_find_out() {
 
 #[test]
 fn a_changed_recipe_renames_what_is_under_it_and_nothing_above() {
-    // A salt is the smallest change to a recipe there is, and it has to reach
-    // every name below and none above: that asymmetry is what tells an edit
-    // that invalidated an encoder from one that only touched the head.
+    // A salt reaches every name below and none above, which is the asymmetry that
+    // tells an edit that invalidated an encoder from one that touched the head.
     let plain = a_chain_kept_in_the_middle(None);
     let salted = a_chain_kept_in_the_middle(Some("a100-fp16"));
     let plan = compile(&plain).unwrap();
@@ -1720,9 +1646,7 @@ fn a_changed_recipe_renames_what_is_under_it_and_nothing_above() {
 
 #[test]
 fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
-    // A mapped node is named by items nobody has yet, so it and everything
-    // under it are left out. Reading that as "unchanged" is the one answer that
-    // costs somebody a week.
+    // A mapped node is named by items nobody has yet; reading that as "unchanged" costs a week.
     let g = (node("a", Add(1.0)).mapped() >> node("b", Mean))
         .checked()
         .unwrap();
@@ -1739,8 +1663,7 @@ fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
 
 #[test]
 fn without_a_keeper_nothing_is_named() {
-    // The same silence a run gets: the core has no algorithm to hash with, so a
-    // caller that forgot the store gets an empty answer and not a wrong one.
+    // No algorithm to hash with, so a forgotten store gets an empty answer, not a wrong one.
     let g = a_chain_kept_in_the_middle(None);
     let plan = compile(&g).unwrap();
 
@@ -1751,9 +1674,7 @@ fn without_a_keeper_nothing_is_named() {
 
 #[test]
 fn what_a_node_was_built_with_is_in_its_name() {
-    // The other half of *what implements this node*: `Embed(512)` and
-    // `Embed(64)` are one class and two answers, so without this the second is
-    // handed the first one's with no error and no warning.
+    // The other half of what implements a node: `Embed(512)` and `Embed(64)` are two answers.
     let g = a_chain_kept_in_the_middle(None);
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1779,8 +1700,7 @@ fn what_a_node_was_built_with_is_in_its_name() {
 
 #[test]
 fn and_nobody_saying_what_built_it_is_not_a_reason_to_refuse_a_name() {
-    // A graph built by hand, or one holding something unwritable twice the same
-    // way. Refusing is `cacheable`'s side of it; here there is still a name.
+    // Refusing is `cacheable`'s side of it; here there is still a name.
     let g = a_chain_kept_in_the_middle(None);
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1794,9 +1714,7 @@ fn and_nobody_saying_what_built_it_is_not_a_reason_to_refuse_a_name() {
 
 #[test]
 fn what_the_graph_was_fed_is_written_beside_what_it_produced() {
-    // A store outlives every process that wrote to it and a key does not run
-    // backwards, so *which input produced this blob* has no answer left. Only a
-    // keeper can hash a value, so the caller could not supply it either.
+    // A key does not run backwards, and only a keeper can hash a value.
     let (g, _journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1815,9 +1733,7 @@ fn what_the_graph_was_fed_is_written_beside_what_it_produced() {
 
 #[test]
 fn a_stamp_is_written_beside_everything_the_run_keeps() {
-    // The core must not learn what an environment or a commit is: they are
-    // facts about the world outside a graph, so they arrive as text the caller
-    // chose and pass through untouched.
+    // An environment and a commit are facts outside a graph: text in, untouched out.
     let (g, _journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1844,9 +1760,7 @@ fn a_stamp_is_written_beside_everything_the_run_keeps() {
 
 #[test]
 fn a_stamp_cannot_overwrite_what_the_engine_knows() {
-    // Dropped and not merely put last: whether the first or the last of two
-    // pairs wins is the reader's convention, and turning a list of pairs into a
-    // map takes the last. So the pair is never written.
+    // Dropped, not put last: turning pairs into a map takes the last one.
     let (g, _journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
@@ -1873,9 +1787,7 @@ fn a_stamp_cannot_overwrite_what_the_engine_knows() {
 
 #[test]
 fn a_slice_does_not_claim_to_know_what_the_graph_was_fed() {
-    // What arrives at a worker is a slice's input and not a graph's, so
-    // stamping it would be a confident lie about the one field nothing can
-    // check afterwards.
+    // A worker gets a slice's input, not a graph's, so stamping it would be a lie.
     let (g, _journal) = watched("encoder");
     let plan = compile(&g).unwrap();
     let notebook = Notebook::new();

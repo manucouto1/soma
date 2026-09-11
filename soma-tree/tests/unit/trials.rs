@@ -1,11 +1,7 @@
 //! A version's trials, read as soma writes them.
 //!
-//! The records are written **by hand and with soma's names** rather than by
-//! calling its `take`/`report`: what has to be defended is that this reader
-//! understands that format, and calling the other library's writer would have
-//! the two agree on any format at all, including one nobody has on disk. The
-//! format is documented in `study/_run.py`, and this is that documentation
-//! made executable.
+//! Written by hand with soma's names: calling its writer would have the two agree
+//! on any format at all. This is `study/_run.py`'s documentation made executable.
 
 use somatize_store::{Local, Store};
 use somatize_tree::trials::{Goal, Trials};
@@ -16,8 +12,7 @@ fn somewhere() -> (tempfile::TempDir, Local) {
     (at, kept)
 }
 
-/// A trial as soma binds it: `<study>/trial/<n>/<attempt>`, with the state and
-/// the score in the **record** and the curve in the blob.
+/// A trial as soma binds it: state and score in the record, curve in the blob.
 fn ran(
     kept: &Local,
     commit: &str,
@@ -54,8 +49,7 @@ fn ran(
 
 #[test]
 fn a_commits_study_is_the_prefix_its_journal_already_lives_under() {
-    // The whole coupling with soma is this name, and it is the one part of
-    // this that cannot be changed later without moving somebody's directories.
+    // The one part that cannot change later without moving somebody's directories.
     let (_at, kept) = somewhere();
 
     assert_eq!(Trials::of("t", &kept).study("abc123"), "exp/t/abc123");
@@ -78,9 +72,7 @@ fn a_versions_trials_come_back_in_one_scan_with_no_fetches() {
 
 #[test]
 fn the_highest_attempt_wins_because_claiming_is_a_link() {
-    // A trial whose machine died stays claimed for ever, and rescuing it by
-    // writing over it would be a race. The rescue is claiming the next
-    // attempt, and whoever reads keeps the highest.
+    // Rescue is claiming the next attempt, and whoever reads keeps the highest.
     let (_at, kept) = somewhere();
     ran(&kept, "abc", 0, 0, "running", None, &[0.2]);
     ran(&kept, "abc", 0, 1, "done", Some(0.91), &[0.2, 0.6, 0.91]);
@@ -119,8 +111,7 @@ fn what_is_in_the_store_and_is_not_a_trial_is_asked_and_not_assumed() {
 
 #[test]
 fn counting_forty_versions_costs_one_scan_and_not_forty() {
-    // What the rail needs. Asking commit by commit would be forty walks of the
-    // store to draw a list of forty rows.
+    // Commit by commit would be forty walks of the store for forty rows.
     let (_at, kept) = somewhere();
     ran(&kept, "abc", 0, 0, "done", Some(0.83), &[0.83]);
     ran(&kept, "abc", 1, 0, "failed", None, &[]);
@@ -154,11 +145,8 @@ fn a_rescued_trial_is_counted_once() {
 
 #[test]
 fn with_no_direction_declared_it_does_not_say_which_is_best() {
-    // The one that matters most. Whether `0.0837` is good depends on whether
-    // that metric is maximised or minimised, and that direction is in no
-    // record: it lives in the `Goal` handed to the sampler. *Best* is the word
-    // most often copied into a report unchecked, so either it is known or it
-    // is not said.
+    // Whether `0.0837` is good depends on a direction no record holds — it is in the
+    // `Goal`. *Best* is the word most often copied unchecked, so it is known or unsaid.
     let (_at, kept) = somewhere();
     ran(&kept, "abc", 0, 0, "done", Some(0.83), &[0.83]);
     ran(&kept, "abc", 1, 0, "done", Some(0.21), &[0.21]);
@@ -185,9 +173,7 @@ fn with_the_direction_declared_it_does() {
 
 #[test]
 fn a_pruned_score_does_not_enter_the_range() {
-    // It is real and it is not comparable: measured after fewer epochs.
-    // Including it would make the range wider than anything anybody measured,
-    // and a range that exaggerates is worse than no range.
+    // Real and not comparable: a range that exaggerates is worse than no range.
     let (_at, kept) = somewhere();
     ran(&kept, "abc", 0, 0, "done", Some(0.83), &[0.83]);
     ran(&kept, "abc", 1, 0, "pruned", Some(0.05), &[0.05]);
@@ -200,8 +186,7 @@ fn a_pruned_score_does_not_enter_the_range() {
 
 #[test]
 fn the_curve_is_paid_for_apart_and_says_why_it_stopped() {
-    // The other side of the cost rule: the curve grows, so it lives in the
-    // blob and only whoever asks to see it reads it.
+    // The curve grows, so it lives in the blob and only whoever asks reads it.
     let (_at, kept) = somewhere();
     ran(&kept, "abc", 0, 0, "pruned", Some(0.4), &[0.1, 0.3, 0.4]);
     let trials = Trials::of("t", &kept);

@@ -7,9 +7,7 @@ use somatize_core::{
 };
 use std::sync::Arc;
 
-/// A chain of `Add`s. One graph: what used to be a second catalog "over there"
-/// travels inside it now, and the double that plays the far side reads it from
-/// the slice it is handed.
+/// A chain of `Add`s. One graph: the far side reads it from the slice it is handed.
 fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, how_much) in nodes {
@@ -71,8 +69,7 @@ fn a_run_ends_with_one_fact_that_says_it_is_over() {
 
 #[test]
 fn a_node_that_failed_says_which_one_before_the_run_stops() {
-    // Why this is a fact and not a line in `RunError`: by the time the caller
-    // reads the error the run is over.
+    // A fact and not a line in `RunError`: by then the run is over.
     let mut g = Graph::new();
     g.add("a", Arc::new(Add(1.0)), "Add").unwrap();
     g.add("boom", Arc::new(Fail), "Fail").unwrap();
@@ -98,8 +95,7 @@ fn a_node_that_failed_says_which_one_before_the_run_stops() {
 
 #[test]
 fn a_run_that_could_not_finish_is_still_closed() {
-    // A record has to end whichever way the run did, or whoever is writing one
-    // never learns that this forward is over.
+    // A record ends whichever way the run did, or a writer never learns it is over.
     let g = both_sides(&[("a", 1.0)], &[]);
     let g = away(g, &["a"]);
     let plan = distribute(&compile(&g).unwrap(), &g);
@@ -157,8 +153,7 @@ fn a_hit_and_a_miss_are_two_different_facts() {
 
 #[test]
 fn a_node_that_maps_says_how_many_items_it_did_not_have_to_compute() {
-    // The grain CU16 separated: one number could not say this, because half of
-    // a mapped node's items being new is the normal case.
+    // One number could not say it: half a mapped node's items being new is normal.
     let journal = Journal::new();
     let g = node("embed", EachOne(journal.clone()))
         .frozen()
@@ -221,8 +216,7 @@ fn what_ran_over_there_arrives_here_saying_where_it_ran() {
 
 #[test]
 fn the_round_trip_is_its_own_fact_and_not_the_sum_of_what_happened_there() {
-    // It is the number that answers whether sending it was worth it, and the
-    // wire is exactly the part that is not in any of the others.
+    // Whether sending it was worth it, and the wire is what no other fact holds.
     let g = both_sides(&[("a", 1.0)], &[]);
     let g = away(g, &["a"]);
     let plan = distribute(&compile(&g).unwrap(), &g);
@@ -246,8 +240,7 @@ fn the_round_trip_is_its_own_fact_and_not_the_sum_of_what_happened_there() {
 
 #[test]
 fn a_slice_that_went_away_says_nothing_about_finishing() {
-    // A `forward` is a run and a slice executed for somebody else is not. If
-    // `resume` said `finished`, a writer would close this forward mid-way.
+    // A slice is not a run: `finished` here would close somebody's forward mid-way.
     let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
     let g = away(g, &["b"]);
     let plan = distribute(&compile(&g).unwrap(), &g);
@@ -268,8 +261,7 @@ fn a_slice_that_went_away_says_nothing_about_finishing() {
 
 #[test]
 fn every_node_says_where_it_sat_on_the_run_s_own_timeline() {
-    // A duration from the run's start and not a wall clock, so it still means
-    // something coming back from another machine.
+    // From the run's start, not a wall clock, so it survives another machine.
     let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
     let plan = compile(&g).unwrap();
     let told = Told::new();
@@ -293,8 +285,7 @@ fn every_node_says_where_it_sat_on_the_run_s_own_timeline() {
 
 #[test]
 fn a_slice_counts_from_its_own_start_and_not_from_the_run_s() {
-    // What a slice says about *when* is a fact about the slice; a timeline adds
-    // the offset of the `Left` it arrived under.
+    // A slice's `when` is about the slice; a timeline adds the `Left` it arrived under.
     let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
     let g = away(g, &["b"]);
     let plan = distribute(&compile(&g).unwrap(), &g);

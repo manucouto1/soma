@@ -1,15 +1,8 @@
 """What trains a node, standing beside it.
 
-The node in this file is a node and nothing else: no base class of ours, no
-`learn`, no idea that any of this exists. What trains it is another object, said
-by whoever trains — and the same node runs untouched with it or without it.
-
-It is checked here with the trainer **local**, which is not a lesser case: for
-autograd a trainer already is "the other side", because it lets go of the chain
-the moment it is handed one. That is the same property that makes `(host,
-trained)` the pair a graph is cut by, so what passes here passes over a wire for
-the same reason — and there is a test at the bottom that says so against a real
-process, bit for bit.
+The node is a node and nothing else; what trains it is another object. Checked
+with the trainer local, which is not a lesser case: for autograd a trainer
+already is the other side, since it lets go of the chain when handed one.
 """
 
 import pickle
@@ -37,20 +30,13 @@ from somatize.torch._learning import gradient  # noqa: E402
 
 
 def carried(sent):
-    """The numbers an envelope carries, read through the same door the code
-    reads them by.
-
-    Not `sent[SIGNAL]` compared against a list: what an envelope carries is a
-    tensor written down to cross a wire, and pinning the shape of it here would
-    make these tests about the representation rather than about the arithmetic,
-    which is the part that has to be true.
-    """
+    """The numbers an envelope carries, through the door the code reads them by,
+    so these tests are about the arithmetic and not the representation."""
     return gradient(sent).tolist()
 
 
 class Body(Node):
-    """A node. It does not know it is going to be trained, and nothing here ever
-    tells it."""
+    """A node that does not know it is going to be trained."""
 
     def __init__(self, wide=4, tall=3):
         self.lin = torch.nn.Linear(wide, tall)
@@ -91,8 +77,7 @@ class Doubles(Node):
 
 
 class Alone:
-    """The `ctx` of something called by hand: nowhere placed, and no turn to
-    speak of."""
+    """The `ctx` of something called by hand: nowhere placed."""
 
     device = None
 
@@ -107,8 +92,7 @@ def beside(node, technique=Split, lr=0.1, **how):
 
 
 def out(value):
-    """What a `forward` produced, seen the way whoever reads it next sees it: a
-    node is handed what was wrapped, not the wrapper."""
+    """What a `forward` produced: a node is handed what was wrapped."""
     return value.value if isinstance(value, Opaque) else value
 
 
@@ -120,9 +104,7 @@ def a_pass(learning, entering, value, ctx=None):
 
 
 def seeded(seed=0):
-    """The weights of a test are its own and not whatever the one before it left
-    in the generator. Said before the nodes are built, which is where they draw
-    from."""
+    """Said before the nodes are built, which is where they draw their weights."""
     torch.manual_seed(seed)
 
 
@@ -150,8 +132,7 @@ def test_an_ordinary_value_is_the_activation_and_an_envelope_is_a_gradient():
 
 
 def test_a_fan_in_of_gradients_is_summed():
-    # A value that fed two is owed one gradient per consumer, and the chain rule
-    # says they add. A map of envelopes is that, and nothing else is.
+    # One gradient per consumer, and the chain rule says they add.
     node = Doubles()
     learning, entering = beside(node, lr=0.0)
     a_pass(learning, entering, [1.0])
@@ -161,8 +142,7 @@ def test_a_fan_in_of_gradients_is_summed():
 
 
 def test_a_map_that_is_not_all_envelopes_is_an_input():
-    # And an input is what a trained node cannot take two of: one gradient per
-    # producer is not something the transpose routes. Said in as many words.
+    # One gradient per producer is not something the transpose routes.
     _, entering = beside(Doubles())
 
     with pytest.raises(ValueError, match="takes one input"):
@@ -187,9 +167,7 @@ def test_the_activation_is_let_go_of_after_learning():
 
 
 def test_it_lets_go_of_the_chain_that_produced_its_input():
-    """The premise the whole cut rests on: a trainer beside a node **is** the
-    other side of a wire for autograd. Nothing above it gets a gradient unless it
-    is handed one back."""
+    """A trainer beside a node is the other side of a wire for autograd."""
     seeded()
     above = torch.nn.Linear(4, 4)
     node = Body()
@@ -219,9 +197,7 @@ def test_it_is_built_on_first_use_over_the_parameters_of_the_node():
 
 
 def test_a_trainer_rebuilt_by_pickle_still_trains():
-    # Which is the reason for all of the above: `pickle` does not call
-    # `__init__`, and being rebuilt on another machine is this object's normal
-    # life. What travels is the factory — and the node, once, for both of them.
+    # `pickle` does not call `__init__`, so what travels is the factory.
     seeded()
     node = Body()
     learning, entering = pickle.loads(pickle.dumps(beside(node)))
@@ -234,9 +210,7 @@ def test_a_trainer_rebuilt_by_pickle_still_trains():
 
 
 def driving(node, technique=None, lr=0.1, at=None, seed=0, every=1, **how):
-    """A `body >> head` graph with `body` trained where it runs, its trainer and
-    a batch. The same setup for every technique, so what tells them apart is the
-    `learn` and nothing else."""
+    """The same setup for every technique, so only the `learn` tells them apart."""
     seeded(seed)
     head = Head(node.lin.out_features, 2)
     body = node.named("body")
@@ -268,9 +242,7 @@ def test_the_far_half_trains_and_the_graph_never_finds_out():
 
 
 def test_and_without_a_trainer_beside_it_those_weights_never_move():
-    # The control: the same graph, the same batch, and `body` left to a
-    # `backward()` that cannot reach it. It is `NoGradient` that says so, and
-    # leaving it in the optimizer is what asks the question.
+    # The control: `body` left to a `backward()` that cannot reach it.
     seeded()
     body, head = Body(4, 3), Head(3, 2)
     g = Graph.somatize(body.named("body") >> head.named("head"))
@@ -289,9 +261,7 @@ def test_and_without_a_trainer_beside_it_those_weights_never_move():
 
 
 def test_the_same_weights_in_two_optimizers_is_refused():
-    # Where the node runs may well be here, and then both would move them every
-    # step. Two updates for one gradient is a worse loss, not a wrong one, which
-    # is exactly the kind that goes unnoticed.
+    # Two updates for one gradient is a worse loss, not a wrong one.
     seeded()
     body = Body(4, 3)
     g = Graph.somatize(body.named("body") >> Head(3, 2).named("head"))
@@ -306,53 +276,41 @@ def test_the_same_weights_in_two_optimizers_is_refused():
 
 
 def a_run(at, lr, steps=10, every=1):
-    """The same net, the same seed and the same batches, with the body here or on
-    another process. Returns the losses."""
+    """The same net and batches, with the body here or elsewhere; the losses."""
     seeded()
     _, driven, batch = driving(Body(4, 3), lr=lr, at=at, every=every)
     return [driven.step(batch) for _ in range(steps)]
 
 
 def test_a_node_trained_in_another_process_comes_out_the_same_as_here():
-    # The use case, end to end and driven by `Trainer.step`: the trainer travels,
-    # keeps the activation over there, gets `dL/da` back and steps its own
-    # optimizer, and what crosses is data in both directions. Bit for bit against
-    # the same net trained in one piece, which says the framework changed who
-    # writes the loop and not the arithmetic.
+    # Bit for bit against the same net trained in one piece: the framework changed
+    # who writes the loop, not the arithmetic.
     assert a_run(None, 0.1) == a_run("w1", 0.1)
 
 
 def test_a_group_of_steps_is_the_same_group_on_both_sides_of_a_process():
-    # The far side counts its own `learn` calls: it is never told which step it
-    # is on, only how many make a group. Out of phase by one and the two
-    # optimizers would move on different steps, and these losses would part
-    # company on the third — they are bit for bit here.
+    # The far side counts its own `learn` calls, never told which step it is on.
+    # Out of phase by one and these losses would part company on the third.
     assert a_run(None, 0.1, every=3) == a_run("w1", 0.1, every=3)
 
 
 def test_and_a_group_of_three_is_not_the_same_run_as_a_group_of_one():
-    # The control. Without it the test above would pass just as well with `every`
-    # doing nothing at all on either side.
+    # The control: without it the test above passes with `every` doing nothing.
     assert a_run("w1", 0.1, every=3) != a_run("w1", 0.1, every=1)
 
 
 def test_and_with_the_far_side_standing_still_the_loss_comes_down_less():
-    # The control: the same run with the far side's rate at zero. Without it the
-    # test above would pass just as well with the head doing all the work.
+    # The control: without it the test above passes with the head doing all the work.
     assert a_run("w1", 0.1)[-1] < a_run("w1", 0.0)[-1]
 
 
 #
-# Split learning is the one `Learning` comes with, and it is what everything
-# above this line is about. These three are the same hole with another answer
-# written into it, and each is here with the control that says it really does
-# what it claims — because "the loss came down" is something a net says just as
-# loudly when only half of it is learning.
+# The same hole with another answer written into it, each with the control that
+# says so — "the loss came down" is what a net says with half of it learning.
 
 
 class Greedy(Learning):
-    """Local greedy: an objective of its own — putting back what it was given —
-    and the signal **ignored**. Nothing goes back up."""
+    """Local greedy: its own objective, the signal ignored, nothing going up."""
 
     def __init__(self, optimizer, wide=4, tall=3, **how):
         super().__init__(optimizer, **how)
@@ -373,9 +331,8 @@ class Greedy(Learning):
 
 
 class ForwardForward(Learning):
-    """Forward-forward: **no backward pass at all**, not even its own chain rule.
-    The batch comes in two halves — the real ones first — and what it trains on is
-    goodness: above the threshold for the first half, below for the second."""
+    """Forward-forward: no backward pass, training on goodness above the threshold
+    for the real half of the batch and below for the other."""
 
     def __init__(self, optimizer, threshold=2.0, **how):
         super().__init__(optimizer, **how)
@@ -398,16 +355,8 @@ class ForwardForward(Learning):
 
 
 class Synthetic(Learning):
-    """Synthetic gradients: it does not wait for the signal, it **guesses** one
-    out of the activation and updates with that. When the real one turns up, that
-    is what the guesser trains on, and `apart` is how wrong the guess was as a
-    fraction of the real thing.
-
-    The guess starts at exactly zero, which is what makes the control exact: with
-    the guesser frozen the error is 1 at every step, never once closer. It does
-    not reach zero either, and the reason is worth knowing: the real `dL/da`
-    depends on the labels, and this thing never sees them. Feeding them to it is
-    what the paper calls cDNI.
+    """Guesses a gradient from the activation and trains the guesser when the real one
+    arrives. It never reaches zero because `dL/da` depends on labels it never sees.
     """
 
     guessing = None
@@ -448,8 +397,7 @@ def test_greedy_trains_on_an_objective_the_loss_knows_nothing_about():
 
 
 def test_and_nothing_crosses_back_out_of_a_greedy_layer():
-    # The control, and the framework is the one that says it: whatever is above a
-    # greedy layer gets no gradient, because it gives none back.
+    # The control: whatever is above a greedy layer gets no gradient.
     seeded()
     above, body, head = Head(4, 4), Body(4, 3), Head(3, 2)
     trains = {"body": Greedy(torch.optim.SGD, lr=0.1)}
@@ -494,16 +442,12 @@ def test_synthetic_gradients_get_closer_to_the_real_one():
 
     for _ in range(30):
         driven.step(batch)
-    # The best it got, and not the last: the target keeps moving under it — the
-    # head is training too — so the guess closes in and then drifts. What is
-    # being claimed is that it ever got closer at all, which is exactly what the
-    # control below says never happens on its own.
+    # The best it got and not the last: the target moves as the head trains.
     assert min(driven.trains["body"].apart) < 0.97, "the guess never got closer"
 
 
 def test_and_with_the_guesser_frozen_they_never_do():
-    # Exactly 1 at every step, because a guess of zero is wrong by the whole of
-    # what it was guessing at. Not once closer, not by accident.
+    # Exactly 1 at every step: a guess of zero is wrong by the whole of it.
     seeded()
     g, driven, batch = driving(Body(4, 3), Synthetic, learning_the_guesser=False)
 

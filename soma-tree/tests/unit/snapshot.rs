@@ -12,9 +12,8 @@ fn built_against(said: &[(&str, &str)]) -> Snapshot {
             .map(|(what, version)| (what.to_string(), version.to_string()))
             .collect(),
         snapshot: serde_json::json!({}),
-        // What this test looks at is the environment, so the rest goes empty.
-        // Not for convenience: a `Default::default()` for the whole struct
-        // would let a new field into the test with nobody looking at it.
+        // The rest goes empty by hand: a `Default::default()` would let a new field in
+        // with nobody looking at it.
         architecture: serde_json::Value::Null,
         inside: serde_json::Value::Null,
         reaches: serde_json::Value::Null,
@@ -27,11 +26,8 @@ fn built_against(said: &[(&str, &str)]) -> Snapshot {
 
 #[test]
 fn two_probes_from_different_environments_say_so() {
-    // A checkout pins its own code and not the interpreter outside it, so the
-    // same commit names its nodes identically against torch 2.3 and 2.6. That
-    // is why the environment is not part of what a snapshot is remembered
-    // under: a cached probe from months ago is meant to disagree out loud with
-    // a fresh one.
+    // A checkout pins its code and not the interpreter, so the environment is not in
+    // the name: an old cached probe is meant to disagree out loud with a fresh one.
     let before = built_against(&[("python", "3.13.13"), ("torch", "2.3.0")]);
     let after = built_against(&[("python", "3.13.13"), ("torch", "2.6.0")]);
 
@@ -55,8 +51,7 @@ fn a_dependency_only_one_side_had_is_drift_and_not_a_crash() {
 
 #[test]
 fn two_probes_from_one_sitting_have_nothing_to_say_about_it() {
-    // The common case by far, and it has to be silent: both sides probed now
-    // share an interpreter, so the axis cancels out of the comparison.
+    // Both sides probed now share an interpreter, so the axis cancels out.
     let same = || built_against(&[("python", "3.13.13"), ("torch", "2.6.0")]);
 
     assert!(same().drifted_from(&same()).is_empty());
@@ -64,9 +59,7 @@ fn two_probes_from_one_sitting_have_nothing_to_say_about_it() {
 
 #[test]
 fn what_the_model_answered_is_carried_and_never_reshaped() {
-    // The opaque half. What a name is made of is soma's business, and a
-    // reader here that understood its insides would be a second model with a
-    // delay on it.
+    // What a name is made of is soma's: understanding it here is a second model.
     let mut snapshot = built_against(&[]);
     snapshot.snapshot = serde_json::json!({"names": {"a": "sha256:…"}, "whatever": [1, 2]});
 

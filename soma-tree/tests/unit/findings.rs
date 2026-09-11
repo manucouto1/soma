@@ -1,8 +1,6 @@
-//! Reading what the model answered.
-//!
-//! The model itself lives in `somatize.foreseen` and is tested there. What is
-//! checked here is the reading: which findings mean somebody typed something,
-//! and which mean a name moved without anybody having.
+//! Reading what the model answered: which findings mean somebody typed something,
+//! and which mean a name moved without anybody having. The model is tested in
+//! `somatize.foreseen`.
 
 use somatize_tree::findings::Findings;
 
@@ -21,10 +19,8 @@ fn nothing_said_is_nothing_to_say() {
 
 #[test]
 fn a_rewrite_that_moved_no_name_is_still_where_the_edit_is() {
-    // The one that has to be right. A rewritten `forward` renames nothing, so
-    // the model says `STALE` and nothing else — and a reader that only counted
-    // `CHANGED` would answer "nobody edited anything" to the very edit this
-    // exists to catch.
+    // A rewritten `forward` renames nothing, so a reader counting only `CHANGED`
+    // answers "nobody edited anything" to the very edit this catches.
     let step = found(
         r#"{"findings": {"embed": ["STALE"], "head": ["SUSPECT"]},
                         "declared": {}}"#,
@@ -41,8 +37,7 @@ fn a_rewrite_that_moved_no_name_is_still_where_the_edit_is() {
 
 #[test]
 fn a_retrain_is_not_an_edit_and_neither_is_what_it_reaches() {
-    // Weights are what a trial produces, not what makes another variant. The
-    // numbers all move and none of them is answering a different question.
+    // Weights are what a trial produces: the numbers move and none asks a new question.
     let step = found(
         r#"{"findings": {"embed": ["RESETTLED"], "head": ["DOWNSTREAM"]},
                         "declared": {}}"#,
@@ -65,8 +60,7 @@ fn a_salt_is_not_an_edit_either() {
 
 #[test]
 fn a_node_carries_every_finding_and_not_the_first() {
-    // Recomputing and recomputing from a stale answer are two facts, and the
-    // reassuring one is the one a single verdict would have kept.
+    // Two facts, and a single verdict would have kept the reassuring one.
     let step = found(r#"{"findings": {"head": ["CHANGED", "SUSPECT"]}, "declared": {}}"#);
 
     assert_eq!(step.the_edit(), ["head"]);
@@ -75,9 +69,7 @@ fn a_node_carries_every_finding_and_not_the_first() {
 
 #[test]
 fn what_somebody_actually_typed_comes_back_beside_the_finding() {
-    // The fold turns a declaration into a digest so the model's own machinery
-    // reaches it. This is the half that survives, so a report says what moved
-    // rather than two hashes nobody can act on.
+    // The half that survives, so a report says what moved and not two hashes.
     let step = found(
         r#"{"findings": {"strict": ["STALE"]},
             "declared": {"strict": ["Classify(1.0)", "Classify(2.0)"]}}"#,
@@ -91,9 +83,7 @@ fn what_somebody_actually_typed_comes_back_beside_the_finding() {
 
 #[test]
 fn a_finding_nobody_here_knows_about_is_still_carried() {
-    // The vocabulary is the model's and it is still growing. A reader that
-    // refused what it had not been told about would break on the next commit
-    // over there rather than on a mistake.
+    // The vocabulary is still growing: refusing the unknown breaks on the next commit.
     let step = found(r#"{"findings": {"a": ["SOMETHING_NEW"]}, "declared": {}}"#);
 
     assert_eq!(step.saying("SOMETHING_NEW"), ["a"]);

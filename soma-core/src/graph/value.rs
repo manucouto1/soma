@@ -1,15 +1,9 @@
 //! What travels along an edge.
 //!
-//! The price of the core doing the executing: if the engine is in Rust, the data
-//! has to have a shape Rust understands. Five variants are data it understands
-//! and can compare — no `Json`, which would pull in `serde_json`, and no shaped
-//! `Tensor`, which nobody produces — and a sixth, [`Value::Map`], is what a node
-//! with several incoming edges receives.
-//!
-//! The seventh, [`Value::Opaque`], is of another nature: it carries something
-//! the core **does not look at**. It exists because some values cannot be
-//! converted without being destroyed — a torch tensor mid-autograd-graph
-//! round-tripped through numbers comes back without its `grad_fn`.
+//! The price of the core doing the executing: the data has to have a shape Rust
+//! understands. Six variants it understands and compares; the seventh,
+//! [`Value::Opaque`], it carries without looking — some values cannot be
+//! converted without being destroyed, like a tensor mid-autograd-graph.
 
 use std::any::Any;
 use std::fmt;
@@ -31,18 +25,9 @@ pub enum Value {
     Bytes(Arc<Vec<u8>>),
     /// Several values in order.
     List(Arc<Vec<Value>>),
-    /// Something the core carries without looking at it, as `dyn Any` so the
-    /// core need not depend on PyO3.
-    ///
-    /// It **only exists in this process and in this run**, and everything else
-    /// follows: no content hash, no serialization, and no comparison but
-    /// identity.
+    /// Carried without being looked at, and alive only in this process and run.
     Opaque(Arc<dyn Any + Send + Sync>),
-    /// Several named values: what a node with several incoming edges receives,
-    /// keyed by the node that produced each one.
-    ///
-    /// **Ordered**, in the edges' declaration order: a `HashMap` iterates
-    /// differently in each process, so a content hash would be useless.
+    /// What a node with several incoming edges gets, in edge order so it hashes.
     Map(Arc<Vec<(String, Value)>>),
 }
 
@@ -96,11 +81,7 @@ impl Value {
         inner.downcast_ref::<T>()
     }
 
-    /// Whether this value, and everything inside it, can leave this process.
-    ///
-    /// `false` for an [`Opaque`](Self::Opaque) at any depth: what it carries
-    /// only exists here. Whoever is about to send it asks first, so the refusal
-    /// names the reason instead of coming out of a serializer.
+    /// Whether it can leave this process: `false` for an opaque at any depth.
     pub fn travels(&self) -> bool {
         match self {
             Self::Opaque(_) => false,
@@ -125,8 +106,7 @@ impl Value {
 }
 
 impl PartialEq for Value {
-    /// Two opaques are equal only if they are **the same one**: the core cannot
-    /// compare contents it does not look at.
+    /// Two opaques are equal only if they are the same one.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Null, Self::Null) => true,
@@ -167,12 +147,8 @@ impl From<f64> for Value {
     }
 }
 
-/// What a value looks like once it leaves this process.
-///
-/// A shadow of [`Value`] and not `Value` itself for one reason worth the fifty
-/// lines: **it has no opaque variant**. That what only exists here cannot be
-/// sent stops being a check somebody has to remember and becomes a type that
-/// cannot be built. The borrowed halves are so that sending copies nothing.
+/// A value on its way out. No opaque variant, so what cannot be sent cannot be
+/// built; borrowed, so sending copies nothing.
 #[cfg(feature = "serde")]
 mod shadow {
     use super::Value;
@@ -190,16 +166,8 @@ mod shadow {
         Map(Vec<(Cow<'a, str>, Shadow<'a>)>),
     }
 
-    /// A byte string, and **not** a list of numbers.
-    ///
-    /// What serde does with a slice by default is a sequence, one element per
-    /// byte: a megabyte of tensor goes on the wire as a million integers, which
-    /// costs both the size and — by far the worse half — a element of work per
-    /// byte at each end. Every format has `serialize_bytes` for exactly this,
-    /// and asking for it by hand is cheaper than a dependency.
-    ///
-    /// Reading takes **both** shapes, so anything written before this still
-    /// opens: a store outlives every binary that wrote into it.
+    /// A byte string, not a sequence of numbers, which is what serde defaults to
+    /// and costs a unit of work per byte. Reading takes both shapes.
     mod as_bytes {
         use super::{Cow, Deserializer, Serializer};
         use serde::de::{Error, SeqAccess, Visitor};
@@ -291,9 +259,7 @@ mod shadow {
     }
 
     impl Serialize for Value {
-        /// # Errors
-        /// If anything inside only exists in this process. Ask
-        /// [`travels`](Value::travels) first and the refusal reads better.
+        /// Fails if anything inside only exists in this process.
         fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             Shadow::try_from(self)
                 .map_err(|Opaque| {

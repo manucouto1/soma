@@ -1,5 +1,4 @@
-//! The name of the process where a node runs. There is little to check and that
-//! is the point: a host is a name, not an address.
+//! Where a node runs. Little to check, which is the point: a name, not an address.
 
 use somatize_core::{Device, Host};
 use std::str::FromStr;
@@ -24,8 +23,7 @@ fn two_different_names_are_two_hosts() {
 
 #[test]
 fn a_host_has_no_grammar_and_a_device_does() {
-    // The asymmetry, written down so it shows if anyone deletes it: `Device` is
-    // a closed set, so a typo fails at declaration time. Hosts are the user's.
+    // `Device` is a closed set and a typo fails early; hosts are the user's.
     assert!(Device::from_str("cude:0").is_err());
     assert_eq!(Host::new("afternoon-worker").as_str(), "afternoon-worker");
 }

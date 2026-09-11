@@ -2,83 +2,55 @@
 
 use std::fmt;
 
-/// One thing that looks wrong with a node.
-///
-/// An enum because the set is closed and named: a diagnosis is only useful if
-/// two runs of it say the same word for the same thing. Every variant is an
-/// **opinion at a threshold** and none of them is a fact — the facts are in the
-/// record; these are what somebody thinks of them.
+/// One thing that looks wrong with a node. Every variant is an **opinion at a
+/// threshold**, never a fact: the facts are in the record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flag {
     /// A number stopped being a number. Nothing below it means anything.
     Nan,
     /// Or stopped being finite.
     Inf,
-    /// The parameter gradients are so small this node is not being trained. The
-    /// classic depth pathology, and a **profile over depth** rather than a
-    /// property of a network: the early layers go quiet while the last learns.
+    /// Gradients so small this node is not trained. Read as a profile over
+    /// depth, not per node: the early layers go quiet while the last learns.
     Vanishing,
     /// The parameter gradients are so large the next step will not be a step.
     Exploding,
-    /// The signal has grown over a stretch nobody is normalising.
-    ///
-    /// A conjunction, and both halves are load-bearing: the structural half is
-    /// baked into the measurement, which counts the gain from the last
-    /// normalisation upstream. A badly-initialised stack *with* a norm layer
-    /// drifts under 3x and trains.
-    ///
-    /// One-sided, and measured rather than assumed: it says nothing about a
-    /// signal that shrank, because Adam is scale-invariant per parameter. See
-    /// `health/tests/normalisation.py`.
+    /// The signal grew over a stretch nobody normalises. One-sided by
+    /// measurement: a signal that *shrank* trains fine, Adam being scale-invariant.
     MissingNormalisation,
-    /// Most of what this node outputs is zero, on at least one step.
-    ///
-    /// Read off the **maximum** over the window: a layer that dies one step in
-    /// four is dead, and the mean is exactly what hides it.
+    /// Most of the output is zero on at least one step. Read off the **maximum**:
+    /// a layer that dies one step in four is dead, and a mean hides it.
     Dead,
-    /// Most of what it outputs is pinned at the far end of its non-linearity,
-    /// where the derivative is nothing. Also read off the maximum.
+    /// Most of the output is pinned where the derivative is nothing, by maximum too.
     Saturated,
-    /// It is moving, but by so little relative to its own weights that it will
-    /// not arrive. The ratio of update to weight, which practice puts near
-    /// `1e-3` — the cheapest signal there is.
+    /// Moving too little against its own weights to arrive; healthy is `1e-3`.
     Stalled,
-    /// It is moving so much relative to its own weights that each step throws
-    /// away where it was.
+    /// Moving so much that each step throws away where it was.
     Overstepping,
-    /// How many channels are dead — output near zero across the window. Separate
-    /// from [`Flag::Dead`]: a layer can be alive with a quarter of its width
-    /// doing nothing, which is a width problem and not a layer problem.
+    /// How many channels are dead. Apart from [`Flag::Dead`]: a live layer with
+    /// a quarter of its width idle is a width problem, not a layer problem.
     DeadChannels(usize),
-    /// How many channels are **alive and never asked for**: they compute
-    /// something and no gradient comes back. Gradient starvation, and a dormant
-    /// channel is not the same thing — it is computing nothing to be ignored.
+    /// How many channels are **alive and never asked for** — gradient starvation,
+    /// which a dormant channel is not: that one computes nothing to be ignored.
     IgnoredChannels(usize),
-    /// Two groups of channels the architecture means to keep apart are carrying
-    /// the same information, by linear CKA.
+    /// Two groups meant to stay apart carry the same information, by linear CKA.
     Leakage,
-    /// The update has collapsed into a few directions compared with what this
-    /// run was doing before. The earliest warning there is: it moves thousands
-    /// of steps before the loss does.
+    /// The update collapsed into a few directions, thousands of steps before
+    /// the loss moves. Off by default — see `Thresholds::narrowing_of_usual`.
     Narrowing,
-    /// An input the model is not using: taking it away costs nothing. A network
-    /// with a perfectly healthy gradient can be ignoring an input all afternoon
-    /// without a single other flag firing.
+    /// An input the model is not using: a healthy network can ignore one all
+    /// afternoon without another flag firing.
     IgnoredInput(String),
-    /// One input carries everything, and nothing else would take over.
-    ///
-    /// Not a failure and not always wrong: sometimes one channel really is the
-    /// signal. It is worth knowing before the day that channel is missing.
+    /// One input carries everything. Not a failure — but worth knowing before
+    /// the day that channel is missing.
     SoleReliance(String),
-    /// The weights keep growing, the representation keeps narrowing and the
-    /// units keep going quiet — **all three at once**, which is what tells a
-    /// network that has stopped being able to learn from one that is training.
+    /// Weights growing, rank falling and units going quiet **all three at once**,
+    /// which is what tells a stopped network from one that is training.
     LosingPlasticity,
 }
 
 impl Flag {
-    /// The word this flag is written down as, which is what a record keeps and
-    /// what somebody greps for.
+    /// The word a record keeps and somebody greps for.
     pub fn name(&self) -> &'static str {
         match self {
             Self::Nan => "NAN",
@@ -100,10 +72,8 @@ impl Flag {
         }
     }
 
-    /// Which family of trouble this is. A closed set, so a figure can give each
-    /// family a colour instead of painting everything one red. By **what to do
-    /// about them** and not by what was measured: `VANISHING` and `EXPLODING`
-    /// are both answered by looking at depth and initialisation.
+    /// Which family of trouble this is, so a figure can colour by it. Grouped by
+    /// **what to do** and not by what was measured.
     pub fn family(&self) -> &'static str {
         match self {
             Self::Nan | Self::Inf => "numeric",
@@ -119,8 +89,7 @@ impl Flag {
         }
     }
 
-    /// What to do about it, in one line. Part of the flag and not of whoever
-    /// draws it: the thresholds and the advice are the same opinion.
+    /// What to do about it: part of the flag, since bound and advice are one opinion.
     pub fn about(&self) -> &'static str {
         match self {
             Self::Nan => "a number stopped being one; every metric below this is meaningless",

@@ -1,21 +1,10 @@
 //! One client's conversation with one broker, and the wires it has opened.
 //!
-//! [`Reaching`](crate::Reaching) is one host; this is everything that has to be
-//! true across all of them, and there are exactly two such things.
-//!
-//! **Ask eagerly, connect lazily.** Asking where a host is costs tens of bytes
-//! and has to happen before the first node runs, because what gets packed for a
-//! host depends on which hosts turn out to be the same place. Connecting costs
-//! a socket, a process, or both, and a graph names hosts a run may never reach.
-//! So a rendezvous is asked for once and remembered here, and the wire it
-//! describes is opened the first time somebody actually sends work — which also
-//! means the ask happens **once** however it was triggered.
-//!
-//! **Two names for one place are one wire**, the rule [`Path::shared`] states,
-//! enforced here because here is the only place that can see two hosts at once.
-//! Without it a process named twice gets provisioned twice, and since a worker
-//! has one catalog, the second half replaces the first and takes every
-//! activation with it.
+//! **Ask eagerly, connect lazily**: asking costs tens of bytes and must happen
+//! before the first node, since what gets packed depends on which hosts are the
+//! same place; connecting costs a socket. And **two names for one place are one
+//! wire** — enforced here, the only place that sees two hosts at once, or a worker
+//! gets provisioned twice and the second catalog replaces the first.
 
 use crate::{Ask, Embedded, Endpoint, Host, Needs, Path, Reply, Unanswered};
 use somatize_core::{Codec, TransportError};
@@ -28,15 +17,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub struct Session {
     /// Who to ask.
     broker: Arc<Embedded>,
-    /// Where each host turned out to be. One `Reach` per host per session,
-    /// whoever asked for it.
+    /// Where each host turned out to be: one `Reach` per host per session.
     found: Mutex<BTreeMap<Host, Path>>,
-    /// The wires already open, by the path they were opened for. Only paths
-    /// that [`Path::shared`] agrees about are looked up here; a command is run
-    /// again rather than shared.
+    /// The wires already open, by path. Only what `Path::shared` agrees about.
     wires: Mutex<BTreeMap<Path, Arc<Worker>>>,
-    /// Who knows how to write down what would not otherwise cross. Every wire
-    /// this opens gets it.
+    /// Who writes down what would not otherwise cross. Every wire here gets it.
     codec: Option<Arc<dyn Codec>>,
 }
 
@@ -51,24 +36,20 @@ impl Session {
         }
     }
 
-    /// The same session, with somebody who knows how to write down what an
-    /// opaque carries. Set before use, so every wire gets the same one.
+    /// Somebody who can write down what an opaque carries, shared by every wire.
     pub fn packing(mut self, codec: Arc<dyn Codec>) -> Self {
         self.codec = Some(codec);
         self
     }
 
-    /// Where this host is, asking the broker if nobody has yet.
-    ///
-    /// Public because deciding what to pack needs it before the run starts:
-    /// what goes to a host depends on which hosts are the same place.
+    /// Where this host is, asking if nobody has. Public: deciding what to pack needs
+    /// it before the run starts.
     pub fn find(&self, host: &Host) -> Result<Path, TransportError> {
         let mut found = locked(&self.found);
         if let Some(path) = found.get(host) {
             return Ok(path.clone());
         }
-        // Not held across the ask: the greeting and the rendezvous are two
-        // messages and another host may be resolving at the same time.
+        // Not held across the ask: another host may be resolving at the same time.
         drop(found);
 
         self.broker.greet().map_err(|why| about(host, &why))?;
@@ -96,17 +77,11 @@ impl Session {
         };
 
         found = locked(&self.found);
-        // Whoever got here first wins, so two threads asking at once still end
-        // up agreeing about where `w1` is.
+        // Whoever got here first wins, so two askers still agree about where `w1` is.
         Ok(found.entry(host.clone()).or_insert(path).clone())
     }
 
-    /// The wire to this host, opening it if this is the first work for it.
-    ///
-    /// `carries` is what to provision the far side with, handed to the wire when
-    /// it is born and only sent if the far side asks. If this wire was already
-    /// open for another name of the same place, the artifact is the same one by
-    /// construction, which the wire treats as nothing to do.
+    /// The wire to this host, opened on the first work for it.
     pub fn wire(
         &self,
         host: &Host,
@@ -118,9 +93,7 @@ impl Session {
         if shared && let Some(worker) = locked(&self.wires).get(&path) {
             {
                 let worker = Arc::clone(worker);
-                // Another name for a place already open. The artifact is the
-                // same by construction; saying so again is nothing, and saying
-                // something different is the refusal the wire owns.
+                // Another name for an open place: the artifact is the same by construction.
                 if let Some((artifact, runtime)) = carries {
                     worker.offering(artifact, runtime)?;
                 }
@@ -135,17 +108,7 @@ impl Session {
         Ok(worker)
     }
 
-    /// A token that is **equal for two hosts that share a wire** and different
-    /// for two that do not.
-    ///
-    /// It exists for whoever decides what to pack: a worker has one catalog, so
-    /// what is packed is packed per *wire* and not per *name*, and the only
-    /// thing that knows which names are one wire is this. Handing out a token
-    /// rather than the path keeps the rule here.
-    ///
-    /// The bytes of the path itself, so two tokens are equal exactly when the
-    /// paths are — with the host appended when the path is not shared, so a
-    /// command listed twice is two tokens and gets run twice.
+    /// A token equal for two hosts that share a wire, for whoever decides what to pack.
     pub fn wire_token(&self, host: &Host) -> Result<Vec<u8>, TransportError> {
         let path = self.find(host)?;
         let mut token = rmp_serde::to_vec(&path).map_err(|e| {

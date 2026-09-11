@@ -1,32 +1,17 @@
-//! Who turns an artifact into a catalog. The far side.
+//! Who turns an artifact into a catalog: the hole this crate leaves so as not to
+//! learn what a `cloudpickle` is.
 //!
-//! The hole this crate leaves so as not to learn what a `cloudpickle` is. A
-//! generic worker starts with a `Provision` and no catalog; when a client
-//! arrives, it decides whether to accept it and what to build.
-//!
-//! | question | why it is not ours |
-//! |---|---|
-//! | can this client provision me? | only whoever deserializes knows what couples to what |
-//! | what comes out of these bytes? | we do not know what the bytes are |
-//!
-//! `accepts` is the original's lesson written as a method: its worker chose an
-//! interpreter with `$SOMA_PYTHON` or `python3` from the `PATH`, and a pickled
-//! filter can only be rebuilt by an interpreter close enough to the one that
-//! pickled it — with a different one cloudpickle returns the class's `__dict__`
-//! instead of an instance, surfacing as `'dict' object is not callable` from
-//! inside a subprocess with nothing pointing at the version gap. Hence the
-//! client **identifies itself** in the greeting.
+//! `accepts` exists because a pickled object can only be rebuilt by an interpreter
+//! close enough to the one that pickled it — with a different one cloudpickle
+//! returns a `__dict__` and the failure surfaces as `'dict' is not callable`.
 
 use crate::Catalog;
 use std::fmt;
 
 /// Knows how to turn an artifact into a catalog.
 pub trait Provision: Send + Sync {
-    /// Whether a client that identifies itself this way — `cpython-3.13/…`,
-    /// opaque here — can provision this worker with an artifact of this kind.
-    ///
-    /// The `kind` matters: one carrying serialized objects demands that both
-    /// sides look very much alike, one carrying names and state almost nothing.
+    /// Whether a client identifying itself this way can provision this worker. The
+    /// `kind` matters: serialized objects demand a close match, names almost nothing.
     fn accepts(&self, runtime: &str, kind: &str) -> Result<(), ProvisionError>;
 
     /// What this artifact yields.

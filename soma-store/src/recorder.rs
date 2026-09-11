@@ -1,30 +1,10 @@
-//! The engine's [`Watcher`], filled in by a [`Store`]: what happened, kept.
+//! The engine's [`Watcher`], filled in by a [`Store`]: what happened, kept as **one
+//! record per `forward`** at `run/<id>/<n>` — fifty thousand node executions is a
+//! scan nobody can afford, and one record for a run has no step 500 in it.
 //!
-//! What arrives is a stream of facts; what is written is **one record per
-//! `forward`**. Five nodes trained ten thousand steps are fifty thousand node
-//! executions — a record each is a scan nobody can afford — and one record for
-//! the whole run has no step 500 in it. The `forward` is the unit the engine
-//! has: a [`Plan`] is walked once per one.
-//!
-//! ```text
-//! run/<id>/<n>
-//! ```
-//!
-//! In the **record**, which a scan already carries: `run`, `forward`, `took_us`,
-//! `state = ok | broke`, `nodes`, and `<kind>.<field>` for whatever was asked
-//! for with [`summarising`](Recorder::summarising). In the **blob**: every fact,
-//! flattened, in the order it arrived. So *how is it going* costs one scan and
-//! no fetches, and only the detail is paid for — the last row is what keeps a
-//! training curve on the cheap side of that line.
-//!
-//! Two ways in, and they come through different doors so nothing has to be
-//! guessed: [`saw`](Watcher::saw) is the engine's and a terminal fact closes a
-//! record, while [`said`](Recorder::said) is for a vocabulary that is not — a
-//! loss, which arrives **after** the `forward` it belongs to and is written into
-//! the one that closed last.
-//!
-//! It does not judge. Whether 400 ms is slow is an opinion about this, and it
-//! has to be reachable from what is written here without running again.
+//! The record carries what a scan needs; the blob every fact. Two doors, so nothing
+//! is guessed: `saw` is the engine's, and `said` is for a vocabulary that is not —
+//! a loss, which arrives after the `forward` it belongs to.
 
 use crate::{Meta, Store, StoreError};
 use somatize_core::{Fact, Watcher};
@@ -38,35 +18,28 @@ type Written = (String, Vec<(String, String)>);
 struct Pending {
     /// Which `forward` this is, from zero.
     which: usize,
-    /// Its facts, in the order they arrived — which for a wave is not the order
-    /// they happened in, and nothing here pretends otherwise.
+    /// Its facts as they arrived, which for a wave is not the order they happened.
     facts: Vec<Written>,
     /// Whether a terminal fact has already closed it.
     closed: bool,
 }
 
-/// Writes down what happened, one record per `forward`. It **owns** its store
-/// where a [`Cache`](crate::Cache) borrows one: a cache is made for one
-/// `forward` and a recorder counts them.
+/// Writes down what happened. It owns its store where a `Cache` borrows one.
 pub struct Recorder {
     store: Arc<dyn Store>,
     run: String,
-    /// Which kinds of fact are worth having in the record itself and not only
-    /// in the blob. See [`summarising`](Self::summarising).
+    /// Which kinds go in the record and not only the blob. See `summarising`.
     summarising: Vec<String>,
     pending: Mutex<Pending>,
 }
 
 impl Recorder {
-    /// A recorder over this store, under a name of its own — made here and
-    /// readable with [`run`](Self::run), because a `forward` in a notebook has
-    /// no reason to invent one and still has to be findable.
+    /// A recorder over this store, under a name of its own, readable with `run`.
     pub fn over(store: Arc<dyn Store>) -> Self {
         Self::named(store, made_up())
     }
 
-    /// The same, under a name you chose: a training run that wants to be found
-    /// again by the name it already has.
+    /// The same, under a name you chose.
     pub fn named(store: Arc<dyn Store>, run: impl Into<String>) -> Self {
         Self {
             store,
@@ -76,12 +49,8 @@ impl Recorder {
         }
     }
 
-    /// The same recorder, with these kinds of fact carried **in the record** and
-    /// not only in the blob, as `<kind>.<field>`.
-    ///
-    /// Ten thousand losses read one blob at a time is ten thousand round trips
-    /// and the number wanted from each is one. Which kinds those are is the
-    /// caller's, so this crate does not learn what a loss is. The **last** fact
+    /// These kinds carried in the record as `<kind>.<field>`: ten thousand losses read
+    /// one blob at a time is ten thousand round trips for one number each. The **last**
     /// of each kind in a `forward` is the one carried.
     pub fn summarising(mut self, kinds: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.summarising = kinds.into_iter().map(Into::into).collect();
@@ -93,32 +62,24 @@ impl Recorder {
         &self.run
     }
 
-    /// One fact from a vocabulary that is not the engine's. It lands in the
-    /// `forward` in flight, or — the normal case for a loss — in the one that
-    /// ended last, whose record is rewritten. The fields are text to text
-    /// because that is what a record is; the vocabulary is the caller's.
+    /// One fact from another vocabulary. It lands in the `forward` in flight, or — the
+    /// normal case for a loss — in the one that closed last.
     pub fn said(&self, kind: &str, fields: Vec<(String, String)>) {
         let mut pending = self.pending.lock().expect("nobody poisons this mutex");
         pending.facts.push((kind.to_string(), fields));
         if pending.closed {
-            // Already written once. A name is a question and the answer can be
-            // refreshed, so this is a rebind of the same record and not a new
-            // one — the same thing a trial's record does on every report.
+            // A rebind of the same record, which is what a trial's report does too.
             self.write(&pending);
         }
     }
 
-    /// The name of one `forward`'s record. `run/<id>/<n>`, which is
-    /// `<study>/trial/<n>/<attempt>` with a different noun in it: the level
-    /// above, and a number.
+    /// The name of one `forward`'s record: `run/<id>/<n>`.
     fn name(&self, which: usize) -> String {
         format!("run/{}/{which}", self.run)
     }
 
-    /// Writes what is pending. Failing is reported and not returned: there is no
-    /// useful answer to "the record could not be written" in the middle of a
-    /// run, and stopping one because its log could not be kept would be the
-    /// observability layer breaking the thing it observes.
+    /// Writes what is pending. Failing is reported, not returned: stopping a run
+    /// because its log could not be kept breaks the thing it observes.
     fn write(&self, pending: &Pending) {
         let blob = match blob(&pending.facts) {
             Ok(blob) => blob,
@@ -141,8 +102,7 @@ impl Watcher for Recorder {
     fn saw(&self, fact: &Fact) {
         let (kind, fields) = fact.flattened();
         let mut pending = self.pending.lock().expect("nobody poisons this mutex");
-        // A fact after a closed record is the next `forward` beginning. Only the
-        // engine's door does this: level 2's belongs to the one that ended.
+        // A fact after a closed record begins the next `forward`; level 2's does not.
         if pending.closed {
             let next = pending.which + 1;
             *pending = Pending {
@@ -158,10 +118,8 @@ impl Watcher for Recorder {
     }
 }
 
-/// What a scan carries, so that *how is it going* costs no fetches. Read back
-/// off the facts rather than counted as they arrive: a rewritten record has to
-/// say the same thing about the same facts, and a counter that only goes up
-/// would not.
+/// What a scan carries, read off the facts: a rewritten record has to say the same
+/// thing, and a counter that only goes up would not.
 fn meta(run: &str, summarising: &[String], pending: &Pending) -> Meta {
     let how_many = |kind: &str| pending.facts.iter().filter(|(one, _)| one == kind).count();
     let mut meta = vec![
@@ -202,9 +160,7 @@ fn field_of<'f>(facts: &'f [Written], kind: &str, field: &str) -> Option<&'f str
         .map(|(_, what)| what.as_str())
 }
 
-/// The detail, as JSON: whoever reads a record is another process, often on
-/// another machine and sometimes a notebook, and none of them should need this
-/// library's version of anything to look at it.
+/// The detail as JSON: whoever reads it should need no version of this library.
 fn blob(facts: &[Written]) -> Result<Vec<u8>, StoreError> {
     let said: Vec<_> = facts
         .iter()
@@ -221,8 +177,7 @@ fn blob(facts: &[Written]) -> Result<Vec<u8>, StoreError> {
         .map_err(|e| StoreError::Corrupt(format!("that record cannot be written: {e}")))
 }
 
-/// A name for a run nobody named. The pid and a counter, which is enough:
-/// two runs in one process are two numbers, and two processes are two pids.
+/// A name for a run nobody named: the pid and a counter.
 fn made_up() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static RUNS: AtomicU64 = AtomicU64::new(0);

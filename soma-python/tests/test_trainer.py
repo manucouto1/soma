@@ -1,16 +1,7 @@
 """Training a graph from outside the graph.
 
-The two things this file is defending:
-
-**The graph does not find out.** After training, its nodes, its edges, its plan
-and its placement are identical. What changes are the weights, which live inside
-the nodes and always did.
-
-**Several training runs are a list, not a graph.** The hyperparameter search is
-written down here as a list comprehension, without a single new type — and the
-test that matters most of all is the one that checks that two runs from the same
-factory **do not share weights**, because sharing them would give results that
-look good and are not.
+The graph does not find out: only the weights change. And several training runs
+are a list and not a graph — two from one factory must not share weights.
 """
 
 import pytest
@@ -94,8 +85,7 @@ def test_they_come_in_declaration_order_and_do_not_change_between_calls():
 
 
 def test_a_shared_module_does_not_come_out_twice():
-    # Tied weights: two nodes, the same module. An optimizer with duplicates
-    # warns or fails, depending on the torch version.
+    # Two nodes, one module: an optimizer with duplicates warns or fails.
     shared = Layer(IN, IN)
     g = Graph()
     g.node("a", shared)
@@ -105,8 +95,7 @@ def test_a_shared_module_does_not_come_out_twice():
 
 
 def test_whoever_is_trained_elsewhere_is_left_out_by_name():
-    # Two optimizers over one tensor is what this avoids — and the graph is not
-    # the one that knows, so it is told.
+    # Two optimizers over one tensor, and the graph is told rather than asked.
     g = Graph.somatize(
         Layer(IN, MID).named("layer") >> Layer(MID, CLASSES).named("alone")
     )
@@ -167,9 +156,7 @@ def test_trains_naming_somebody_who_is_not_there():
 
 
 def test_settled_and_trained_is_a_contradiction():
-    # One says its state does not change while the graph runs and the other
-    # changes it every step. Before the first one, not after a cache gives back
-    # the wrong tensor.
+    # Settled and trained at once, caught before a cache returns the wrong tensor.
     g = Graph.somatize(
         Layer(IN, MID).named("layer") >> Layer(MID, CLASSES).named("alone").frozen()
     )
@@ -249,9 +236,7 @@ def test_an_input_that_is_not_a_tensor_crosses_as_always():
 
 
 def test_two_nets_from_the_same_factory_do_not_share_weights():
-    # The counterexample that ruled out "one graph, N catalogs": cloning a
-    # catalog clones `Arc`s, i.e. the replicas would share the weights and all
-    # train the same model. Each one has to be built.
+    # Cloning a catalog clones `Arc`s, so the replicas would train one model.
     one, other = net(), net()
     assert {id(p) for p in parameters(one)}.isdisjoint({id(p) for p in parameters(other)})
 
@@ -263,8 +248,7 @@ def test_two_nets_from_the_same_factory_do_not_share_weights():
 
 
 def test_the_hyperparameter_search_is_a_list_comprehension():
-    # Without a new type, without branches in the graph, without waves. Two
-    # networks, two training runs, and the best comes out of a `min`.
+    # No new type, no branches, no waves: the best comes out of a `min`.
     data = batches()
     study = {lr: trainer(net(), lr=lr).fit(data, epochs=5) for lr in (1e-4, 1e-2)}
 
@@ -274,10 +258,7 @@ def test_the_hyperparameter_search_is_a_list_comprehension():
 
 @no_cuda
 def test_the_optimizer_still_points_at_the_weights_after_moving_to_the_gpu():
-    # The node is placed **lazily**, on the first forward, i.e. after the
-    # optimizer exists. `Module.to()` moves the parameters in place keeping the
-    # same objects, so it should still hold — and that is exactly the kind of
-    # "should" that has to be turned into a test.
+    # Placed lazily, after the optimizer exists: `Module.to()` keeps the objects.
     g = net(gpu="cuda:0")
     t = trainer(g, lr=0.1)
     assert g.implementation("head").lin.weight.device.type == "cpu", "not moved yet"
@@ -300,10 +281,7 @@ def test_training_with_the_two_layers_on_different_devices():
 
 @no_cuda
 def test_the_target_goes_to_meet_the_output_on_its_device():
-    # The asymmetry that only shows on a GPU: the input is moved by each node,
-    # because it crosses the graph; the target does not enter the graph, so
-    # nobody moved it and the loss blew up with "expected all tensors on the same
-    # device". The only one that sees both sides fixes it.
+    # Only on a GPU: the input is moved by each node, the target enters no graph.
     g = net(gpu="cuda:0")
     input_, target = batches()[0]
     assert target.device.type == "cpu"
@@ -326,10 +304,7 @@ def two_of_them():
 
 
 def test_a_cut_graph_trains_to_the_same_numbers_as_the_whole_one():
-    # The best control there is: the framework did not change the arithmetic,
-    # only who writes the loop. Bit for bit, because everything in between —
-    # `tolist` on a float32, a detached leaf, an optimizer of its own with the
-    # same rule — is the same operations in the same order.
+    # Bit for bit: the framework changed who writes the loop, not the arithmetic.
     cut, whole = two_of_them()
     trains = {"encoder": split()}
     driven = Trainer(
@@ -355,8 +330,7 @@ def test_a_cut_graph_trains_to_the_same_numbers_as_the_whole_one():
 
 
 def test_it_is_driven_in_stages_only_when_something_is_trained_where_it_runs():
-    # A slice on another host with nobody training it is the step it always was:
-    # the whole point of asking is to keep this out of everybody else's way.
+    # A slice nobody trains is the step it always was.
     away = Graph.somatize(
         Layer(IN, MID).named("a") >> Layer(MID, CLASSES).named("b").at("w1")
     )
@@ -373,9 +347,7 @@ def test_it_is_driven_in_stages_only_when_something_is_trained_where_it_runs():
 
 
 def test_what_is_above_a_trained_node_gets_its_gradient_through_it():
-    # Three stages, and the middle one breaks the chain by construction: `a` is
-    # only trained if the gradient the trainer gives back is applied here. And if
-    # it were asked for too early, `NoGradient` would call `a` an orphan.
+    # The middle stage breaks the chain, so `a` trains only if the gradient returns.
     torch.manual_seed(0)
     g = Graph.somatize(
         Layer(IN, MID).named("a")
@@ -413,8 +385,7 @@ def test_a_graph_where_everything_is_trained_elsewhere_takes_no_optimizer():
 
 
 def test_kept_after_a_cut_is_refused():
-    # A root's key comes from the input it was handed, and after a cut the roots
-    # of a stage are holds handed nothing: two batches would name one thing.
+    # After a cut a stage's roots are handed nothing: two batches would share a name.
     g = Graph.somatize(
         Layer(IN, MID).named("a") >> Layer(MID, CLASSES).named("b").cached()
     )
@@ -433,11 +404,8 @@ def _weights(graph, node_id):
 
 
 def in_two_halves(batch):
-    """One batch cut down the middle, so the two halves put back together are it.
-
-    The control every one of these needs: accumulating over the halves has to
-    come out where one step over the whole thing does, or `every` means something
-    other than what it says.
+    """One batch cut down the middle. The control every one of these needs: accumulating
+    over halves has to land where one step over the whole does.
     """
     x, y = batch
     half = len(x) // 2
@@ -455,9 +423,7 @@ def accumulating(g, every, lr=0.1, trains=None):
 
 
 def test_a_group_of_steps_comes_out_where_one_step_over_all_of_them_does():
-    # The whole claim, and the reason the loss is divided by the size of the
-    # group: an objective that takes the mean of its batch has to be, or two
-    # halves would each pull with the weight of a whole.
+    # Divided by the group size, or two halves each pull with a whole's weight.
     torch.manual_seed(0)
     apart, together = net(), net()
     together.implementation("encoder").lin.load_state_dict(
@@ -521,8 +487,7 @@ def test_a_group_of_one_is_what_there_was_before_it_could_be_said():
 
 
 def test_the_loss_it_gives_back_is_the_one_the_objective_said():
-    # Divided for the backward pass, whole for whoever is reading: a history that
-    # changed shape with the size of the group would be unreadable across runs.
+    # Divided for the backward pass, whole for whoever reads the history.
     torch.manual_seed(0)
     g = net()
     t = accumulating(g, every=4)
@@ -537,9 +502,7 @@ def test_the_loss_it_gives_back_is_the_one_the_objective_said():
 
 
 def test_a_group_the_epoch_ended_in_the_middle_of_is_still_a_group():
-    # Three batches into groups of two: without closing it, the third would have
-    # pulled nothing at all, and next epoch's first would have closed a group
-    # made of two epochs.
+    # Unclosed, the third pulls nothing and next epoch closes a group of two.
     g = net()
     t = accumulating(g, every=2)
     before = g.implementation("head").lin.weight.clone()
@@ -567,9 +530,7 @@ def test_a_group_is_a_whole_number_of_steps_and_at_least_one():
 
 
 def test_a_cut_graph_accumulates_in_step_with_the_whole_one():
-    # The one that catches a far side out of phase: it counts its own `learn`
-    # calls, so if the two groups were not the same group the weights over there
-    # would move on a different step and this would not close.
+    # It counts its own `learn` calls, so a far side out of phase never closes.
     cut, whole = two_of_them()
     trains = {"encoder": split()}
     driven = accumulating(cut, every=2, trains=trains)
@@ -599,8 +560,7 @@ def test_the_far_side_does_not_move_until_the_group_closes_either():
 
 
 def test_closing_a_group_across_a_cut_reaches_the_one_that_trains_itself():
-    # `update` with a trained node elsewhere: no forward, no gradient, and the
-    # fact that the group is over travels the road a gradient goes.
+    # No forward and no gradient: the group being over travels a gradient's road.
     cut, _ = two_of_them()
     trains = {"encoder": split()}
     t = accumulating(cut, every=4, trains=trains)
@@ -614,8 +574,7 @@ def test_closing_a_group_across_a_cut_reaches_the_one_that_trains_itself():
 
 
 def test_a_technique_that_names_its_own_group_wins_over_the_trainers():
-    # Two numbers is a thing somebody meant, not a thing nobody noticed: the
-    # trainer's is the default for whoever did not say.
+    # The trainer's is the default for whoever did not say.
     cut, _ = two_of_them()
     trains = {"encoder": Split(torch.optim.SGD, lr=0.1, every=3)}
     t = accumulating(cut, every=2, trains=trains)
@@ -636,8 +595,7 @@ def with_micro(g, micro, every=1, lr=0.1, trains=None):
 
 
 def test_a_batch_in_pieces_comes_out_where_the_whole_one_does():
-    # The claim, and the same control as accumulation's: cutting a batch changes
-    # how much has to fit at once and nothing else.
+    # Cutting a batch changes how much fits at once and nothing else.
     torch.manual_seed(0)
     cut, whole = net(), net()
     for node_id in ("encoder", "head"):
@@ -669,8 +627,7 @@ def test_the_optimizer_still_moves_once_a_step():
 
 
 def test_the_two_multiply_rather_than_compete():
-    # `every=2, micro=2` is eight halves of a batch to a group... no: four. The
-    # point is that neither of them is ignored.
+    # `every=2, micro=2`: four pieces to a group, and neither number ignored.
     g = net()
     t = with_micro(g, micro=2, every=2)
     before = g.implementation("head").lin.weight.clone()
@@ -684,8 +641,7 @@ def test_the_two_multiply_rather_than_compete():
 
 
 def test_the_loss_it_gives_back_is_still_the_batch_it_was_handed():
-    # The mean of what the pieces said, which for equal pieces is the number the
-    # whole batch would have said: a history stays comparable across `micro`.
+    # The mean of the pieces, so a history stays comparable across `micro`.
     torch.manual_seed(0)
     one = net()
     torch.manual_seed(0)
@@ -699,10 +655,7 @@ def test_the_loss_it_gives_back_is_still_the_batch_it_was_handed():
 
 
 def test_a_batch_that_does_not_divide_is_refused_with_both_numbers():
-    # Found by running it: `chunk` gives **at most** what it is asked for, so six
-    # rows into four is three pieces — and a group that counts four while three
-    # run never closes. Across a cut it is worse: the far side counts what it
-    # sees and the two fall out of step in silence.
+    # `chunk` gives at most what is asked: six rows into four is three pieces.
     g = net()
     t = with_micro(g, micro=4)
 
@@ -725,8 +678,7 @@ def test_something_it_cannot_cut_is_refused_with_its_type_and_which_half():
 
 
 def test_an_input_and_a_target_of_different_lengths_are_refused():
-    # Both of them divide by two and they still do not go together: a piece of
-    # one has to be a piece of the other.
+    # Both divide by two and still do not compose.
     g = net()
     t = with_micro(g, micro=2)
 
@@ -741,9 +693,7 @@ def test_micro_is_a_whole_number_of_pieces_and_at_least_one():
 
 
 def test_and_across_a_cut_the_far_side_counts_the_pieces_too():
-    # The phase argument again: a piece is a `learn` over there, so the far side
-    # has to make its group out of pieces and not out of steps. Out by a factor
-    # of `micro` and the two optimizers move on different steps.
+    # A piece is a `learn` over there, so the far side groups pieces, not steps.
     cut, whole = two_of_them()
     trains = {"encoder": split()}
     driven = with_micro(cut, micro=2, trains=trains)

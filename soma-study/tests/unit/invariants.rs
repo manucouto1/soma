@@ -1,14 +1,11 @@
 //! What has to be true of a cut, whichever scheme made it.
 //!
-//! Written once because it is one invariant: **k folds are a partition of the
-//! samples**. Each index is held out exactly once, and on the fold where it is
-//! held out it does not train. The only scheme this is deliberately not true of
-//! is `TimeSeries`, and its own tests say so.
+//! One invariant: k folds are a partition. Each index is held out exactly once,
+//! and does not train on that fold. `TimeSeries` is the deliberate exception.
 
 use somatize_study::Fold;
 
-/// Each index held out exactly once across the folds, and never held out and
-/// training at the same time.
+/// Each index held out exactly once, and never held out and training at once.
 pub fn is_a_partition(folds: &[Fold], n: usize) {
     let mut held = vec![0usize; n];
     for fold in folds {

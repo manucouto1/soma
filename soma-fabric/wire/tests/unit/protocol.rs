@@ -1,8 +1,6 @@
-//! What the two sides say, put into bytes and taken out again.
+//! What the two sides say, in bytes and back.
 //!
-//! With no processes in the way: if the round trip does not give the same thing,
-//! you do not need a worker to find out. What does need testing here and nowhere
-//! else is what **does not** cross.
+//! No processes in the way. What needs testing here is what does **not** cross.
 
 use somatize_core::{
     Cached, Checked, Device, Frozen, Graph, Host, Key, Keys, NodeId, Outcome, Plan, Value,
@@ -39,8 +37,7 @@ fn write(graph: &mut Graph<Checked>, id: &str, what: impl FnOnce(&mut somatize_c
     );
 }
 
-/// The message in bytes, or why it could not be. A helper so the tests read the
-/// same as before the operations moved onto the types.
+/// The message in bytes, or why it could not be.
 fn bytes_of(request: &Request) -> Result<Vec<u8>, MessageError> {
     request.to_bytes()
 }
@@ -82,9 +79,7 @@ fn a_nested_value_keeps_its_shape() {
 
 #[test]
 fn a_map_keeps_its_order() {
-    // It is the reason `Value::Map` is a list of pairs and not a `HashMap`, and
-    // this is where not being one would be paid for: the two sides of the wire
-    // are two processes, and a `HashMap` iterates differently in each.
+    // Why `Value::Map` is pairs: the two sides are processes and a `HashMap` differs.
     let order = vec![
         ("z".to_string(), Value::number(1.0)),
         ("a".to_string(), Value::number(2.0)),
@@ -176,10 +171,8 @@ fn where_a_node_runs_crosses_the_wire() {
 
 #[test]
 fn only_the_nodes_that_travel_are_cut_out_to_be_sent() {
-    // Sending the whole graph would put on the wire where nodes that do not
-    // even exist there run. The cut is no longer the protocol's — a message
-    // serializes the slice it is handed — so it is asked of `slice`, which is
-    // what the transport calls before building the message.
+    // Sending the whole graph would say where nodes that are not there run. The cut
+    // is `slice`'s, which the transport calls before building the message.
     let mut graph = loose(&["a", "stays"]);
     write(&mut graph, "a", |e| e.device = Some(Device::Cpu));
     write(&mut graph, "stays", |e| e.device = Some(Device::Cuda(0)));
@@ -209,8 +202,7 @@ fn only_the_nodes_that_travel_are_cut_out_to_be_sent() {
 
 #[test]
 fn the_names_of_what_it_reads_cross_the_wire() {
-    // Without them the slice over there can name nothing it produces, and the
-    // cache stops at the process boundary.
+    // Without them the far slice names nothing and the cache stops at the boundary.
     let bytes = bytes_of(&Request::Work {
         plan: Plan::Empty,
         input: Value::Null,
@@ -231,9 +223,7 @@ fn the_names_of_what_it_reads_cross_the_wire() {
 
 #[test]
 fn only_what_is_remembered_of_the_nodes_that_travel_is_sent() {
-    // The same rule as where they run, and for the same reason: what is
-    // remembered of a node that does not exist over there is nobody's business
-    // over there.
+    // What is remembered of a node that is not there is nobody's business there.
     let mut graph = loose(&["a", "stays"]);
     write(&mut graph, "a", |e| {
         e.identity = Some("Encoder".into());
@@ -279,15 +269,9 @@ fn only_what_is_remembered_of_the_nodes_that_travel_is_sent() {
 
 #[test]
 fn everything_remembered_of_a_node_that_travels_arrives_with_it() {
-    // The companion of the one above, and the one that does not go stale: it
-    // names no field. A slice is a graph, and a graph that crosses has to come
-    // back equal to the one that left, so a seventh thing to remember fails
-    // here instead of quietly ceasing to be true on the far side — which is how
-    // `declaration` was lost, and with it the half of a key that tells
-    // `Embed(512)` from `Embed(64)`.
-    //
-    // It is stronger than it was: `serde` now writes every field of an entry,
-    // so nothing is enumerated by hand anywhere for this to be checked against.
+    // Names no field, so it cannot go stale: a slice that crosses comes back equal,
+    // and a seventh thing to remember fails here instead of on the far side —
+    // which is how `declaration` was lost, and with it half of a key.
     let mut slice = loose(&["a"]);
     write(&mut slice, "a", |e| {
         e.identity = Some("Embed".into());
@@ -323,11 +307,8 @@ fn everything_remembered_of_a_node_that_travels_arrives_with_it() {
 
 #[test]
 fn the_host_does_not_travel_with_the_slice() {
-    // What goes over the wire is the device. The host has already been used: it
-    // is what decided this slice would travel, and over there it means nothing.
-    // Stripping it is `detached`, which the transport calls on the way out —
-    // and it is the reason the far side does not read its own work as somebody
-    // else's.
+    // The device crosses; the host has done its deciding and is stripped by `detached`,
+    // which is why the far side does not read its own work as somebody else's.
     let mut slice = loose(&["a"]);
     write(&mut slice, "a", |e| {
         e.host = Some(Host::new("worker1"));
@@ -367,8 +348,7 @@ fn a_greeting_without_an_artifact_goes_and_comes_back() {
 
 #[test]
 fn a_greeting_announces_the_artifact_without_carrying_it() {
-    // What makes the `have`/`want` cheap: the name is forty bytes and the
-    // catalog can be megabytes.
+    // What makes `have`/`want` cheap: forty bytes against megabytes.
     let hello = Request::Hello {
         runtime: "cpython-3.13/cloudpickle-3.1".into(),
         offering: Some(Label {
@@ -395,8 +375,7 @@ fn the_artifact_travels_in_its_own_message() {
 
 #[test]
 fn an_artifacts_bytes_are_not_looked_at() {
-    // The asymmetry with `Opaque`: an artifact is a pile of bytes opaque by
-    // design, and here they pass through as they are. Garbage included.
+    // An artifact is opaque by design, so its bytes pass through. Garbage included.
     round_trip(Request::Provision {
         bytes: vec![0xff; 1000],
     });
@@ -436,8 +415,7 @@ fn an_opaque_does_not_fit_on_the_wire() {
 
 #[test]
 fn an_opaque_hidden_inside_a_list_does_not_either() {
-    // The one that would slip through if the check were on the top-level value's
-    // type and not on each one.
+    // What slips through if the check is on the top-level type only.
     assert_eq!(
         bytes_of(&work(Value::list(vec![
             Value::number(1.0),
@@ -489,8 +467,7 @@ fn half_the_bytes_are_not_read_halfway() {
 
 #[test]
 fn leftover_bytes_are_as_suspicious_as_missing_ones() {
-    // No format checks this for you — measured on all three that were
-    // considered — so the codec checks it, and the count is in the message.
+    // No format checks it — measured on all three considered — so the codec does.
     let mut bytes = bytes_of(&work(Value::Null)).unwrap();
     bytes.push(0);
 
@@ -510,12 +487,8 @@ fn bytes_that_are_not_a_message_are_reported() {
     ));
 }
 
-/// A value the way it was written down before bytes were asked for by name.
-///
-/// The same variants in the same order, so the same encoding — except `Bytes`,
-/// which here has no `serialize_bytes` behind it and so goes out as serde's
-/// default for a slice: **a sequence, one element per byte**. That is what a
-/// store filled last week has in it.
+/// A value as written before bytes were asked for by name: the same variants in
+/// the same order, except `Bytes`, which goes out as serde's default sequence.
 #[derive(serde::Serialize)]
 enum Older<'a> {
     #[allow(dead_code)]
@@ -533,8 +506,7 @@ enum Older<'a> {
 
 #[test]
 fn bytes_written_as_a_list_of_numbers_are_still_read_as_bytes() {
-    // A store outlives every binary that wrote into it, so the day the encoding
-    // gets narrower is the day reading has to take both.
+    // A store outlives every binary that wrote to it, so reading takes both shapes.
     let old = rmp_serde::to_vec(&Older::Bytes(b"a tensor, once")).expect("it writes");
 
     let read: Value = rmp_serde::from_slice(&old).expect("and it still reads");
@@ -547,10 +519,8 @@ fn bytes_written_as_a_list_of_numbers_are_still_read_as_bytes() {
 
 #[test]
 fn and_what_is_written_now_is_the_size_of_the_data_and_not_twice_it() {
-    // The size is the visible half. The invisible half — an element of work per
-    // byte, at each end — is the one that cost the time, and it does not fit in
-    // an assert. Bytes over 127 on purpose: those are the ones msgpack spends
-    // two bytes on as numbers, and a tensor's bytes are uniformly spread.
+    // The size is the visible half; an element of work per byte at each end is the
+    // one that cost the time. Bytes over 127: msgpack spends two on those as numbers.
     const RAW: usize = 1024;
     let value = Value::Bytes(std::sync::Arc::new(vec![200u8; RAW]));
 
@@ -571,9 +541,7 @@ fn and_what_is_written_now_is_the_size_of_the_data_and_not_twice_it() {
 
 #[test]
 fn what_maps_still_maps_on_the_other_side() {
-    // A node that maps over its items and is not said to over there goes on
-    // answering the same thing while its cache quietly loses the grain it was
-    // asked for. Nothing catches that but a test that crosses.
+    // A node not said to map over there loses the grain, and only a crossing test sees it.
     let mut graph = loose(&["embed", "elsewhere"]);
     for id in ["embed", "elsewhere"] {
         write(&mut graph, id, |e| {

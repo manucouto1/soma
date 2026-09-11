@@ -1,14 +1,7 @@
 """The reasoning read back and laid out.
 
-Two halves, and they are tested differently on purpose. The **layout** is pure
-over the rows the readers return, so it is given rows written here — which is
-also what proves an app can hand it its own. The **reading** needs a store with
-an investigation in it, and the only thing that writes one is the terminal, so
-those tests drive `somatize-tree` and skip when it has not been built.
-
-The derivations themselves — what stands where, what folds, what a scope
-reaches — are Rust's and are tested there. What is defended here is that they
-arrive whole and that a position comes out of the shape.
+The layout is pure over the rows the readers return, so it is given rows written
+here — which also proves an app can hand it its own. The derivations are Rust's.
 """
 
 from __future__ import annotations
@@ -24,8 +17,7 @@ BINARY = Path(__file__).resolve().parents[2] / "target" / "debug" / "somatize-tr
 
 
 def move(name, kind, prose, under=(), scope=(), standing=None, course=None, about=(), cites=()):
-    """One row of `reasoning.moves`, written by hand. The columns are the
-    documented ones, so a change to them breaks this rather than the drawing."""
+    """One row of `reasoning.moves`, by hand and in the documented columns."""
     return {
         "name": name,
         "id": 0,
@@ -44,16 +36,14 @@ def move(name, kind, prose, under=(), scope=(), standing=None, course=None, abou
 
 
 def written(*rows):
-    """The rows in the order they were made, which is the order they are drawn
-    in — so the ids have to say so."""
+    """The rows in the order they were made, which is the order they are drawn."""
     for nth, row in enumerate(rows):
         row["id"] = nth
     return list(rows)
 
 
 def a_fan():
-    """One question with three variants under it, the shape an investigation
-    has: one idea, several things tried from it."""
+    """One question with three variants under it: the shape an investigation has."""
     return written(
         move("q", "question", "does more capacity help?", standing="open"),
         move("a", "attempt", "twice the width", under=["q"]),
@@ -63,8 +53,7 @@ def a_fan():
 
 
 def test_a_parent_is_centred_over_its_children_span_and_not_their_average():
-    # An uneven fan drawn on the average leans and looks like it is falling
-    # over. `a` opens a branch of its own, so the span is not the average.
+    # An uneven fan drawn on the average leans: the span is not the average.
     rows = written(
         move("q", "question", "does more capacity help?"),
         move("a", "attempt", "twice the width", under=["q"]),
@@ -77,14 +66,12 @@ def test_a_parent_is_centred_over_its_children_span_and_not_their_average():
 
     assert where["a"].y == (where["a1"].y + where["a2"].y) / 2
     assert where["q"].y == (where["a"].y + where["b"].y) / 2
-    # And that is not where their average is: `a` sits between two rows and `b`
-    # takes a third, so an average would put `q` above the middle of the fan.
+    # An average would put `q` above the middle of the fan, not at it.
     assert where["q"].y != (where["a"].y + where["b"].y + where["a1"].y) / 3
 
 
 def test_a_lane_is_never_handed_out_twice():
-    # Freeing one when a branch ends looks thrifty and stacks three variants
-    # into a single row pretending to be one history.
+    # Freeing a row when a branch ends stacks three variants into one history.
     placed, _ = reasoning.cards(a_fan())
     rows = [card.y for card in placed if card.kind == "attempt"]
 
@@ -99,8 +86,7 @@ def test_siblings_come_out_in_the_order_they_were_made():
 
 
 def test_depth_grows_to_the_right_and_a_second_parent_pushes_a_move_further():
-    # A move under two questions sits to the right of **both**, or an edge from
-    # the deeper one would run backwards and read as an arrow the other way.
+    # To the right of both, or an edge from the deeper one runs backwards.
     rows = written(
         move("q", "question", "does more capacity help?"),
         move("deep", "question", "and does it read better?", under=["q"]),
@@ -159,8 +145,7 @@ def test_a_folded_line_says_how_many_it_hides_and_why_and_opens_when_it_is_not_g
     assert shut[0].hides == 2
     assert shut[0].why == "it costs more than it gives"
 
-    # Folding is what you hand it, so handing it nothing opens everything —
-    # which is what makes the reader's folding an app's and not this one's.
+    # Folding is what you hand it, so nothing opens everything.
     open_, _ = reasoning.cards(rows)
     assert [card.name for card in open_] == ["q", "a"]
     assert open_[0].hides is None
@@ -175,8 +160,7 @@ def test_how_a_question_stands_is_written_on_it_and_not_only_coloured():
 
 
 def test_combines_is_an_edge_of_its_own_and_is_not_under():
-    # It says this attempt **is** the composition of those, which is what lets
-    # *each worked alone, together they cancel* read as what it is.
+    # This attempt is the composition of those, not merely after them.
     rows = written(
         move("a", "attempt", "wider"),
         move("b", "attempt", "deeper"),
@@ -214,8 +198,7 @@ def test_an_empty_investigation_draws_a_statement_and_not_an_exception(tmp_path)
 
 @pytest.fixture(scope="module")
 def investigated(tmp_path_factory):
-    """A small investigation, written the only way one is written: from the
-    command line, one move at a time."""
+    """A small investigation, written from the command line one move at a time."""
     if not BINARY.exists():
         pytest.skip("`somatize-tree` is not built; `cargo build -p somatize-tree`")
     at = tmp_path_factory.mktemp("investigation")
@@ -250,8 +233,7 @@ def investigated(tmp_path_factory):
 
 
 def test_every_cross_reference_arrives_as_a_name(investigated):
-    # The id stops identifying a move the moment nobody holds it in a variable,
-    # and reading a store back is exactly that moment.
+    # An id identifies a move only while somebody holds it in a variable.
     rows = {one["name"]: one for one in reasoning.moves(investigated, tree="t")}
 
     assert rows["wider-2x"]["under"] == ["wider"]
@@ -302,8 +284,7 @@ def test_what_was_said_arrives_with_where_it_holds(investigated):
             "to": "wider",
             "scope": [],
             "partly": False,
-            # Nobody judged the commit it rests on, so it counts. What is
-            # withdrawn and why is worked out in `soma-tree` and tested there.
+            # Nobody judged the commit it rests on, so it counts.
             "withdrawn": False,
         }
     ]
@@ -313,7 +294,6 @@ def test_the_reasoning_is_drawn_from_what_is_stored_with_nothing_run_again(inves
     pytest.importorskip("plotly")
     figure = reasoning.figure(investigated, tree="t")
 
-    # Six moves; `never-ran` comes folded, and the decision that abandoned it
-    # is inside its own fold — which is right: its reason is on the fold line.
+    # `never-ran` comes folded, with the decision that abandoned it inside.
     assert len(figure.layout.shapes) == 5
     assert any("⋯1 folded" in note.text for note in figure.layout.annotations)

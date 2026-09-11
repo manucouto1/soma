@@ -1,11 +1,8 @@
 //! What is connected to what, and everything else about each node.
 //!
-//! An arena: the nodes in a `Vec`, their neighbours as indices into it. A node
-//! holding pointers to its neighbours would need `Rc<RefCell<_>>`, which buys
-//! cycles that never free and nothing that serializes.
-//!
-//! An index is internal: it does not survive a cut and could not cross a wire.
-//! The name does, so the name is what every public method speaks.
+//! An arena: nodes in a `Vec`, neighbours as indices, and the name — not the
+//! index — as what every public method speaks, since only the name survives a
+//! cut and a wire.
 
 use super::entry::NodeEntry;
 use crate::{Device, Host, Node, NodeId};
@@ -14,13 +11,11 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-/// A graph still being written, which may be carrying an error.
+/// Still being written, so it may be carrying an error.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Draft;
 
-/// A graph that answered [`Graph::checked`]: its invariant holds, so it can be
-/// compiled and run. The only way to one is through that call, which is what
-/// keeps a broken expression from being executed.
+/// Answered [`Graph::checked`], so it can be compiled and run.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Checked;
 
@@ -33,10 +28,7 @@ pub struct Edge {
     pub target: NodeId,
 }
 
-/// A directed acyclic graph of named nodes, each carrying its own facts.
-///
-/// The invariant — unique ids, edges between nodes that exist, no cycles — is
-/// upheld as it is built, so `topological_sort` cannot fail.
+/// A DAG of named nodes, each carrying its own facts, valid as it is built.
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
@@ -45,18 +37,14 @@ pub struct Edge {
 pub struct Graph<S = Draft> {
     entries: Vec<NodeEntry>,
     by_id: HashMap<NodeId, usize>,
-    /// The first thing that went wrong, carried instead of returned because `>>`
-    /// is an operator and cannot answer a `Result`.
+    /// The first failure, carried because `>>` cannot answer a `Result`.
     broken: Option<GraphError>,
     state: PhantomData<S>,
 }
 
-/// Writing one by expression, where the error has nowhere to go until the end:
-/// `>>` is an operator and cannot answer a `Result`, so it is carried and what
-/// comes out is a draft until [`checked`](Graph::checked) reads it.
+/// Writing one by expression, where the error is carried until `checked` reads it.
 impl Graph<Draft> {
-    /// One node, named after its type, saying what it was built with. What
-    /// [`somatize!`](crate::somatize) calls when it was given the fields.
+    /// One node that says what it was built with, from [`somatize!`](crate::somatize).
     pub fn declaring<N: Node + 'static>(implementation: N, declaration: String) -> Graph<Draft> {
         let mut graph = Graph::of(implementation);
         graph.entries[0].declaration = Some(declaration);
@@ -67,8 +55,6 @@ impl Graph<Draft> {
     pub fn of<N: Node + 'static>(implementation: N) -> Graph {
         let identity = short_name(std::any::type_name::<N>());
         let mut graph = Graph::new();
-        // Derived, so two of a class become `encode` and `encode_2` rather than
-        // a collision nobody could have avoided.
         let at = graph.push(
             NodeId::from(snake_case(identity)),
             Some(identity.to_string()),
@@ -78,8 +64,7 @@ impl Graph<Draft> {
         graph
     }
 
-    /// This graph, or the first thing that went wrong building it. The only way
-    /// to one you can run, which is what keeps a broken expression out.
+    /// This graph, or the first failure. The only way to one you can run.
     pub fn checked(self) -> Result<Graph<Checked>, GraphError> {
         match self.broken {
             Some(why) => Err(why),
@@ -92,8 +77,7 @@ impl Graph<Draft> {
         }
     }
 
-    /// `a >> b`: everything leaving `a` enters everything starting `b`. Where
-    /// each side begins and ends is derived from its roots and leaves.
+    /// `a >> b`: every leaf of `a` feeds every root of `b`, both derived.
     pub fn series(mut self, other: Graph) -> Graph {
         let sinks: Vec<usize> = self.open(|e| e.outputs.is_empty());
         let base = self.absorb(other);
@@ -110,15 +94,13 @@ impl Graph<Draft> {
         self
     }
 
-    /// `a | b`: two branches that do not touch. Whatever comes in reaches both,
-    /// and whatever leaves either one leaves here.
+    /// `a | b`: two branches that do not touch.
     pub fn parallel(mut self, other: Graph) -> Graph {
         self.absorb(other);
         self
     }
 
-    /// Renames this node. On a piece of more than one there is nothing it could
-    /// mean, so it is refused rather than ignored.
+    /// Renames this node, refusing on a piece of more than one.
     pub fn named(mut self, id: impl Into<NodeId>) -> Graph {
         match self.entries.len() {
             1 => {
@@ -134,18 +116,14 @@ impl Graph<Draft> {
     }
 }
 
-/// Reading one, saying things about its nodes, and adding to it **by call** —
-/// `add_node` and `add_edge` answer a `Result` where the mistake is made, so
-/// they defer nothing and a checked graph stays checked.
+/// Reading one, and adding by call, which answers where the mistake is made.
 impl<S> Graph<S> {
-    /// An empty graph, in whatever state the use of it calls for: empty is
-    /// valid either way, so building by call never has to name the state.
+    /// An empty graph in whatever state the use calls for: empty is valid either way.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Connects two nodes that exist, unless the edge is already there or would
-    /// close a cycle.
+    /// Connects two nodes, unless the edge exists or would close a cycle.
     pub fn add_edge(
         &mut self,
         source: impl Into<NodeId>,
@@ -193,8 +171,7 @@ impl<S> Graph<S> {
         Ok(&self.entries[at].id)
     }
 
-    /// Adds a node, unless the id is taken. For a topology built in a loop or
-    /// arriving from outside.
+    /// Adds a node, unless the id is taken. For a topology built in a loop.
     pub fn add_node(&mut self, id: impl Into<NodeId>) -> Result<&NodeId, GraphError> {
         let id = id.into();
         if self.contains(&id) {
@@ -229,8 +206,7 @@ impl<S> Graph<S> {
         self.by_id.get(id).map(|at| &self.entries[*at])
     }
 
-    /// The same, to write on: this is where `.on()`, `.cached()` and the rest
-    /// end up, and where whoever can hash weights says so.
+    /// The same, to write on: where `.on()`, `.cached()` and the rest end up.
     pub fn entry_mut(&mut self, id: &NodeId) -> Option<&mut NodeEntry> {
         self.by_id.get(id).copied().map(|at| &mut self.entries[at])
     }
@@ -277,8 +253,7 @@ impl<S> Graph<S> {
         self.ends(|e| e.outputs.is_empty())
     }
 
-    /// This node and everything it reads, transitively, nearest first — so an
-    /// error names the closest thing to the problem, not the furthest.
+    /// This node and everything it reads, transitively, nearest first.
     pub fn upstream(&self, id: &NodeId) -> Vec<&NodeId> {
         self.transitive(id, |e| &e.inputs)
     }
@@ -288,8 +263,7 @@ impl<S> Graph<S> {
         self.transitive(id, |e| &e.outputs)
     }
 
-    /// The nodes in an order where each comes after its predecessors. Ties break
-    /// by insertion order, so it is deterministic.
+    /// Each node after its predecessors, ties by insertion order so it is deterministic.
     pub fn topological_sort(&self) -> Vec<&NodeId> {
         let mut pending: Vec<usize> = self.entries.iter().map(|e| e.inputs.len()).collect();
         let mut order = Vec::with_capacity(self.entries.len());
@@ -310,15 +284,12 @@ impl<S> Graph<S> {
         order
     }
 
-    /// A free id starting from the one you want, suffixing `_2`, `_3`, … if
-    /// needed.
+    /// A free id from the one you want, suffixing `_2`, `_3`, … if needed.
     pub fn free_id(&self, wanted: &str) -> NodeId {
         self.vacancy(NodeId::from(wanted))
     }
 
-    /// Just these nodes, with the edges between them, as a graph: what a slice
-    /// of plan takes to another machine. Copies whole entries, so there is no
-    /// list of facts to project a part of. Ids naming no node here are skipped.
+    /// Just these nodes and their edges, copied whole, as a slice travels.
     pub fn slice<'a>(&self, ids: impl IntoIterator<Item = &'a NodeId>) -> Graph<S> {
         let mut taken: Vec<usize> = ids
             .into_iter()
@@ -327,8 +298,6 @@ impl<S> Graph<S> {
         taken.sort_unstable();
         taken.dedup();
 
-        // A cut of a checked graph is checked: a subgraph of a DAG has no cycles,
-        // and the ids it keeps were already unique.
         let mut cut = Graph::<S>::default();
         for &at in &taken {
             let mut entry = self.entries[at].clone();
@@ -355,8 +324,7 @@ impl<S> Graph<S> {
         }
     }
 
-    /// The same graph with no host on any node: this slice arrived where it was
-    /// going. Left in, the far side would read its own work as somebody else's.
+    /// No host on any node: this slice arrived where it was going.
     pub fn detached(mut self) -> Graph<S> {
         for entry in &mut self.entries {
             entry.host = None;
@@ -364,14 +332,12 @@ impl<S> Graph<S> {
         self
     }
 
-    /// Whether no node was sent to any host, which is what allows skipping
-    /// [`distribute`](crate::distribute).
+    /// Whether nothing was sent away, which is what lets `distribute` be skipped.
     pub fn is_local(&self) -> bool {
         self.entries.iter().all(|e| e.host.is_none())
     }
 
-    /// Every host this graph names, once each. Sorted, so the order failures
-    /// happen in is reproducible.
+    /// Every host it names, once each and sorted, so failures order reproducibly.
     pub fn hosts(&self) -> Vec<&Host> {
         let mut named: Vec<&Host> = self
             .entries
@@ -383,10 +349,8 @@ impl<S> Graph<S> {
         named
     }
 
-    /// Whether what this graph says to keep can honestly be kept: a node's
-    /// output is keepable only if nothing upstream of it can change, itself
-    /// included. Being named is checked in the same walk, since a chain of keys
-    /// with a hole in it reaches nothing below.
+    /// Whether what it keeps can honestly be kept: nothing upstream may change,
+    /// and all of it needs a key.
     pub fn cacheable(&self) -> Result<(), CacheError> {
         for entry in &self.entries {
             if entry.cached.is_none() {
@@ -419,16 +383,14 @@ impl<S> Graph<S> {
         Ok(())
     }
 
-    /// This whole piece on one device. The innermost one wins:
-    /// `(a.on(Cuda(0)) >> b).on(Cuda(1))` leaves `a` on 0 and `b` on 1.
+    /// This piece on one device, innermost winning.
     pub fn on(self, device: Device) -> Graph<S> {
         self.fill(|e| {
             e.device.get_or_insert_with(|| device.clone());
         })
     }
 
-    /// This whole piece in one process, likewise, and **independent** of the
-    /// device: the two can be written in any order.
+    /// This piece in one process, independent of the device.
     pub fn at(self, host: impl Into<Host>) -> Graph<S> {
         let host = host.into();
         self.fill(|e| {
@@ -436,23 +398,21 @@ impl<S> Graph<S> {
         })
     }
 
-    /// This whole piece settled: its state does not change while the graph runs.
+    /// This piece settled: its state does not change while the graph runs.
     pub fn frozen(self) -> Graph<S> {
         self.fill(|e| {
             e.frozen.get_or_insert_with(Default::default);
         })
     }
 
-    /// This whole piece worth keeping: what each node produces is looked up
-    /// before being computed and kept after.
+    /// This piece worth keeping: looked up before computing, kept after.
     pub fn cached(self) -> Graph<S> {
         self.fill(|e| {
             e.cached.get_or_insert_with(Default::default);
         })
     }
 
-    /// This whole piece maps over the items of its input: a list in, a list as
-    /// long out. What gives a cache the grain of an **item**.
+    /// This piece maps over its input's items, giving a cache the grain of one.
     pub fn mapped(self) -> Graph<S> {
         self.fill(|e| e.mapped = true)
     }
@@ -475,10 +435,7 @@ impl<S> Graph<S> {
         }
     }
 
-    /// Takes another graph's nodes, renaming what collides, and answers where
-    /// its first one landed. The entries are moved rather than copied field by
-    /// field; `other`'s indices run `0..n` and land at `base..base+n`, so its
-    /// edges only need shifting.
+    /// Takes another's nodes, renaming collisions; its indices shift by `base`.
     fn absorb(&mut self, other: Graph) -> usize {
         if let Some(why) = other.broken {
             self.break_with(why);
@@ -495,13 +452,9 @@ impl<S> Graph<S> {
         base
     }
 
-    /// The id it wants when free — handed back untouched — and the first `_n`
-    /// that is not taken otherwise.
-    /// Where an arriving node lands. A derived name renumbers, because
-    /// `Encode >> Encode` has to be two nodes; an asked-for one is refused,
-    /// since a node answering to a name nobody wrote is a mistake told to no
-    /// one. It takes a free id either way, so what is left behind is a coherent
-    /// graph carrying an error.
+    /// The id it wants when free, and the first `_n` that is not taken otherwise.
+    /// Where an arriving node lands: a derived name renumbers, an asked-for one
+    /// is refused. Both take a free id, so what is left is coherent.
     fn free_for(&mut self, wanted: NodeId, given: bool) -> NodeId {
         if given && self.by_id.contains_key(&wanted) {
             self.break_with(GraphError::DuplicateNode(wanted.clone()));
@@ -596,9 +549,7 @@ impl<S> Graph<S> {
     }
 }
 
-/// Everything but the implementations, which have no equality.
-/// By hand, all three, because `derive` would ask `S` for `Clone`, `Default`
-/// and `PartialEq` — and `S` is only ever a marker behind a `PhantomData`.
+/// By hand: `derive` would ask `S` for bounds a `PhantomData` never needs.
 impl<S> Clone for Graph<S> {
     fn clone(&self) -> Self {
         Graph {
@@ -638,8 +589,7 @@ impl<S> fmt::Debug for Graph<S> {
     }
 }
 
-/// What travels is the entries; the index is rebuilt, and a graph that travels
-/// has already been checked.
+/// What travels is the entries; the index is rebuilt.
 impl<S> From<Vec<NodeEntry>> for Graph<S> {
     fn from(entries: Vec<NodeEntry>) -> Self {
         let by_id = entries
@@ -750,8 +700,7 @@ pub enum CacheError {
         /// The one nobody said what it is.
         nameless: NodeId,
     },
-    /// Something a cached node depends on never said what it was built with, so
-    /// two of its class would share a key.
+    /// Something under a cached node never said what it was built with.
     Undeclared {
         /// The one that says to keep its output.
         cached: NodeId,

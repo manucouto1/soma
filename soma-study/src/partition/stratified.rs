@@ -5,11 +5,8 @@ use super::{Fold, Partition, PartitionError};
 use crate::Samples;
 use std::fmt;
 
-/// Stratifying is not a different algorithm: it is a [`KFold`](crate::KFold)
-/// applied **inside each class**, the folds concatenated. That is why there is
-/// one scheme here and not sklearn's `KFold` / `StratifiedKFold` pair.
-///
-/// Needs [`by_class`](Samples::by_class).
+/// A [`KFold`](crate::KFold) **inside each class**, folds concatenated — not a
+/// different algorithm, which is why it is not a second scheme.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stratified {
     /// How many folds.
@@ -19,11 +16,8 @@ pub struct Stratified {
 }
 
 impl Stratified {
-    /// The folds, in order.
-    ///
-    /// A class with fewer members than folds cannot be in all of them, and that
-    /// is an **error**: sklearn warns and carries on, which leaves a result you
-    /// cannot tell from a good one.
+    /// The folds, in order. A class with fewer members than folds is an **error**:
+    /// sklearn warns and carries on, leaving a result you cannot check.
     pub fn folds(&self, samples: &Samples) -> Result<Vec<Fold>, PartitionError> {
         let n = samples.n();
         let strata = samples.strata().ok_or(PartitionError::NeedsClasses)?;

@@ -6,19 +6,14 @@ use crate::Goal;
 use std::fmt;
 use std::num::NonZeroUsize;
 
-/// Prune what has stopped improving on its own best. Early stopping, and the
-/// third thing a verdict can be measured against: the others, a constant,
-/// **itself**. Unlike both of the others it can prune a run that is doing
-/// perfectly well in the field and simply is not going anywhere.
+/// Prune what stopped improving on its own best: the third thing a verdict is
+/// measured against, and unlike the others it can prune a run doing perfectly well in the field and simply is not going anywhere.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Patience {
-    /// How many reports without an improvement before it goes.
-    ///
-    /// Non-zero because zero patience would prune every trial at its first
-    /// report, improvement or not. Made impossible rather than validated.
+    /// Reports without improvement before it goes. Non-zero by type: zero would
+    /// prune every trial at its first report.
     pub steps: NonZeroUsize,
-    /// How much counts as an improvement. `0.0` means any at all, which makes
-    /// noise look like progress.
+    /// How much counts as improvement; `0.0` makes noise look like progress.
     pub min_delta: f64,
     /// Which way is better.
     pub goal: Goal,

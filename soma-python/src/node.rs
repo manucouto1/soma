@@ -1,12 +1,8 @@
-//! A Python object seen as a Rust `Node`, and the types that cross with it.
+//! A Python object seen as a Rust `Node`: `forward(input, ctx)` returns the output,
+//! the same as in Rust.
 //!
-//! **One adapter, one calling convention**: `forward(input, ctx)` returns the
-//! output, the same as in Rust. There is no wrapper around it and nothing to
-//! unwrap on this side.
-//!
-//! `Ctx` is a `#[pyclass]` and not a bare dictionary: it is the core's own
-//! concept crossing the seam, so the adapter hands it by type instead of asking
-//! Python to agree on a dict's keys.
+//! `Ctx` is a `#[pyclass]` and not a dict: it is the core's concept crossing the
+//! seam, handed by type rather than by agreeing on keys.
 
 use crate::value::{PyOpaque, from_py, to_py};
 use pyo3::exceptions::PyTypeError;
@@ -16,20 +12,15 @@ use somatize_core::{Ctx, Device, Node, NodeError, Value};
 /// What a node knows beyond its input.
 #[pyclass(name = "Ctx", module = "somatize._somatize", frozen)]
 pub struct PyCtx {
-    /// Where this node was said to run — `"cuda:0"` — or `None`. Written the
-    /// way torch writes it, so it can be handed straight to `.to()`.
+    /// Where it was said to run, written the way torch does so `.to()` takes it.
     #[pyo3(get)]
     device: Option<String>,
 }
 
 #[pymethods]
 impl PyCtx {
-    /// One by hand, for whoever calls a node's `forward` themselves.
-    ///
-    /// The engine builds these; a test, a trace of an architecture, or somebody
-    /// checking what their node does needs one too, and inventing an object
-    /// with a `device` attribute is what people do when a library will not let
-    /// them make the real thing.
+    /// One by hand, for whoever calls a `forward` themselves — a test, a trace, or
+    /// somebody who would otherwise invent an object with a `device` attribute.
     #[new]
     #[pyo3(signature = (device = None))]
     fn new(device: Option<String>) -> Self {
@@ -64,10 +55,8 @@ impl PyNode {
     }
 }
 
-// This never stands in a Rust expression — it wraps an object that came from
-// Python, and what it was built with is said by `declared_as` on the way in.
-// The impl is here because `Node` asks for it, which is what makes forgetting
-// it impossible for everybody who does write Rust.
+// Never in a Rust expression; here because `Node` asks for it, which is what makes
+// forgetting it impossible for whoever does write Rust.
 somatize_core::somatize!(PyNode);
 
 impl Node for PyNode {
@@ -98,11 +87,8 @@ impl Node for PyNode {
     }
 }
 
-/// Checks that what a placed node returned is where it was said to be.
-///
-/// The only defence against a node ignoring its `ctx.device` in silence: from
-/// outside there is one thing to look at, where what it returned ended up. Only
-/// what has a `.device` is checked — a tensor, loose or inside an `Opaque`.
+/// Checks a placed node returned where it was told to. The only defence against one
+/// ignoring its `ctx.device` in silence.
 fn obeyed(answer: &Bound<'_, PyAny>, device: &Device) -> Result<(), NodeError> {
     let py = answer.py();
     // An `Opaque` is not the value: it carries it inside.

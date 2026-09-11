@@ -1,8 +1,6 @@
 //! Everything known about one node, in one place.
 //!
-//! One field is not like the others: an implementation is not data, so it is
-//! the only one that does not travel. On the far side of a wire it arrives as
-//! `None`, which is right — the worker has its own.
+//! An implementation is not data, so it is the only field that does not travel.
 
 use crate::{Device, Host, Node, NodeId};
 use std::sync::Arc;
@@ -12,35 +10,29 @@ use std::sync::Arc;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NodeEntry {
     pub(crate) id: NodeId,
-    /// Indices into the graph's arena. Private, so an index that names no entry
-    /// cannot be written.
+    /// Indices into the graph's arena, private so a dangling one cannot be written.
     pub(crate) inputs: Vec<usize>,
     pub(crate) outputs: Vec<usize>,
 
-    /// Where inside a machine it runs. `None` is "wherever it already is", not
-    /// `cpu`.
+    /// Where inside a machine it runs. `None` is wherever it lands, not `cpu`.
     pub device: Option<Device>,
     /// Which process it runs in. `None` is here.
     pub host: Option<Host>,
 
-    /// Whether the id was asked for rather than derived from the type, which is
-    /// what decides whether a collision renumbers or is refused.
+    /// Whether the id was asked for, which decides if a collision renumbers.
     pub(crate) given: bool,
 
-    /// What implements it, by name. Half of what a key is built out of.
+    /// What implements it, by name. Half of a key.
     pub identity: Option<String>,
-    /// What it was built with, digested: `Embed(512)` and `Embed(64)` are one
-    /// class and two answers.
+    /// What it was built with: `Embed(512)` and `Embed(64)` are two answers.
     pub declaration: Option<String>,
     /// Settled, if it was said to be.
     pub frozen: Option<Frozen>,
     /// Worth keeping, if it was said to be.
     pub cached: Option<Cached>,
-    /// Whether it maps over the items of its input: a list in, a list as long
-    /// out, item `i` out from item `i` in.
+    /// Whether it maps over the items of its input, item `i` out from item `i` in.
     pub mapped: bool,
-    /// Which version of the code this was written against. Never in a key, only
-    /// compared on a hit.
+    /// Which version of the code it was written against. Never in a key.
     pub fingerprint: Option<String>,
 
     /// Who executes it: the only field that is not data.
@@ -48,9 +40,7 @@ pub struct NodeEntry {
     pub(crate) implementation: Option<Arc<dyn Node>>,
 }
 
-/// A node whose state does not change while the graph runs. Said twice on
-/// purpose: `.frozen()` with no digest, and whoever can hash the weights again
-/// with one.
+/// A node whose state does not change while the graph runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Frozen {
@@ -58,8 +48,7 @@ pub struct Frozen {
     pub state: Option<String>,
 }
 
-/// A node whose output is looked up before being computed and kept after. The
-/// salt is how you tell apart two runs the key cannot.
+/// A node whose output is looked up before being computed and kept after.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cached {
@@ -96,14 +85,12 @@ impl NodeEntry {
         self.given
     }
 
-    /// What executes it, if anybody registered it. `None` on the far side of a
-    /// wire.
+    /// What executes it. `None` on the far side of a wire.
     pub fn implementation(&self) -> Option<&Arc<dyn Node>> {
         self.implementation.as_ref()
     }
 
-    /// Gives this node what executes it: what a worker does with a slice that
-    /// arrived without implementations.
+    /// Gives this node what executes it, as a worker does with a slice.
     pub fn implement(&mut self, what: Arc<dyn Node>) -> Option<Arc<dyn Node>> {
         self.implementation.replace(what)
     }

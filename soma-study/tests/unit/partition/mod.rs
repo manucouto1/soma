@@ -1,8 +1,7 @@
 //! The family: what the enum adds over calling a scheme directly.
 //!
-//! Which is, deliberately, **nothing at all** as far as the folds go — there is
-//! a test for that. What it adds happens at the edges: a name that is derived
-//! rather than agreed, and being able to hold a cut that was decided by data.
+//! Nothing at all as far as the folds go. What it adds is at the edges: a derived
+//! name, and holding a cut that was decided by data.
 
 mod grouped;
 mod kfold;
@@ -36,8 +35,7 @@ fn all() -> Vec<Partition> {
 
 #[test]
 fn going_through_the_enum_cuts_exactly_the_same_as_not_going_through_it() {
-    // The dispatch is static either way: the enum is for when the scheme
-    // arrives as data, and it must not become a second way of cutting.
+    // The enum is for a scheme arriving as data, not a second way of cutting.
     let samples = Samples::of(20)
         .by_class([0, 1].repeat(10))
         .unwrap()
@@ -91,10 +89,8 @@ fn a_cut_that_arrived_as_data_still_refuses_what_it_cannot_honour() {
 
 #[test]
 fn keys_that_are_there_and_are_not_needed_change_nothing() {
-    // The asymmetry on purpose: what is missing fails, what is spare is
-    // ignored. It is what lets one `Samples` be cut by several schemes to
-    // compare them, and what makes stratifying by accident impossible — the
-    // scheme asks for it, never the presence of `y`.
+    // Missing fails, spare is ignored: one `Samples` cut by several schemes, and
+    // stratifying by accident impossible — the scheme asks, never the presence of `y`.
     let bare = Samples::of(6);
     let laden = Samples::of(6)
         .by_class(vec![0, 1, 0, 1, 0, 1])
@@ -114,9 +110,7 @@ fn keys_that_are_there_and_are_not_needed_change_nothing() {
 
 #[test]
 fn it_writes_itself_down_so_a_key_can_be_made_of_it() {
-    // The reason the family is an enum: the name is derived from the structure,
-    // not agreed on by whoever writes a scheme. With a name that is a
-    // convention, two that collide give the wrong fold back in silence.
+    // The name is derived and not agreed: a convention that collides gives the wrong fold.
     assert_eq!(
         Partition::from(KFold {
             k: 5,
@@ -145,8 +139,7 @@ fn it_writes_itself_down_so_a_key_can_be_made_of_it() {
 
 #[test]
 fn two_cuts_that_differ_are_written_down_differently() {
-    // The property the cache key needs, said as a property and not as seven
-    // strings that happen to differ today.
+    // Said as a property, not as seven strings that happen to differ today.
     let mut cuts = all();
     cuts.push(
         KFold {

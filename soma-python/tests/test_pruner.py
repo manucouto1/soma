@@ -128,8 +128,7 @@ def test_a_pruner_writes_itself_down_for_the_record_of_a_run():
 
 
 def test_a_pruned_trial_simply_stops_being_stepped():
-    # No callback, no flag, no `trainer.stop()`. The loop breaks, and the
-    # `Trainer` never finds out there was a pruner in the room.
+    # The loop breaks and the `Trainer` never finds out there was a pruner.
     finished = [[0.0] * 10] * 5  # a field nothing is going to beat
     pruner = Pruner.median(warmup=1, startup=1)
 

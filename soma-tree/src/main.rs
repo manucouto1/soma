@@ -1,11 +1,7 @@
 //! What an edit did to a graph, said before anybody runs it.
 //!
-//! `diff` compares two commits; `log` walks a whole line of exploration and
-//! says what each step did. Neither executes a node: every name is worked out
-//! from the recipe, which is what makes the question cheap enough to ask about
-//! ten commits at once.
-//!
-//! It holds no graph itself — see `somatize_tree::snapshot`.
+//! Nothing executes a node: every name comes from the recipe, which is what
+//! makes asking about ten commits at once affordable.
 
 use clap::{Parser, Subcommand};
 use somatize_store::{Digest, Store};
@@ -33,14 +29,12 @@ struct Cli {
 /// What every verb that writes a move takes.
 #[derive(Parser)]
 struct Writing {
-    /// What to call it. How it is found again — by `go`, by `--under`, and by
-    /// you in a week. Unique within the investigation.
+    /// What to call it, which is how `go` and `--under` find it a week later.
     name: String,
     /// What it says. Without it, read from stdin.
     #[arg(short = 'm', long)]
     message: Option<String>,
-    /// What it hangs under. Multivalued on purpose: a move can answer two
-    /// questions at once, and neither of them is the parent.
+    /// What it hangs under, multivalued: neither of two questions is the parent.
     #[arg(long = "under", value_name = "MOVE")]
     under: Vec<String>,
     #[command(flatten)]
@@ -48,11 +42,8 @@ struct Writing {
 }
 
 impl Where {
-    /// The bench these flags describe.
-    ///
-    /// One place and not ten: `--tree` has to be applied after the config is
-    /// read and before anything is asked of the store, and ten call sites
-    /// would be ten chances to forget.
+    /// The bench these flags describe. One place, since `--tree` has to land
+    /// after the config is read and before the store is asked.
     fn bench(&self) -> Result<Bench, Box<dyn std::error::Error>> {
         let mut bench = Bench::set_up(&self.repo, self.store.as_deref(), self.given.as_deref())?;
         if let Some(tree) = &self.tree {
@@ -68,20 +59,15 @@ struct Where {
     /// The repository. Defaults to the current directory.
     #[arg(long, default_value = ".")]
     repo: PathBuf,
-    /// Where probes are remembered, and where values are looked up. Defaults
-    /// to `$XDG_CACHE_HOME/somatize-tree`. Point it at the store your runs use and
-    /// a diff also says what is already computed — that half needs `--input`,
-    /// the remembering does not.
+    /// Where probes are remembered and values looked up. Point it at the store
+    /// your runs use and a diff also says what is already computed.
     #[arg(long)]
     store: Option<PathBuf>,
-    /// A JSON file holding the graph's real input. Without it the root is
-    /// named by hashing `Null` — enough to compare commits with each other,
-    /// not enough to look anything up.
+    /// The graph's real input. Without it the root hashes `Null`: enough to
+    /// compare commits, not enough to look anything up.
     #[arg(long = "input")]
     given: Option<PathBuf>,
-    /// What this investigation is called, so several share one store without
-    /// seeing each other. Defaults to what `soma-tree.toml` says, and to the
-    /// repository's own name when it says nothing.
+    /// What this investigation is called, so several share one store.
     #[arg(long)]
     tree: Option<String>,
     /// The probes themselves, unread, for whoever is building on this.
@@ -101,16 +87,13 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// A whole line of exploration: every commit in a range and what its step
-    /// did. `somatize-tree log main~10..main`.
+    /// A whole line of exploration: every commit in a range and what it did.
     Log {
         /// Draw the pruned lines too. They fold by default.
         #[arg(long)]
         all_lines: bool,
-        /// A range git understands — `main~10..main` — or a revspec, meaning
-        /// the history back from there. Defaults to every branch, because
-        /// three variants of one idea are three branches and a walk from one
-        /// tip cannot see its own siblings.
+        /// A range or a revspec. Every branch by default: a walk from one tip
+        /// cannot see the siblings three variants of an idea are.
         #[arg(default_value = somatize_tree::revision::ALL)]
         range: String,
         /// How far back, when what was asked is not a range.
@@ -124,20 +107,14 @@ enum Doing {
         /// The commit it is about.
         #[arg(default_value = "HEAD")]
         rev: String,
-        /// The note. Without it, read from stdin — which is how a long one
-        /// gets in without fighting a shell over quoting.
+        /// The note, or stdin, which is how a long one avoids shell quoting.
         #[arg(short = 'm', long)]
         message: Option<String>,
         #[command(flatten)]
         at: Where,
     },
-    /// Marks a commit invalid: something here was wrong.
-    ///
-    /// The only judgement left that is about the code rather than about where
-    /// to go next, and the only one whose consequence is mechanical —
-    /// everything under it becomes suspect. Deciding a line is dead or
-    /// promising is a decision, it belongs in the reasoning with its scope and
-    /// its reason, and it is written there.
+    /// Marks a commit invalid: the only judgement about the code rather than
+    /// about where to go next, and everything under it becomes suspect.
     Verdict {
         /// `invalid`. The other three left; it will tell you where.
         verdict: String,
@@ -149,10 +126,7 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// Asks a question: what is not known.
-    ///
-    /// The only kind that can stand with nothing under it — an untried question
-    /// is outstanding work, and it has nowhere else to live.
+    /// Asks a question, the only kind that can stand with nothing under it.
     Ask {
         #[command(flatten)]
         writing: Writing,
@@ -161,8 +135,7 @@ enum Doing {
     Suppose {
         #[command(flatten)]
         writing: Writing,
-        /// What it is about. Without it, the whole investigation — which for a
-        /// hypothesis is almost always more than it holds for.
+        /// What it is about. Without it, the whole investigation.
         #[arg(long = "about", value_name = "MOVE")]
         about: Vec<String>,
     },
@@ -173,8 +146,8 @@ enum Doing {
         /// The commit it ran. Resolved now and kept as a full hash.
         #[arg(long)]
         cites: Option<String>,
-        /// The resolved invocation, if it was kept. A commit is only half of
-        /// what ran: the same one under two configurations is two experiments.
+        /// The resolved invocation: one commit under two configurations is two
+        /// experiments, and git has neither.
         #[arg(long, value_name = "DIGEST")]
         ran: Option<String>,
     },
@@ -186,18 +159,14 @@ enum Doing {
         #[arg(long = "in", value_name = "TRIAL")]
         in_: Option<String>,
     },
-    /// Decides what to do about a line: `pursue`, `abandon`, `superseded`.
-    ///
-    /// The scope names **what is abandoned**, and what is abandoned has to be a
-    /// move — an attempt nobody ever ran included, which is precisely the one
-    /// needed to be able to say it was never run.
+    /// Decides what to do about a line. The scope names what is abandoned, which
+    /// has to be a move — an attempt nobody ran included.
     Decide {
         /// `pursue`, `abandon` or `superseded`.
         course: String,
         #[command(flatten)]
         writing: Writing,
-        /// What is decided about. Required: a decision about everything is not
-        /// a decision.
+        /// What is decided about. Required: about everything is not a decision.
         #[arg(long = "about", value_name = "MOVE", required = true)]
         about: Vec<String>,
     },
@@ -211,8 +180,7 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// Says something from one move to another: `answers`, `validates`,
-    /// `refutes`, `combines`.
+    /// Says something from one move to another: `answers`, `validates`, …
     Says {
         /// What is speaking.
         from: String,
@@ -223,19 +191,14 @@ enum Doing {
         /// It pushes the question along rather than settling it.
         #[arg(long)]
         partly: bool,
-        /// Where it holds. Two edges of opposite sign whose scopes **touch**
-        /// are a dispute; the same two that do not touch are an answer that
-        /// depends on the case.
+        /// Where it holds: opposite signs are a dispute only if they touch.
         #[arg(long = "about", value_name = "MOVE")]
         about: Vec<String>,
         #[command(flatten)]
         at: Where,
     },
-    /// Goes to the commit a move ran, on a branch of its own.
-    ///
-    /// `git checkout` asks for a hash and what anybody remembers is the idea.
-    /// A commit is a version that has already been measured, so arriving at one
-    /// is arriving to make the **next** variant, never to rewrite that one.
+    /// Goes to the commit a move ran, on a branch of its own: git asks for a
+    /// hash and what anybody remembers is the idea.
     Go {
         /// The move to go to.
         moved: String,
@@ -245,29 +208,20 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// Keeps the resolved invocation an attempt ran, and says what to cite it by.
-    ///
-    /// The other half of a version: `--decorr-weight 0.1` and `0.5` are the
-    /// same commit and two experiments, and git has neither. Kept by its
-    /// content, so writing down the same invocation twice is one thing kept
-    /// once and two attempts citing it.
+    /// Keeps the invocation an attempt ran — the other half of a version — by
+    /// its content, so writing it twice is one thing kept once.
     Keep {
         /// The file to keep. Without it, read from stdin.
         file: Option<PathBuf>,
         #[command(flatten)]
         at: Where,
     },
-    /// The reasoning as it stands: every move, indented by what it hangs under.
-    ///
-    /// The writing verbs had no reader, so what somebody had just written down
-    /// could only be seen by citing a commit. It reads the **same answer** the
-    /// library draws, so an outline and a figure cannot disagree about what
-    /// folds.
+    /// The reasoning as it stands, indented by what hangs under what. The same
+    /// answer the library draws, so an outline and a figure cannot disagree.
     Moves {
         /// Only what hangs under this one. Everything, by default.
         under: Option<String>,
-        /// Open the lines somebody abandoned. They fold by default, saying how
-        /// many they hide and why.
+        /// Open the abandoned lines, which fold by default saying how many.
         #[arg(long)]
         all_lines: bool,
         #[command(flatten)]
@@ -280,11 +234,8 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// What was run with one version: its trials, and one curve if asked.
-    ///
-    /// The version is the commit and does not change; the trials grow without
-    /// end and are **associated** to it rather than versioned. They are written
-    /// by whoever runs the study, from soma, and only read here.
+    /// What was run with one version: trials, which are associated with a commit
+    /// rather than versioned by it, and read-only here.
     Trials {
         #[arg(default_value = "HEAD")]
         rev: String,
@@ -294,18 +245,10 @@ enum Doing {
         #[command(flatten)]
         at: Where,
     },
-    /// What data the store holds under each version, and what is nobody's.
-    ///
-    /// Iterating five versions of one question in an afternoon leaves five sets
-    /// of intermediates, and a month later that is a pile of hashes nobody can
-    /// attribute. This attributes them.
-    ///
-    /// **It deletes nothing, and it will not.** What can be said here is whose
-    /// each thing is and how much room it takes; what is spare is a decision,
-    /// and decisions are written down, not inferred.
+    /// What data the store holds under each version, and what is nobody's. **It
+    /// deletes nothing**: what is spare is a decision, and decisions are written.
     Data {
-        /// Which versions to look at. Every branch by default, which is the
-        /// shape an investigation has.
+        /// Which versions to look at. Every branch by default.
         #[arg(default_value = revision::ALL)]
         range: String,
         /// How far back, when what is asked for is not a range.
@@ -340,9 +283,8 @@ fn main() -> ExitCode {
             at,
         } => match Verdict::read(verdict) {
             Some(verdict) => saying(rev, Some(verdict), message.as_deref(), at),
-            // Said in full and not *that is not one*: whoever writes it has
-            // the old habit, and what they need is not that they were wrong
-            // but where what they meant to say went.
+            // Said in full: whoever has the old habit needs to know where what
+            // they meant to say went.
             None if matches!(verdict.as_str(), "promising" | "dead-end" | "superseded") => {
                 Err(format!(
                     "`{verdict}` is no longer a verdict. It was never something that \
@@ -424,8 +366,7 @@ fn main() -> ExitCode {
     match done {
         Ok(quiet) => match quiet {
             true => ExitCode::SUCCESS,
-            // Something moved. A separate code so a script can branch on it
-            // without parsing the text, the way `git diff --quiet` does.
+            // A separate code so a script can branch without parsing the text.
             false => ExitCode::from(1),
         },
         Err(why) => {
@@ -435,15 +376,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// What a kind carries beyond its prose, and no kind carries all of it.
-///
-/// A struct because the alternative is six positional arguments of which four
-/// are `None` at every call site — the same reason `Writing` exists one layer
-/// down.
+/// What a kind carries beyond its prose. A struct, since positionally it would
+/// be six arguments of which four are `None` at every call site.
 #[derive(Default)]
 struct Carries<'a> {
-    /// Where it holds. Questions, hypotheses and decisions; the rest is about
-    /// everything and it is not read.
+    /// Where it holds. Only questions, hypotheses and decisions read it.
     about: &'a [String],
     /// The commit an attempt ran, as a revspec. Resolved before it is kept.
     commit: Option<&'a str>,
@@ -465,8 +402,7 @@ fn moving(
     let bench = at.bench()?;
     let prose = match writing.message.as_deref() {
         Some(said) => said.to_string(),
-        // No `-m`, so from stdin: a hypothesis worth writing down is longer
-        // than a shell wants to be argued with about quoting.
+        // No `-m`, so from stdin, which avoids arguing with a shell over quoting.
         None => std::io::read_to_string(std::io::stdin())?,
     };
     if prose.trim().is_empty() {
@@ -474,8 +410,7 @@ fn moving(
     }
     let moves = bench.moves();
 
-    // Resolved to a full hash and never kept as `HEAD~2`: what an attempt ran
-    // has to still be what it ran tomorrow.
+    // A full hash and never `HEAD~2`: what ran has to still be it tomorrow.
     let mut cites = Vec::new();
     if let Some(rev) = carries.commit {
         cites.push(Cited {
@@ -496,10 +431,8 @@ fn moving(
         });
     }
 
-    // Resolved before anything is written, the way `--about` already is.
-    // Hanging after the write meant a parent nobody knows left the move in the
-    // store hanging from nothing — and its name claimed, so the command that
-    // had just refused could not be typed again with the parent corrected.
+    // Resolved before anything is written: hanging afterwards left a move in the
+    // store under an unknown parent, with its name claimed and unretypable.
     let parents = writing
         .under
         .iter()
@@ -607,9 +540,7 @@ fn going(
         .into());
     };
 
-    // Refused and not carried along: whatever is in the working tree belongs
-    // to where somebody already was, and moving it somewhere it was never
-    // written against is the kind of help nobody asked for.
+    // Refused and not carried: the working tree belongs to where somebody was.
     let dirty = revision::dirty(&bench.repo)?;
     if !dirty.is_empty() {
         return Err(format!(
@@ -628,11 +559,8 @@ fn going(
         one.prose.lines().next().unwrap_or("")
     );
 
-    // The other half of the version. A commit says what the code was and not
-    // what was run with it: the same one under `--decorr-weight 0.1` and `0.5`
-    // is two experiments, so arriving at one without its invocation is
-    // arriving at half of it. Printed and never applied — what to do with it
-    // is the caller's, and git is not the thing that ran it.
+    // The other half of the version, since a commit says the code and not what
+    // was run with it. Printed and never applied: git is not what ran it.
     for cited in one.cites.iter().filter(|cited| cited.what == "artifact") {
         let Some(bytes) = moves.read(&Digest::parse(cited.id.clone()))? else {
             println!("\n  ran with {} · which is not in this store", cited.id);
@@ -694,9 +622,7 @@ fn whying(rev: &str, at: &Where) -> Result<bool, Box<dyn std::error::Error>> {
     let commit = revision::named(&bench.repo, rev)?;
     let short = &commit[..12.min(commit.len())];
 
-    // Derived from the citations and kept in no index: the reasoning is
-    // already read to be drawn, so an index would be a second place saying the
-    // same thing and the one of the two that goes stale.
+    // From the citations and in no index, which would be the half that goes stale.
     let cited: Vec<_> = bench
         .moves()
         .all()?
@@ -709,8 +635,7 @@ fn whying(rev: &str, at: &Where) -> Result<bool, Box<dyn std::error::Error>> {
         .collect();
 
     match cited.is_empty() {
-        // Not the same as there being no reason: it is that nobody wrote it
-        // down, and saying so is the difference.
+        // Not that there is no reason: that nobody wrote one down.
         true => println!("{short} · nobody has written down what this was for"),
         false => {
             println!("{short}");
@@ -761,24 +686,18 @@ fn logging(
         most,
     )?;
     if at.json {
-        // Unfolded: whoever asks for JSON is going to process it, and hiding
-        // rows for readability would hide them from a program.
+        // Unfolded: hiding rows for readability would hide them from a program.
         println!("{}", serde_json::to_string_pretty(&walk)?);
         return Ok(true);
     }
     Ok(printed(&walk, all_lines))
 }
 
-/// The line of exploration, newest first, as git prints history.
-///
-/// Pruned lines fold unless asked for. Pruning is not drawing and never
-/// deleting — it is all still in git, in the journal and in the reasoning, and
-/// `--all-lines` brings it back.
+/// The line of exploration, newest first. Pruning is folding and never deleting,
+/// and `--all-lines` brings it back.
 fn printed(walk: &Walk, all_lines: bool) -> bool {
     let every: Vec<_> = walk.stops.iter().filter(|stop| !stop.context).collect();
-    // What somebody judged does not fold: an `invalid` commit is what casts
-    // doubt on the measurement the decision to abandon leaned on, and hiding it
-    // would hide the reason to look again.
+    // What somebody judged does not fold: it is the reason to look again.
     let folded = every.iter().filter(|stop| stop.pruned).count();
     let shown: Vec<_> = if all_lines {
         every
@@ -797,23 +716,18 @@ fn printed(walk: &Walk, all_lines: bool) -> bool {
 
     let mut restless = 0;
     for (n, stop) in shown.iter().enumerate() {
-        // Both layers on one line, and in this order: that something was
-        // wrong reads before where somebody decided to stop, because the first
-        // casts doubt on the measurement the second leaned on.
+        // In this order: what was wrong casts doubt on what the decision leaned on.
         let mut said = Vec::new();
         match stop.verdict {
             Some(verdict) => said.push(verdict.to_string()),
-            // Said out loud rather than left blank: inheriting doubt from an
-            // ancestor is not the same as nobody having looked at this.
+            // Said out loud: inherited doubt is not nobody having looked.
             None if stop.doubted => said.push("under something invalid".to_string()),
             None => {}
         }
         if let Some(course) = stop.decided {
             said.push(course.to_string());
         }
-        // What was run, which is the other half of what a version is. What is
-        // under way apart from what finished: a half-done study reads
-        // differently from one nobody touched.
+        // Under way apart from finished: a half-done study is not an untouched one.
         if stop.trials.trials > 0 {
             let mut how = format!("{} trials", stop.trials.trials);
             if stop.trials.running > 0 {
@@ -836,19 +750,15 @@ fn printed(walk: &Walk, all_lines: bool) -> bool {
             continue;
         };
         restless += usize::from(!step.found.not_comparable().is_empty());
-        // Which commit this is a step **from**, whenever that is not the line
-        // underneath. With three branches off one base, git's order interleaves
-        // them, and a bare `│` would say a step came from a line of exploration
-        // it has nothing to do with.
+        // Which commit this steps **from**, since git interleaves three branches
+        // and a bare `│` would claim the wrong line.
         let below = shown
             .get(n + 1)
             .is_some_and(|next| next.commit == step.from);
         let from = match below {
             true => String::new(),
             false => {
-                // Said when the parent is folded. A hash pointing at a row
-                // that is not drawn is a dead end for whoever reads: either it
-                // says why it is not there, or it looks lost.
+                // A hash pointing at an undrawn row either says why, or looks lost.
                 let cut = walk
                     .stops
                     .iter()
@@ -862,8 +772,7 @@ fn printed(walk: &Walk, all_lines: bool) -> bool {
             }
         };
         println!("     │    {from}{}", stepped(&step.found));
-        // Compact here, where the tree's shape is what carries the reading. A
-        // block of versions would break the one column a walk has.
+        // Compact: a block of versions would break the one column a walk has.
         if !step.drift.is_empty() {
             println!(
                 "     │    ⚠ another environment: {}",
@@ -878,17 +787,14 @@ fn printed(walk: &Walk, all_lines: bool) -> bool {
 
     println!();
     match (walk.steps.is_empty(), restless) {
-        // *Could not be compared* and *did not change* are two answers, and
-        // only the first one is true here. Without a probe a walk comes back
-        // with its stops and no steps at all, and `restless` counts steps — so
-        // the line below was being said about work nobody looked at, which is
-        // the one sentence this tool must never say by accident.
+        // *Could not be compared* and *did not change* are two answers, and with
+        // no probe only the first is true: `restless` counts steps, and there are
+        // none, so this was being said about work nobody looked at.
         (true, _) => {
             println!("Nothing here was compared, so nothing is said about what an edit did.")
         }
         (_, 0) => println!("No step leaves results that cannot be compared with the one before."),
-        // Steps and not a sum of nodes: the same node counted at three steps is
-        // one node looked at three times, and adding those said nothing.
+        // Steps and not nodes: one node at three steps is not three nodes.
         (_, n) => println!("{n} of the steps leave results NOT comparable with the one before."),
     }
     restless == 0
@@ -900,9 +806,8 @@ fn stepped(found: &Findings) -> String {
         return "no changes".into();
     }
     let edit = found.the_edit();
-    // Said either way. A step where names moved and nobody typed anything is a
-    // trial of the same variant, and leaving that to be inferred from the
-    // absence of a word is how somebody reads it as an edit they forgot.
+    // Said either way: names moving with nobody typing is a trial of the same
+    // variant, and an absence reads as an edit somebody forgot.
     let mut said = vec![match edit.is_empty() {
         true => "no edit".to_string(),
         false => format!("edit: {}", edit.join(", ")),
@@ -921,10 +826,8 @@ fn stepped(found: &Findings) -> String {
         }
     }
     if edit.is_empty() && said.len() == 1 {
-        // Names moved, nobody typed anything, and no weights or salt account
-        // for it either: what is left is something above them. Only said here,
-        // because listing what inherited an edit is the noise `the_edit`
-        // exists to leave out.
+        // Names moved with nothing accounting for it, so it came from above.
+        // Only here: listing what inherited an edit is the noise `the_edit` drops.
         said.push(format!(
             "inherited: {}",
             found.saying(DOWNSTREAM).join(", ")
@@ -959,8 +862,7 @@ fn report(before: &Snapshot, after: &Snapshot, found: &Findings) {
         .unwrap_or_default();
     for (node, said) in &found.findings {
         let mut line = said.join(" · ");
-        // The readable form of the one axis the model was not given: two
-        // digests nobody can act on, said as what somebody actually typed.
+        // The readable form of two digests nobody can act on.
         if let Some([was, is]) = found.declared.get(node) {
             line.push_str(&format!("  ({was} → {is})"));
         }
@@ -992,10 +894,8 @@ fn report(before: &Snapshot, after: &Snapshot, found: &Findings) {
     }
 }
 
-/// Says so when the two sides were not built against the same thing.
-///
-/// A whole-graph fact and not a finding per node: an interpreter that moved
-/// moved under all of them, and attributing it forty times would be noise.
+/// Says so when the two sides were not built against the same thing — a
+/// whole-graph fact, since an interpreter moved under all of them at once.
 fn drifted(before: &Snapshot, after: &Snapshot) {
     let drift = before.drifted_from(after);
     if drift.is_empty() {
@@ -1018,13 +918,11 @@ fn saying(
     at: &Where,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let bench = at.bench()?;
-    // Resolved to a full hash, never stored as `HEAD~2`: what somebody wrote
-    // about a commit has to still be about that commit tomorrow.
+    // A full hash: what was written about a commit stays about that commit.
     let commit = revision::named(&bench.repo, rev)?;
     let prose = match message {
         Some(said) => said.to_string(),
-        // No `-m`, so it comes from stdin — which is how a note long enough to
-        // be worth reading gets in without fighting a shell over quoting.
+        // No `-m`, so from stdin, which is how a long note avoids shell quoting.
         None => std::io::read_to_string(std::io::stdin())?,
     };
     if prose.trim().is_empty() && verdict.is_none() {
@@ -1051,9 +949,8 @@ fn saying(
 fn dataing(range: &str, most: usize, at: &Where) -> Result<bool, Box<dyn std::error::Error>> {
     let bench = at.bench()?;
     let Some(store) = at.store.as_deref() else {
-        // Said in full: with no store there is nothing to attribute, and an
-        // empty table reads as *nothing is kept* rather than as *you have not
-        // said where to look*.
+        // Said in full: an empty table reads as *nothing is kept* and not as
+        // *you have not said where to look*.
         println!("With no `--store` there is nothing to look at: what this attributes");
         println!("are the values a run left kept, and the store is where they are.");
         return Ok(true);
@@ -1069,18 +966,14 @@ fn dataing(range: &str, most: usize, at: &Where) -> Result<bool, Box<dyn std::er
         return Ok(true);
     }
 
-    // Said before the table and not after. Without `--given` a probe names
-    // against a sentinel, so no key matches one from a run over real data and
-    // **everything** is attributed by fingerprint. The table is right; what is
-    // missing is why it never says *that one is its own*, which from outside
-    // reads as half the mechanism not working.
+    // Before the table: without `--given` a probe names against a sentinel, so
+    // everything is attributed by fingerprint and the table never says *its own*.
     if known.values().any(|taken| taken.input == "sentinel") {
         println!("Probed against a sentinel, so this attributes by code and not by name:");
         println!("`--given` with the real input is what makes the keys match.");
     }
 
-    // By version, and what is nobody's last: it is the last thing looked at
-    // and the first anybody would want to hide.
+    // What is nobody's last: it is the last looked at and the first hidden.
     let mut by_commit: BTreeMap<&str, Vec<&data::Belongs>> = BTreeMap::new();
     let mut nobodys: Vec<&data::Belongs> = Vec::new();
     for one in &said {
@@ -1111,10 +1004,8 @@ fn dataing(range: &str, most: usize, at: &Where) -> Result<bool, Box<dyn std::er
         for one in mine {
             let how = match one.of.get(commit.as_str()) {
                 Some(data::How::Named) => "its own",
-                // Said differently because it **is** different: the code is
-                // the same and the name does not match, which nearly always
-                // means another input or another environment. Folding them
-                // into *it is its own* would hide the case somebody wants.
+                // Different because it is: same code, name not matching, which
+                // is another input or another environment.
                 _ => "same code",
             };
             println!(
@@ -1174,9 +1065,8 @@ fn trialling(
     for one in &seen {
         let state = one.state.as_deref().unwrap_or("?");
         let score = match one.score {
-            // Said and not left quiet: a pruned score is real and **not**
-            // comparable with a finished one — measured after fewer epochs —
-            // and putting them in one column silently invites comparing them.
+            // A pruned score is real and not comparable with a finished one, and
+            // one column silently invites comparing them.
             Some(score) if one.comparable() => format!("{score:>10.4}"),
             Some(score) => format!("{score:>10.4} (pruned)"),
             None => format!("{:>10}", "—"),
@@ -1206,8 +1096,7 @@ fn trialling(
                 done.len(),
                 goal.best_of(done.iter().copied()).unwrap_or(f64::NAN)
             ),
-            // And not *the best*: which one that is depends on whether the
-            // metric is maximised or minimised, and that is in no record.
+            // Not *the best*: the direction is in no record.
             None => println!(
                 "  {} comparable, between {:.4} and {:.4}. Declare `goal = \"min\"` or \
                  `goal = \"max\"`\n  in soma-tree.toml and it will say which is best.",
@@ -1252,9 +1141,8 @@ fn showing(rev: &str, at: &Where) -> Result<bool, Box<dyn std::error::Error>> {
         .map(|(_, said)| said.as_str())
         .unwrap_or_default();
     println!("{short}  {said}");
-    // What it was **for** comes first, and from the citations: `here` answered
-    // this and `show` did not, so one said nobody had said anything about a
-    // commit while the other listed two attempts citing it.
+    // What it was **for** first, from the citations: without it `show` said
+    // nobody had mentioned a commit that two attempts cite.
     let cited: Vec<_> = bench
         .moves()
         .all()?
@@ -1286,8 +1174,7 @@ fn showing(rev: &str, at: &Where) -> Result<bool, Box<dyn std::error::Error>> {
         }
         return Ok(true);
     }
-    // Here the prose is fetched, and only here: a scan is what the log pays
-    // for, and one blob per saying is what reading them costs.
+    // The prose is fetched here and only here: the log pays for a scan.
     for saying in &said {
         println!();
         match saying.verdict {

@@ -12,8 +12,7 @@ fn real(low: f64, high: f64) -> Dimension {
 
 #[test]
 fn the_knobs_come_out_in_the_order_they_were_declared() {
-    // A grid enumerates in this order and a point writes itself down in it, so
-    // two machines that never spoke have to agree on it.
+    // A grid enumerates in this order and a point writes itself in it.
     let space = Space::new()
         .with("lr", real(0.0, 1.0))
         .unwrap()
@@ -62,8 +61,7 @@ fn a_knob_with_nothing_to_draw_from_is_refused_where_it_was_written() {
 
 #[test]
 fn a_logarithmic_range_has_to_start_above_zero() {
-    // There is no logarithm of zero, and a learning rate of zero is not a
-    // learning rate. Caught here rather than as a `-inf` inside a draw.
+    // No logarithm of zero, caught here rather than as a `-inf` inside a draw.
     assert!(matches!(
         Space::new()
             .with(
@@ -123,10 +121,8 @@ fn searched() -> Space {
 
 #[test]
 fn every_point_the_space_can_produce_survives_being_written_down() {
-    // The property the whole record rests on: a trial keeps its configuration as
-    // text next to its score, and the history comes back in one scan of the
-    // folder rather than one fetch per trial. If the round trip is not exact,
-    // that scan quietly reads points nobody ever tried.
+    // A trial keeps its configuration as text beside its score, so the history is one
+    // scan; an inexact round trip makes that scan read points nobody tried.
     let space = searched();
     let how = Sampler::from(Grid { steps: 5 });
 
@@ -140,8 +136,7 @@ fn every_point_the_space_can_produce_survives_being_written_down() {
 
 #[test]
 fn the_space_is_what_says_whether_sixty_four_is_a_number_or_a_word() {
-    // Why this is a method of `Space` and not of `Point`: the text on its own is
-    // ambiguous, and nothing in it can settle the ambiguity.
+    // A method of `Space` and not `Point`: the text alone cannot settle the ambiguity.
     let counted = Space::new()
         .with("batch", Dimension::Int { low: 16, high: 128 })
         .unwrap();
@@ -198,9 +193,8 @@ fn a_value_the_knob_could_never_take_is_not_one_of_its_values() {
 
 #[test]
 fn what_could_not_be_read_back_is_refused_where_it_was_typed() {
-    // Not when the record is read — by then which knob was meant is gone. A
-    // point is `name=value,name=value`, so those two characters cannot appear
-    // inside either half.
+    // Not when the record is read: a point is `name=value,name=value`, so neither
+    // character can appear inside either half.
     let commad = Space::new().with("a,b", real(0.0, 1.0));
     assert!(matches!(commad, Err(SpaceError::Unreadable(_, _))));
 
@@ -214,9 +208,7 @@ fn what_could_not_be_read_back_is_refused_where_it_was_typed() {
 
 #[test]
 fn it_is_what_hands_a_guided_sampler_a_history_it_never_saw_made() {
-    // What reading is for. The scan of a shared folder gives text and scores; a
-    // machine that ran none of those trials rebuilds `finished` from them and
-    // asks where to look next.
+    // A machine that ran none of them rebuilds `finished` from the scan.
     let space = searched();
     let scanned = [
         ("lr=0.01,batch=32,opt=adam", 0.9),

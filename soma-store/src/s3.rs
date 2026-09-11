@@ -1,16 +1,9 @@
-//! A store that is a bucket: S3, MinIO, R2 — anything that speaks the protocol.
-//! For a cluster with no shared mount, and **behind the `s3` feature**, since
-//! TLS and an XML parser are some eighty crates a directory does not need.
+//! A store that is a bucket, behind the `s3` feature: TLS and an XML parser are
+//! eighty crates a directory does not need.
 //!
-//! A bucket and a directory are the **same store**: the same split from the same
-//! [`Digest::path`](crate::Digest) and the same JSON inside, so a directory can
-//! be moved onto a bucket with `aws s3 sync` and back.
-//!
-//! Two things are genuinely different. `claim` is a conditional PUT —
-//! `If-None-Match: *`, the same promise a hard link makes from the other side,
-//! and the signature covers the header. And a scan costs a round trip per name,
-//! so `bound()` lists and then reads fanned out over threads; the way out when
-//! it hurts is the index [`Store::bound`](crate::Store::bound) already names.
+//! The **same store** as a directory — same layout, same JSON — so one syncs onto
+//! the other. What differs: `claim` is a conditional PUT with the header signed,
+//! and a scan costs a round trip per name, so `bound()` fans out over threads.
 
 use crate::store::{read_record, record};
 use crate::{Bound, Digest, Meta, Store, StoreError};
@@ -22,14 +15,10 @@ use std::time::Duration;
 
 pub use rusty_s3::{Credentials, UrlStyle};
 
-/// How long a signed URL is good for. Short, because it is used at once and
-/// never handed to anybody: the only reason it is not shorter is a clock that
-/// disagrees with the endpoint's.
+/// How long a signed URL is good for. Short: it is used at once and never handed on.
 const SIGNED_FOR: Duration = Duration::from_secs(300);
 
-/// How many names a scan reads at a time. One thread per name would be one
-/// thread per trial; this is the fan-out that turns a scan's latency into a
-/// number that does not grow with the study.
+/// How many names a scan reads at once, so its latency does not grow with the study.
 const AT_ONCE: usize = 16;
 
 /// So two probes from this process never pick the same key.
@@ -43,11 +32,8 @@ pub struct Bucket {
 }
 
 impl Bucket {
-    /// The store on this bucket, checking on the way in that it can hand work
-    /// out. `style` says whether the bucket goes in the host or the path — MinIO
-    /// wants [`UrlStyle::Path`], recent AWS [`UrlStyle::VirtualHost`]. **It spends
-    /// two round trips on the endpoint before returning**, proving that a
-    /// conditional write really is conditional there.
+    /// The store on this bucket. `style` says whether it goes in the host or the path.
+    /// **Two round trips on the way in**, proving a conditional write is conditional.
     pub fn at(
         endpoint: &str,
         bucket: &str,
@@ -61,9 +47,7 @@ impl Bucket {
         let addressed = Addressed::new(parsed, style, bucket.to_string(), region.to_string())
             .map_err(|e| StoreError::Io(format!("that is not a bucket this can address: {e}")))?;
         let agent = ureq::Agent::config_builder()
-            // A 412 is an answer and not a failure: it is `claim` saying that
-            // somebody else got there first. Without this, ureq turns it into an
-            // error and the one operation that has to tell them apart cannot.
+            // A 412 is `claim` saying somebody got there first, not a failure.
             .http_status_as_error(false)
             .build()
             .into();
@@ -76,10 +60,8 @@ impl Bucket {
         Ok(store)
     }
 
-    /// Whether a conditional write is conditional here. Two round trips, and not
-    /// optional: an endpoint that accepts `If-None-Match: *` and writes anyway —
-    /// some do — makes every `claim` answer `true`, so every machine takes every
-    /// trial and nothing anywhere says so.
+    /// Whether a conditional write is conditional here. An endpoint that takes
+    /// `If-None-Match: *` and writes anyway makes every `claim` answer `true`.
     fn checks(&self) -> Result<(), StoreError> {
         let key = format!(
             "probe/{}-{}",
@@ -112,8 +94,7 @@ impl Bucket {
         format!("blobs/{head}/{rest}")
     }
 
-    /// Where a name's record lives. By the digest **of the name**, exactly as on
-    /// a filesystem, so the two layouts stay the same one.
+    /// Where a name's record lives: by the digest of the name, as on a filesystem.
     fn record(&self, name: &str) -> String {
         let (head, rest) = Digest::of(name.as_bytes()).path();
         format!("names/{head}/{rest}")
@@ -131,11 +112,8 @@ impl Bucket {
         expected(answer.status().as_u16(), key, "written")
     }
 
-    /// Writes them **only if that key is free**, and says whether it did.
-    ///
-    /// The header is signed as well as sent — `headers_mut` is what rusty-s3
-    /// covers with the signature — so an endpoint cannot receive the request
-    /// without the condition on it.
+    /// Writes them only if that key is free. The header is signed as well as sent, so
+    /// an endpoint cannot receive the request without the condition on it.
     fn put_if_absent(&self, key: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         let mut action = self.addressed.put_object(Some(&self.credentials), key);
         action.headers_mut().insert("if-none-match", "*");
@@ -179,8 +157,7 @@ impl Bucket {
         }
     }
 
-    /// Removes that key. Only the probe uses it, and a probe that will not go
-    /// away is not a reason to refuse the store.
+    /// Removes that key. Only the probe uses it, and a leftover is no reason to refuse.
     fn delete(&self, key: &str) -> Result<(), StoreError> {
         let action: DeleteObject<'_> = self.addressed.delete_object(Some(&self.credentials), key);
         let url = action.sign(SIGNED_FOR);
@@ -191,8 +168,7 @@ impl Bucket {
         Ok(())
     }
 
-    /// Every key under that prefix, following the continuation until there is
-    /// none left.
+    /// Every key under that prefix, following the continuation.
     fn keys(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         let mut all = Vec::new();
         let mut carry_on: Option<String> = None;
@@ -224,11 +200,8 @@ impl Bucket {
         }
     }
 
-    /// Reads many keys at once, in the order they were asked.
-    ///
-    /// Threads and not one call, because there is no one call: S3 has no "give
-    /// me these forty objects". What there is, is forty round trips that do not
-    /// have to happen one after another.
+    /// Reads many keys at once, in order. Threads, because S3 has no batch read — but
+    /// the round trips need not happen one after another.
     fn fetch_many(&self, keys: &[String]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
         let mut out = Vec::with_capacity(keys.len());
         for batch in keys.chunks(AT_ONCE) {
@@ -257,8 +230,7 @@ impl Bucket {
 impl Store for Bucket {
     fn put(&self, bytes: &[u8]) -> Result<Digest, StoreError> {
         let digest = Digest::of(bytes);
-        // Content addressing: the same bytes under the same name, so writing
-        // them again is writing the same thing and no condition is needed.
+        // Content addressing: the same bytes under the same name, so no condition.
         Bucket::put(self, &self.blob(&digest), bytes)?;
         Ok(digest)
     }
@@ -303,15 +275,13 @@ impl Store for Bucket {
             .flatten()
             .map(|bytes| read_record(&bytes))
             .collect::<Result<_, _>>()?;
-        // By time, and by name within the same second, so two runs of this see
-        // the same thing — the same order a directory answers in.
+        // By time, and by name within a second: the order a directory answers in.
         all.sort_by(|a, b| (a.when, &a.name).cmp(&(b.when, &b.name)));
         Ok(all)
     }
 }
 
-/// Turns anything that is not a success into the error that says which key and
-/// what was being done to it.
+/// Turns anything but a success into the error naming the key and the operation.
 fn expected(status: u16, what: &str, doing: &str) -> Result<(), StoreError> {
     match status {
         200..=299 => Ok(()),

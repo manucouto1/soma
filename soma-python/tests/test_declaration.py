@@ -1,22 +1,8 @@
 """What a node was built with, which is the other half of what a node is.
 
-`Embed(512)` and `Embed(64)` are one class, one identity and two different
-answers. Before this they shared a name in a store and the second one was handed
-the first one's — no error, no warning, the wrong tensor. Same failure as a
-checkpoint nobody hashed, and it is in a key for the same reason.
-
-Everything here defends one of two things, and they pull in opposite directions:
-
-**Faithful** — two different declarations must never be written down the same
-way. That is the collision above, and it is the dangerous one: a wrong value,
-served in silence.
-
-**Steady** — one declaration must be written down the same way in another
-process, because a key is computed on the client and computed again on a worker.
-Getting this wrong costs a cache that misses forever and never says why.
-
-Anything that cannot be both is refused, with the attribute named, before the
-first node runs.
+`Embed(512)` and `Embed(64)` are one class and two answers. Two things pull
+opposite ways: **faithful**, so two declarations never write the same, and
+**steady**, so one writes the same in another process. Neither is negotiable.
 """
 
 import subprocess
@@ -30,8 +16,7 @@ from somatize._declaration import CannotDeclare, digest, written
 
 
 class Embed(Node):
-    """A node whose answer depends on what it was built with, which is the whole
-    case."""
+    """A node whose answer depends on what it was built with."""
 
     def __init__(self, dim, dropout=0.0):
         self.dim = dim
@@ -42,8 +27,7 @@ class Embed(Node):
 
 
 class Helper:
-    """Somebody else's object, with no `__repr__` of its own — which is what
-    makes it the trap."""
+    """Somebody else's object with no `__repr__`, which is what makes it the trap."""
 
     def __init__(self, k=1):
         self.k = k
@@ -57,11 +41,8 @@ class Holds:
 
 
 def in_another_process(building):
-    """The digest of that object, worked out by an interpreter of its own.
-
-    A subprocess and not a fixture pretending to be one: hash randomisation is
-    per-process, so a set written down in *this* one proves nothing at all.
-    """
+    """The digest from an interpreter of its own: hash randomisation is
+    per-process, so a set written down in this one proves nothing."""
     said = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(building)],
         capture_output=True,
@@ -80,10 +61,7 @@ def test_the_same_arguments_are_one_declaration():
 
 
 def test_what_a_node_holds_is_followed_and_not_believed():
-    # The trap the type of a thing cannot catch: a **list** of objects with no
-    # `__repr__` has `list.__repr__`, which is defined, so anyone trusting the
-    # repr of what they were handed lets two addresses through from inside. They
-    # are walked instead, and what comes out tells the two lists apart.
+    # A `list` of address-bearing objects has a defined `__repr__` of its own.
     assert (
         written(Holds(h=[Helper(1), Helper(2)]))
         == "Holds(h=[Helper(k=1), Helper(k=2)])"
@@ -100,9 +78,7 @@ def test_and_another_mapping_is_not():
 
 
 def test_a_set_is_written_down_in_an_order_of_its_own():
-    # A set's repr follows the hash table, and string hashing is seeded per
-    # process, so the naive answer is stable in one interpreter and different in
-    # the next — a cache that misses forever without ever saying why.
+    # A set's repr follows the hash table, which is seeded per process.
     here = digest(Holds(tags={"zebra", "apple", "mango"}))
     there = in_another_process(
         """
@@ -147,9 +123,7 @@ def test_a_repr_that_writes_its_own_address_is_refused():
 
 
 def test_something_that_writes_itself_in_angle_brackets_is_refused():
-    # CPython's own convention for *this has no faithful repr*: a socket, a
-    # file, a generator. The stable ones that wear them — an enum, a class, a
-    # function — are taken out before this rule is reached.
+    # CPython's convention for *no faithful repr*; the stable ones leave first.
     import socket
 
     with pytest.raises(CannotDeclare) as why:
@@ -190,9 +164,7 @@ def test_something_that_holds_itself_is_refused_rather_than_followed():
 
 
 def test_a_class_with_no_arguments_says_so_and_nothing_else():
-    # It binds against `object.__init__(*args, **kwargs)`, so the honest but
-    # useless answer is `Plain(args=(), kwargs={})`. Empty is nothing, and this
-    # text is what somebody reads to find out why a key moved.
+    # Binding against `object.__init__` gives `Plain(args=(), kwargs={})`.
     class Plain(Node):
         def forward(self, x, ctx):
             return x
@@ -216,17 +188,14 @@ def test_and_what_was_spread_is_written_only_when_there_is_some():
 
 
 def test_a_tuple_is_written_the_way_python_writes_one():
-    # `(,)` is not something anybody can paste back into an interpreter, and
-    # this text exists to be read.
+    # `(,)` cannot be pasted back into an interpreter.
     assert written(Holds(t=())) == "Holds(t=())"
     assert written(Holds(t=(1,))) == "Holds(t=(1,))"
     assert written(Holds(t=(1, 2))) == "Holds(t=(1, 2))"
 
 
 def test_a_name_and_not_a_source_is_what_a_class_or_a_function_writes():
-    # What they *do* is the fingerprint's question, and noting them by name is
-    # the same choice made there: moving a helper to another file must not
-    # invalidate a store.
+    # What they do is the fingerprint's question; moving a file must not invalidate.
     assert written(Holds(cls=Helper, fn=len)) == "Holds(cls=Helper, fn=len)"
 
 
@@ -249,8 +218,7 @@ def test_and_the_answer_is_the_one_that_was_asked_for(tmp_path):
 
 
 def test_a_graph_built_by_hand_is_told_apart_too():
-    # The same door, reached without the DSL. A topology built in a loop has the
-    # same collision and had no answer for it.
+    # The same collision reached without the DSL, by a topology built in a loop.
     def built(dim):
         g = Graph()
         g.node("embed", Embed(dim))
@@ -281,15 +249,12 @@ def test_a_cache_that_cannot_be_named_is_refused_before_the_first_node():
 
 
 def test_and_a_graph_that_keeps_nothing_is_not_asked():
-    # The check is about a key that has to mean something. Nothing is kept here,
-    # so there is no name to collide and nothing to refuse.
+    # Nothing is kept, so there is no name to collide and nothing to refuse.
     assert Graph.somatize(Given(lambda x: x).named("given")).forward(1.0) == 1.0
 
 
 def test_what_a_node_keeps_for_itself_is_not_what_it_was_built_with():
-    # The distinction the whole thing rests on. A counter, a client built on
-    # first use, a tensor moved onto a device: all of them move **while the
-    # graph runs**, and a key made of them would rename a node nobody touched.
+    # A counter, a lazy client, a moved tensor: all move while the graph runs.
     class Counts(Node):
         def __init__(self, dim):
             self.dim = dim
@@ -309,16 +274,7 @@ def test_what_a_node_keeps_for_itself_is_not_what_it_was_built_with():
 
 
 def test_a_store_is_declared_by_what_it_is_and_not_by_where_it_is(tmp_path):
-    # **Steady**, and the one place being faithful was not enough. A store's
-    # `repr` is `Store(/mnt/data/runs)` — a stable text, a true one, and the
-    # wrong half of the answer: it says *where*, and a declaration is *what*.
-    #
-    # Trusted, it put a directory inside every key under it. The same rows in
-    # two folders were two different values, moving a store lost every hit it
-    # had, and the same study over a shared folder here and S3 there — which is
-    # the whole point of a store being a `dyn` — agreed on nothing. Which is
-    # the failure the address rule stops one rung out: a path is not the run,
-    # it is the machine.
+    # `Store(/mnt/data/runs)` says *where*, and put a directory in every key.
     from somatize import Store
     from somatize.data import Parquet
 
@@ -332,11 +288,7 @@ def test_a_store_is_declared_by_what_it_is_and_not_by_where_it_is(tmp_path):
 
 
 def test_and_which_rows_they_are_is_still_in_the_name(tmp_path):
-    # **Faithful**, which is what makes dropping the path safe: *which* dataset
-    # this is was never the store's to say. It is the digest of the content, on
-    # the source as its state, and it is in the key already — which is why
-    # `settle` is here and not decoration: a source declared frozen and left
-    # unsettled is refused before the first node, for this very collision.
+    # Safe because *which* dataset is the digest, already in the key as state.
     import pyarrow
     import pyarrow.parquet
 

@@ -4,38 +4,26 @@ use super::Sampler;
 use super::drawing::{draw, splitmix};
 use crate::{Point, Space};
 
-/// Cover the space evenly, one binary bisection per knob.
-///
-/// The same promise as [`Halton`](super::Halton) — uniform by construction for
-/// every prefix — paid for elsewhere: Halton reads knob `d` in base the `d`-th
-/// prime, so its cover thins as the primes grow, while this reads every knob in
-/// base two and separates them with a set of direction numbers each.
-///
-/// Chosen, and that is the price: a Sobol sequence built on the wrong numbers
-/// does not fail, it covers worse and nobody finds out. These are Joe and Kuo's
-/// (2008), and a test walks the first dimensions against published values,
-/// because reading a table is not a way of checking it. Past [`KNOBS`]
-/// dimensions `ask` answers `None` from the first trial rather than quietly in
-/// the middle. Its point is a function of the **seed and the index**.
+/// Cover the space evenly, one binary bisection per knob: uniform for every
+/// prefix, like [`Halton`](super::Halton), but base two for every knob. **Built on
+/// wrong direction numbers it does not fail, it covers worse and nobody finds
+/// out** — these are Joe and Kuo's (2008), checked against published values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sobol {
-    /// The seed, which here shifts the digits rather than drawing them: without
-    /// it a Sobol sequence is one fixed sequence and two studies of the same
-    /// space would walk it in exactly the same order.
+    /// The seed, which shifts the digits rather than drawing them: without it
+    /// two studies of one space walk the same order.
     pub seed: u64,
 }
 
 /// How many knobs the table reaches, and so how many this can search.
 pub const KNOBS: usize = 32;
 
-/// How many numbers each knob's direction gets, which is the width of the whole
-/// arithmetic and so how many trials there are before it comes round again.
+/// Bits per direction number: the width of the arithmetic, so the period.
 const BITS: usize = 32;
 
 impl Sobol {
-    /// The `trial`-th point, or `None` when there are more knobs than the table
-    /// has. It never runs out, and it never looks at what the finished trials
-    /// did.
+    /// The `trial`-th point, or `None` past [`KNOBS`]. Never runs out, never
+    /// looks at what finished.
     pub fn ask(
         &self,
         space: &Space,
@@ -45,9 +33,8 @@ impl Sobol {
         if space.is_empty() || space.len() > KNOBS {
             return None;
         }
-        // Gray code: consecutive trials differ in exactly one bit, so each point
-        // is the one before it with a single direction number flipped into it —
-        // which is what keeps every prefix balanced and not just the whole.
+        // Gray code: consecutive trials differ in one bit, so each point is the one
+        // before with a single direction number flipped in — which balances every prefix.
         let step = trial as u64 ^ (trial as u64 >> 1);
         Some(Point::of(
             space
@@ -70,14 +57,12 @@ impl Sobol {
     }
 }
 
-/// This knob's direction numbers: the `i`-th is folded in when bit `i` of the
-/// step is set. The first `s` come from the table; the rest are the recurrence
-/// the primitive polynomial stands for.
+/// This knob's direction numbers: the `i`-th folds in when bit `i` is set. The
+/// first `s` come from the table, the rest from the polynomial's recurrence.
 fn directions(which: usize) -> [u32; BITS] {
     let (a, m) = DIRECTIONS[which];
     let mut numbers = [0u32; BITS];
-    // The first knob has no polynomial and no recurrence: its numbers are a
-    // single one walking rightwards, which is plain bisection.
+    // The first knob has no polynomial: its numbers are a single one walking right.
     if m.is_empty() {
         for (i, number) in numbers.iter_mut().enumerate() {
             *number = 1 << (BITS - 1 - i);
@@ -97,18 +82,16 @@ fn directions(which: usize) -> [u32; BITS] {
     numbers
 }
 
-/// What this knob's numbers are shifted by. A digital shift and not a
-/// rearrangement: xoring a constant into every point moves the whole set without
-/// disturbing which cell each one is in, so the cover survives the seed intact.
+/// A **digital shift** and not a rearrangement: xoring a constant moves the whole
+/// set without changing which cell each point is in, so the cover survives.
 fn shift(seed: u64, which: usize) -> u32 {
     let mut state = seed ^ (which as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     splitmix(&mut state) as u32
 }
 
-/// Joe and Kuo's direction numbers, `(the polynomial's middle coefficients, the
-/// numbers it starts from)`, one row per knob. *Constructing Sobol sequences
-/// with better two-dimensional projections*, SIAM J. Sci. Comput. 30, 2635–2654
-/// (2008) — the `new-joe-kuo-6` table.
+/// Joe and Kuo's direction numbers, `(middle coefficients, starting numbers)` per
+/// knob. *Constructing Sobol sequences with better two-dimensional projections*,
+/// SIAM J. Sci. Comput. 30, 2635-2654 (2008).
 const DIRECTIONS: [(u32, &[u32]); KNOBS] = [
     (0, &[]),
     (0, &[1]),

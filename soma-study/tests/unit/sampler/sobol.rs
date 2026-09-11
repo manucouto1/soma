@@ -42,10 +42,8 @@ fn the_same_seed_and_index_give_the_same_point_however_it_is_asked_for() {
 
 #[test]
 fn of_the_first_two_to_the_k_trials_exactly_one_lands_in_each_cell_of_every_knob() {
-    // The defining property, held by **every** knob the table reaches — which is
-    // how the table is checked. Direction numbers that are subtly wrong do not
-    // make a Sobol sequence fail; they make it cover worse, and nobody notices.
-    // They cannot survive this: the equality is exact and it is per knob.
+    // Held by every knob the table reaches, which is how the table is checked: wrong
+    // direction numbers do not fail, they cover worse, and nobody notices.
     let how = Sobol { seed: 7 };
     let space = flat(KNOBS);
 
@@ -65,13 +63,9 @@ fn of_the_first_two_to_the_k_trials_exactly_one_lands_in_each_cell_of_every_knob
 
 #[test]
 fn the_first_two_knobs_fill_every_rectangle_and_not_just_the_square() {
-    // Sixty-four trials land one per cell of an 8x8 grid — and of a 2x32, and of
-    // a 64x1, and of every split in between. That is what a table of direction
-    // numbers is *for*: any one sequence covers its own line, and the work is
-    // making two of them cover a plane together.
-    //
-    // Two knobs and not any two: further out the guarantee weakens to two points
-    // per cell, and asserting otherwise would be asserting something false.
+    // Sixty-four trials, one per cell of 8x8 and of every split in between: what a
+    // table of direction numbers is for. Two knobs and not any two — further out
+    // the guarantee weakens to two points per cell.
     let space = flat(8);
 
     for seed in 0..4 {
@@ -91,8 +85,7 @@ fn the_first_two_knobs_fill_every_rectangle_and_not_just_the_square() {
 
 #[test]
 fn where_a_uniform_draw_leaves_holes_it_leaves_none() {
-    // The same comparison the spread schemes are here to make, and this one gets
-    // to state it as an equality rather than as "better".
+    // The same comparison, stated as an equality rather than as "better".
     let space = flat(2);
     let filled = |point: fn(u64, usize, &Space) -> Point| {
         let seen: HashSet<(usize, usize)> = (0..64)
@@ -113,9 +106,8 @@ fn where_a_uniform_draw_leaves_holes_it_leaves_none() {
 
 #[test]
 fn more_knobs_than_the_table_reaches_is_answered_with_nothing_from_the_first_trial() {
-    // Its one ceiling, and it is loud: you get nothing at all, at once, rather
-    // than a search that quietly stops covering somewhere in the middle.
-    // `Halton` has no such ceiling, which is the other half of why there are two.
+    // Its one ceiling, and it is loud: nothing at all rather than quietly worse.
+    // `Halton` has none, which is the other half of why there are two.
     let space = flat(KNOBS + 1);
     let how = Sobol { seed: 0 };
 

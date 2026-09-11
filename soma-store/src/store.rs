@@ -3,9 +3,8 @@
 use crate::Digest;
 use std::fmt;
 
-/// What you want to remember about something you stored, in the order you say
-/// it. Text and not a closed type because the vocabulary is the caller's; what
-/// this crate does with it is write it down and hand it back.
+/// What you want remembered about something stored, in order. Text: the vocabulary
+/// is the caller's.
 pub type Meta = Vec<(String, String)>;
 
 /// A name, what it points at, and what was said about it.
@@ -17,8 +16,8 @@ pub struct Bound {
     pub digest: Digest,
     /// What the caller wanted to remember.
     pub meta: Meta,
-    /// When it was bound, in seconds since the epoch. Stamped here because a
-    /// store you cannot sort by time is one you cannot explore.
+    /// When it was bound. Stamped here: a store you cannot sort by time is one you
+    /// cannot explore.
     pub when: u64,
 }
 
@@ -31,28 +30,18 @@ pub trait Store: Send + Sync {
     /// The bytes, if they are here.
     fn get(&self, digest: &Digest) -> Result<Option<Vec<u8>>, StoreError>;
 
-    /// Points a name at some bytes, with what you want to remember about it.
-    ///
-    /// Binding the same name again replaces it: a name is the question, and the
-    /// answer can be refreshed — which is what `.overwrite()` will do.
+    /// Points a name at some bytes. Binding it again replaces: a name is the question.
     fn bind(&self, name: &str, digest: &Digest, meta: Meta) -> Result<(), StoreError>;
 
-    /// Points a name at some bytes **only if nobody has**, and says whether it
-    /// did. This is how work gets handed out.
-    ///
-    /// Not `resolve` then `bind`: between the two somebody else does the same,
-    /// and two machines train the same round while nobody trains the next. Hence
-    /// on the trait with no default — one written out of the other two would be
-    /// a race with a doc comment on it.
+    /// Points a name at some bytes only if nobody has: how work is handed out. On the
+    /// trait with no default — `resolve` then `bind` is a race with a doc comment on it.
     fn claim(&self, name: &str, digest: &Digest, meta: Meta) -> Result<bool, StoreError>;
 
     /// What that name points at, if anything.
     fn resolve(&self, name: &str) -> Result<Option<Bound>, StoreError>;
 
-    /// The same for many at once, in the order they were asked. In the trait
-    /// from the first day: a cache that works item by item asks thousands at a
-    /// time, which against a remote store is thousands of round trips unless it
-    /// is one call. The default is the loop.
+    /// The same for many at once, in order: a cache working item by item asks thousands,
+    /// which is thousands of round trips unless it is one call. The default is the loop.
     fn resolve_many(&self, names: &[&str]) -> Result<Vec<Option<Bound>>, StoreError> {
         names.iter().map(|name| self.resolve(name)).collect()
     }
@@ -62,15 +51,13 @@ pub trait Store: Send + Sync {
         digests.iter().map(|digest| self.get(digest)).collect()
     }
 
-    /// Everything bound here. A scan, and that is the point: the records are the
-    /// truth, and an index that answers faster is built from them and thrown
-    /// away.
+    /// Everything bound here, by a scan: the records are the truth and an index is
+    /// derived from them.
     fn bound(&self) -> Result<Vec<Bound>, StoreError>;
 }
 
-/// One record, in the JSON it is kept as — readable with `cat`, which was a
-/// requirement before it was a format. Here and not in an implementor, because
-/// it is what makes a directory and a bucket the same store.
+/// One record in the JSON it is kept as, readable with `cat`. Here, because it is
+/// what makes a directory and a bucket the same store.
 pub(crate) fn record(name: &str, digest: &Digest, meta: Meta) -> Result<Vec<u8>, StoreError> {
     let bound = Bound {
         name: name.to_string(),

@@ -5,13 +5,9 @@ use std::path::PathBuf;
 
 #[test]
 fn the_probe_laid_down_is_the_one_the_recipe_hashed() {
-    // A snapshot is a pure function of a commit **given a fixed probe**, so the
-    // probe's own source goes into the name it is remembered under. That only
-    // holds while the bytes hashed and the bytes `python` runs are the same
-    // ones, which is the whole reason it is `include_str!` and not a file
-    // looked for at run time — beside the binary, where nobody puts it, or at
-    // the `CARGO_MANIFEST_DIR` of whoever compiled it, which a `cargo install`
-    // does not own.
+    // The probe's source goes into the name, which only holds while the bytes hashed
+    // and the bytes `python` runs are the same — hence `include_str!` and not a file
+    // looked for at run time, which a `cargo install` does not own.
     let cache = tempfile::tempdir().expect("a temporary directory");
     let laid = probe_laid_down(cache.path()).expect("the probe is laid down");
 
@@ -25,9 +21,7 @@ fn the_probe_laid_down_is_the_one_the_recipe_hashed() {
 
 #[test]
 fn and_it_is_written_once_and_named_by_what_is_in_it() {
-    // Content-addressed, so a probe that changed is a different name and the
-    // old file is never asked for — no staleness to invalidate, and no second
-    // write on every walk somebody runs.
+    // Content-addressed: a changed probe is a different name, so nothing goes stale.
     let cache = tempfile::tempdir().expect("a temporary directory");
     let first = probe_laid_down(cache.path()).expect("laid down");
     let written = std::fs::metadata(&first).expect("it is there").modified();

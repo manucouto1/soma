@@ -1,11 +1,9 @@
-//! Spread on purpose: what it promises that a uniform draw only promises on
-//! average.
+//! Spread on purpose: what a uniform draw only promises on average.
 
 use somatize_study::{Dimension, Halton, Point, Random, Setting, Space};
 use std::collections::HashSet;
 
-/// Three knobs on the unit interval, so that a value *is* its place in the
-/// space and a cell is arithmetic rather than a conversion.
+/// Three knobs on the unit interval, so a value *is* its place in the space.
 fn flat() -> Space {
     ["a", "b", "c"]
         .into_iter()
@@ -36,9 +34,7 @@ fn cell(value: f64, of: usize) -> usize {
 
 #[test]
 fn the_same_seed_and_index_give_the_same_point_however_it_is_asked_for() {
-    // The property the whole crate is built on, and the reason this is a
-    // sampler and not a generator: a machine that claimed trial 7 out of a
-    // shared folder derives it without replaying the first six.
+    // Why a sampler and not a generator: trial 7 is derived without replaying six.
     let how = Halton { seed: 42 };
     let space = flat();
 
@@ -49,14 +45,9 @@ fn the_same_seed_and_index_give_the_same_point_however_it_is_asked_for() {
 
 #[test]
 fn of_the_first_base_squared_trials_exactly_one_lands_in_each_cell() {
-    // The promise, and it is an equality and not a tendency. Knob `d` is read in
-    // base the `d`-th prime, so each one has its own count of trials at which it
-    // comes out exact.
-    //
-    // This is also what catches the scramble going wrong: permuting only the
-    // digits an index actually has puts a one-digit index and a two-digit one on
-    // two different grids, and then this is off by a handful of cells while
-    // everything else still looks fine.
+    // An equality and not a tendency: knob `d` is read in base the `d`-th prime.
+    // It also catches the scramble going wrong — permuting only the digits an index
+    // has puts one- and two-digit indices on two different grids.
     let how = Halton { seed: 11 };
     let space = flat();
 
@@ -72,9 +63,8 @@ fn of_the_first_base_squared_trials_exactly_one_lands_in_each_cell() {
 
 #[test]
 fn trial_zero_is_a_point_and_not_the_corner_of_the_space() {
-    // Unscrambled, index zero has no digits and so is the bottom of every knob
-    // at once — the smallest learning rate with the smallest batch, which is not
-    // a first trial, it is a limiting case in disguise. The offsets settle it.
+    // Unscrambled, index zero is the bottom of every knob at once: a limiting case
+    // in disguise, not a first trial. The offsets settle it.
     let space = flat();
 
     for seed in 0..8 {
@@ -88,9 +78,7 @@ fn trial_zero_is_a_point_and_not_the_corner_of_the_space() {
 
 #[test]
 fn where_a_uniform_draw_leaves_holes_it_does_not() {
-    // What it is for, said as a comparison: over the same budget and the same
-    // seed, a draw clumps and leaves cells nobody ever tried. This is the shape
-    // of "two machines that never spoke do not land on the same configuration".
+    // Over the same budget a draw clumps and leaves cells nobody tried.
     let space = flat();
     let filled = |sixty_four: fn(u64, usize, &Space) -> Point| {
         let seen: HashSet<(usize, usize)> = (0..64)
@@ -121,8 +109,7 @@ fn a_different_seed_searches_somewhere_else() {
 
 #[test]
 fn everything_it_draws_is_inside_the_knob() {
-    // A radical inverse is a sum of digits over powers, so the way it fails is
-    // by reaching one exactly — and a `Choice` indexed by one is out of bounds.
+    // A radical inverse fails by reaching one exactly, and a `Choice` there is out of bounds.
     let space = Space::new()
         .with(
             "lr",

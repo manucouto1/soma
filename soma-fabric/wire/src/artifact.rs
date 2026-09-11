@@ -1,23 +1,13 @@
-//! What an empty worker is provisioned with.
+//! What an empty worker is provisioned with, and this crate never looks inside —
+//! that is the `Provision`'s business.
 //!
-//! A generic worker starts **without a catalog**: it knows how to execute plans
-//! and does not know what `tokenize` is. The artifact is what tells it, and this
-//! crate **does not look at what it carries** — that is the
-//! [`Provision`](crate::Provision)'s business. A `cloudpickle` of Python
-//! objects, a zip of a package, or a factory name are the same `bytes` field
-//! with a different `kind`.
-//!
-//! The `id` is set by whoever produces it rather than hashed here: **without
-//! interpreting the content there is no criterion for saying when two artifacts
-//! are the same one**, and two pickles of one catalog can differ byte for byte.
-//! Whoever produces it knows what identifies it and says so; here we compare
-//! strings.
+//! The `id` is set by whoever produces it: without interpreting the content there
+//! is no criterion for when two artifacts are the same one.
 
 /// What turns an empty worker into one that can execute your graph.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Artifact {
-    /// How it must be interpreted: `pickle`, `package`, `factory`… Text and not
-    /// an enum because the vocabulary belongs to the [`Provision`](crate::Provision).
+    /// How it must be interpreted. Text, since the vocabulary is the `Provision`'s.
     pub kind: String,
     /// Which one it is, so it is not sent twice. Set by whoever produces it.
     pub id: String,
@@ -35,8 +25,7 @@ impl Artifact {
         }
     }
 
-    /// How it announces itself before being sent: kind and identity, without
-    /// the weight.
+    /// How it announces itself before being sent: kind and identity, without the weight.
     pub fn label(&self) -> Label {
         Label {
             kind: self.kind.clone(),

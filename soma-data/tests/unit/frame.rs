@@ -56,8 +56,6 @@ fn something_that_is_not_a_frame_is_not_one() {
 
 #[test]
 fn a_frame_does_not_travel_on_its_own() {
-    // It is an opaque, so the frontier is the same one a tensor meets: what
-    // crosses a wire or reaches a store does so through a codec, and until
-    // there is one this says no rather than writing something wrong.
+    // An opaque, so the same frontier a tensor meets: it says no until there is a codec.
     assert!(!Frame::new(batch()).value().travels());
 }

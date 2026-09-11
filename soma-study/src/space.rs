@@ -1,15 +1,12 @@
-//! What is being searched over: the named knobs and what each one may be.
-//!
-//! Ordered, and a `Vec` rather than a map on purpose: a grid enumerates in this
-//! order, a point writes itself down in this order, and both have to give the
-//! same answer on two machines that never spoke.
+//! What is being searched over: the named knobs and what each may be. Ordered,
+//! and a `Vec` rather than a map, because a grid enumerates and a point writes
+//! itself down in this order and both have to agree.
 
 use crate::{Point, Setting};
 use std::fmt;
 
-/// One knob and what it may be. Three kinds and not more: a bool is a `Choice`
-/// of two, and a *power of two between 16 and 512* is an `Int` read as a log.
-/// Not here: a **conditional** dimension, which needs a consumer first.
+/// One knob and what it may be. Three kinds and no more: a bool is a `Choice` of
+/// two, and *a power of two from 16 to 512* is an `Int` read as a log.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dimension {
     /// Anything between the two.
@@ -18,9 +15,8 @@ pub enum Dimension {
         low: f64,
         /// The top, included.
         high: f64,
-        /// Drawn evenly in the **logarithm**, which is the only sane way to
-        /// search a learning rate: `1e-5..1e-1` spends four fifths of a linear
-        /// draw above `0.02`.
+        /// Drawn evenly in the **logarithm**, the only sane way to search a learning
+        /// rate: `1e-5..1e-1` spends four fifths of a linear draw above `0.02`.
         log: bool,
     },
     /// A whole number between the two, both included.
@@ -46,9 +42,8 @@ impl Dimension {
         }
     }
 
-    /// How many values a grid takes from it, given how finely it is asked to cut
-    /// what is continuous. A `Choice` takes all of them; an `Int` takes all of
-    /// them too unless there are more than `steps`.
+    /// How many values a grid takes from it. A `Choice` takes all, an `Int` too
+    /// unless there are more than `steps`.
     pub fn grid_of(&self, steps: usize) -> usize {
         match self {
             Self::Real { .. } => steps.max(1),
@@ -100,10 +95,8 @@ impl Space {
         Self::default()
     }
 
-    /// One more knob. The name has to be new, and what it may be has to be
-    /// something: an empty `Choice` or a range the wrong way round is refused
-    /// **here**, where it was written, and not as a search that quietly only
-    /// ever tried one value.
+    /// One more knob. An empty `Choice` or a range the wrong way round is refused
+    /// **here**, and not as a search that quietly only ever tried one value.
     pub fn with(
         mut self,
         name: impl Into<String>,
@@ -116,10 +109,8 @@ impl Space {
         if !dimension.sound() {
             return Err(SpaceError::Empty(name, dimension));
         }
-        // A point writes itself down as `name=value,name=value`, and a study
-        // reads it back off a shared folder. A name or an option carrying one of
-        // those two characters makes that text ambiguous, and the day it is read
-        // wrong there is nothing left to tell which knob was meant.
+        // A name or an option carrying `=` or `,` would make a written point ambiguous,
+        // and a point is read back off a shared folder.
         if let Some(text) = punctuated(&name, &dimension) {
             return Err(SpaceError::Unreadable(name, text));
         }
@@ -127,15 +118,9 @@ impl Space {
         Ok(self)
     }
 
-    /// The point that text names, read against these knobs.
+    /// The point that text names, read against these knobs — which it needs:
+    /// `batch=64` alone does not say whether 64 is a number or an option spelt so.
     ///
-    /// The other half of [`Point`]'s `Display`, and it needs the space: `batch=64`
-    /// on its own does not say whether 64 is a whole number or a
-    /// [`Choice`](Dimension::Choice) spelt `"64"`. This is what makes a study's
-    /// history come back in **one scan and no fetches**.
-    ///
-    /// Every knob has to be there and nothing else may be: a record written
-    /// against another space is a different study.
     /// ```
     /// use somatize_study::{Dimension, Space};
     ///
@@ -218,9 +203,7 @@ fn punctuated(name: &str, dimension: &Dimension) -> Option<String> {
 }
 
 /// That text as a setting of that knob, or `None` when it is not one of its
-/// values — the wrong kind, an option nobody declared, or a number outside the
-/// range. Everything a sampler produces sits inside, so this only refuses what
-/// was written against a different space.
+/// values: the wrong kind, an undeclared option, or a number out of range.
 fn understand(dimension: &Dimension, value: &str) -> Option<Setting> {
     match dimension {
         Dimension::Real { low, high, .. } => value
@@ -248,8 +231,7 @@ pub enum SpaceError {
     Taken(String),
     /// A knob with nothing in it, or a range the wrong way round.
     Empty(String, Dimension),
-    /// A name, or one of a choice's options, carrying the punctuation a written
-    /// point is made of.
+    /// A name, or a choice's option, carrying the punctuation a written point is of.
     Unreadable(String, String),
 }
 

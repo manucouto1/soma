@@ -5,9 +5,8 @@ use super::{Fold, Partition, PartitionError};
 use crate::Samples;
 use std::fmt;
 
-/// Grouping is a k-fold **over the groups**, with the samples following theirs.
-/// Needs [`in_groups`](Samples::in_groups) and takes no seed: it places the
-/// biggest groups first into whichever fold is emptiest, which is what keeps the
+/// A k-fold **over the groups**, samples following theirs. No seed: biggest
+/// groups go first into whichever fold is emptiest, which is what keeps the
 /// folds comparable when the groups are not.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Grouped {
@@ -16,8 +15,7 @@ pub struct Grouped {
 }
 
 impl Grouped {
-    /// The folds, in order. Two samples with the same group never end up on
-    /// opposite sides.
+    /// The folds, in order; one group never lands on both sides.
     pub fn folds(&self, samples: &Samples) -> Result<Vec<Fold>, PartitionError> {
         let n = samples.n();
         let groups = samples.groups().ok_or(PartitionError::NeedsGroups)?;

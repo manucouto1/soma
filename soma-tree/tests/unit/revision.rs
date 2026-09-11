@@ -1,8 +1,7 @@
 //! Reading a repository, against a real one built for the occasion.
 //!
-//! `git` and not a double: what is being checked here is that the arguments
-//! handed to it mean what they are believed to mean, and a double would agree
-//! with the belief rather than with git.
+//! `git` and not a double: what is checked is that the arguments mean what they
+//! are believed to, and a double would agree with the belief.
 
 use somatize_tree::revision::{ALL, beneath, commits_in, parent_of};
 use std::path::Path;
@@ -61,9 +60,8 @@ fn a_range_comes_back_newest_first() {
 
 #[test]
 fn a_range_leaves_out_where_it_starts_which_is_why_the_parent_is_asked_for() {
-    // The behaviour the walk depends on: `A..B` does not include `A`, so the
-    // oldest commit shown has nothing under it to be compared against until
-    // `parent_of` reaches past the range — the same reach `git log -p` makes.
+    // `A..B` excludes `A`, so the oldest row has nothing under it until `parent_of`
+    // reaches past the range — the same reach `git log -p` makes.
     let at = a_line_of(3);
     let commits = commits_in(at.path(), "HEAD~3..HEAD", 10).expect("a range");
 
@@ -77,8 +75,7 @@ fn a_range_leaves_out_where_it_starts_which_is_why_the_parent_is_asked_for() {
 
 #[test]
 fn the_first_commit_of_all_has_nothing_under_it() {
-    // Not an error: a walk that reaches the root prints it as a row with no
-    // step, which is what it is.
+    // Not an error: a walk reaching the root prints a row with no step.
     let at = a_line_of(0);
     let commits = commits_in(at.path(), "HEAD", 10).expect("one commit");
 
@@ -94,9 +91,8 @@ fn a_revspec_that_is_not_one_is_said_so_and_not_guessed_at() {
 
 #[test]
 fn asking_for_more_than_there_are_is_an_answer_and_not_an_error() {
-    // The bug this is here for: `HEAD~10..HEAD` in a repository with four
-    // commits is not an empty walk, it is git saying *unknown revision*. A
-    // default nobody typed cannot be a range, for exactly that reason.
+    // `HEAD~10..HEAD` on four commits is *unknown revision*, not an empty walk, so
+    // a default nobody typed cannot be a range.
     let at = a_line_of(3);
 
     let commits = commits_in(at.path(), "HEAD", 10).expect("as many as there are");
@@ -110,8 +106,7 @@ fn asking_for_more_than_there_are_is_an_answer_and_not_an_error() {
 
 #[test]
 fn and_a_range_that_reaches_past_the_root_still_says_so() {
-    // The other half: somebody who typed a range meant it, and being told it
-    // names nothing is more use than four commits they did not ask for.
+    // Somebody who typed a range meant it: being told it names nothing is more use.
     let at = a_line_of(3);
 
     assert!(commits_in(at.path(), "HEAD~10..HEAD", 10).is_err());
@@ -171,9 +166,7 @@ fn a_fan_of(n: usize) -> tempfile::TempDir {
 
 #[test]
 fn a_walk_from_one_tip_cannot_see_its_own_siblings() {
-    // Why the default is every branch. `rev-list HEAD` follows **ancestry**,
-    // and a sibling is not an ancestor: a tool for exploring branches whose
-    // default cannot see them is a tool for exploring one line.
+    // A sibling is not an ancestor: a branch tool that cannot see them explores one line.
     let at = a_fan_of(3);
 
     let one = commits_in(at.path(), "HEAD", 50).expect("from the tip");
@@ -189,9 +182,7 @@ fn a_walk_from_one_tip_cannot_see_its_own_siblings() {
 
 #[test]
 fn every_line_gets_the_commit_under_it_and_not_just_the_oldest() {
-    // A step needs something below it to be compared against. With one line
-    // that is a single commit; with three branches it is one under **each**,
-    // and stopping at the oldest would leave two lines with nothing.
+    // Three branches need one under each; stopping at the oldest leaves two with nothing.
     let at = a_fan_of(3);
     let every = commits_in(at.path(), ALL, 50).expect("every branch");
 
@@ -202,8 +193,7 @@ fn every_line_gets_the_commit_under_it_and_not_just_the_oldest() {
         "the base is already in the walk, so nothing is missing: {under:?}",
     );
 
-    // Ask for only the tips — by name, because commits made in one second are
-    // not ordered by which branch they are on — and each needs its own.
+    // By name: commits made in one second are not ordered by branch.
     let tips: Vec<String> = (1..=3)
         .map(|which| {
             commits_in(at.path(), &format!("variant-{which}"), 1).expect("a tip")[0].clone()
@@ -219,10 +209,8 @@ fn every_line_gets_the_commit_under_it_and_not_just_the_oldest() {
 
 #[test]
 fn a_class_is_spliced_back_into_its_file_and_nothing_around_it_moves() {
-    // The one that must not be wrong. The panel shows ONE class and a module
-    // holds several: writing what the panel showed as the whole file would
-    // silently drop the imports, the siblings and the `build()` that ties them
-    // together — and commit that on a new branch without a word.
+    // A panel shows one class and a module holds several: writing it as the whole file
+    // drops the imports and the `build()`, and commits that without a word.
     let at = a_line_of(0);
     std::fs::write(
         at.path().join("mod.py"),
@@ -273,8 +261,7 @@ fn a_class_is_spliced_back_into_its_file_and_nothing_around_it_moves() {
 
 #[test]
 fn a_fork_leaves_the_branch_it_came_from_exactly_as_it_was() {
-    // A commit has already been measured. Nothing here changes one, and the
-    // worst this can do is leave a branch nobody asked for.
+    // Nothing here changes a commit; the worst it does is leave an unwanted branch.
     let at = a_line_of(1);
     let before = commits_in(at.path(), "HEAD", 10).expect("before");
 
@@ -298,8 +285,7 @@ fn a_fork_leaves_the_branch_it_came_from_exactly_as_it_was() {
 
 #[test]
 fn a_splice_that_does_not_fit_is_refused_rather_than_guessed_at() {
-    // The file at that commit is not the file the panel read. Splicing at a
-    // guessed offset would cut a class in half and commit it.
+    // Splicing at a guessed offset would cut a class in half and commit it.
     let at = a_line_of(0);
 
     let said = somatize_tree::revision::forked(
@@ -320,8 +306,7 @@ fn a_splice_that_does_not_fit_is_refused_rather_than_guessed_at() {
 
 #[test]
 fn a_path_that_climbs_out_of_the_repository_is_refused() {
-    // It is a browser asking a server to write a file. Nothing above the
-    // repository is any of its business.
+    // Nothing above the repository is any of its business.
     let at = a_line_of(0);
     let from = commits_in(at.path(), "HEAD", 1).expect("the commit")[0].clone();
 
@@ -344,9 +329,7 @@ fn a_path_that_climbs_out_of_the_repository_is_refused() {
 
 #[test]
 fn a_file_comes_back_from_the_commit_and_not_from_the_working_tree() {
-    // What a panel opens is the file **at that commit**. The one on disk is
-    // another's, and showing it under this one's name would be the worst kind
-    // of nearly right.
+    // The file on disk is another commit's: showing it here is the worst kind of nearly right.
     let at = a_line_of(2);
     let old = commits_in(at.path(), "HEAD~2..HEAD", 10).expect("a range")[1].clone();
     std::fs::write(at.path().join("a.txt"), "what is there uncommitted").expect("a file");
@@ -358,10 +341,8 @@ fn a_file_comes_back_from_the_commit_and_not_from_the_working_tree() {
 
 #[test]
 fn a_file_comes_back_exactly_as_it_was_written() {
-    // Untrimmed. The rest of this module reads lines from git and cleans them,
-    // and doing that here would eat the trailing blank line — the one git
-    // wants — and the ones above it. A file that comes back different from how
-    // it went out is an edit that deletes code silently.
+    // Untrimmed: cleaning here eats the trailing blank line git wants, and a file that
+    // comes back different is an edit that deletes code silently.
     let at = a_line_of(0);
     let whole = "\n\nclass Head:\n    pass\n\n\n";
     std::fs::write(at.path().join("net.py"), whole).expect("a file");
@@ -384,8 +365,7 @@ fn a_file_comes_back_exactly_as_it_was_written() {
 
 #[test]
 fn a_file_that_climbs_out_of_the_repository_is_refused_the_same_as_a_fork() {
-    // The same check and not a similar one: reading wherever somebody fancies
-    // is half of the problem that writing wherever somebody fancies is.
+    // Reading wherever somebody fancies is half of what writing there is.
     let at = a_line_of(0);
     let from = commits_in(at.path(), "HEAD", 1).expect("the commit")[0].clone();
 
@@ -399,13 +379,8 @@ fn a_file_that_climbs_out_of_the_repository_is_refused_the_same_as_a_fork() {
 
 #[test]
 fn a_whole_file_is_a_splice_over_all_of_its_lines() {
-    // What stops editing a whole file needing a second path: a file is its own
-    // splice, `line: 1` and as many lines as it has. The splice that puts a
-    // class back in its place puts a file back in its own.
-    //
-    // Counted the way `str::lines` counts them, which is who counts them on
-    // the other side: `"a\nb\n"` is two and not three. Counting them the other
-    // way asks for a splice longer than the file and is told no.
+    // A file is its own splice, `line: 1` and as many lines as it has — counted as
+    // `str::lines` counts, so `"a\nb\n"` is two and asking for three is told no.
     let at = a_line_of(0);
     let whole = "import torch\n\n\nclass Head:\n    pass\n";
     std::fs::write(at.path().join("net.py"), whole).expect("a file");

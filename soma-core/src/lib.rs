@@ -1,31 +1,9 @@
-//! The soma core: the graph structure, the contracts for what gets
-//! executed, the shape of an execution, and the engine that walks it.
+//! The soma core: what a graph is, the contracts for what gets executed, the
+//! shape of an execution, and the engine that walks it.
 //!
-//! No `#[pyclass]` here. The moment a core type carries one, it can no longer
-//! be used without a Python interpreter loaded, and that does not come undone.
-//!
-//! The pieces and their roles, which are easy to confuse:
-//!
-//! | piece | role |
-//! |---|---|
-//! | [`Graph`] | **the** structure: which nodes exist, how they connect, and everything said about each |
-//! | [`NodeEntry`] | one node, whole: where it runs, what is remembered of it, and what implements it |
-//! | [`Device`] | the place inside a machine: `cpu`, `cuda:0`, `meta` |
-//! | [`Host`] | the place that **is** another machine or process, by name |
-//! | [`Node`] | the **contract** for what a node executes |
-//! | [`Transport`] | who **carries** a slice of plan to another host |
-//! | [`Keeper`] | who **hashes** a recipe and **keeps** what it names |
-//! | [`Watcher`] | who is **told** what happened, as it happens |
-//! | [`Fact`] | one thing that happened, in the engine's vocabulary |
-//! | [`Plan`] | the **decided shape** of an execution |
-//! | [`Step`], [`Destination`] | the two ways of walking one: what it does, and where |
-//! | [`compile`] | from the structure to the shape |
-//! | [`distribute`] | and from the placement, which slices travel together |
-//! | [`Executor`] | the **engine** |
-//! | [`IntoGraph`] | declaring a graph as an expression: `a >> (b \| c) >> d` |
-//!
-//! One file per type, with its inherent `impl`s and the errors its operations
-//! produce. See `CLAUDE.md`.
+//! [`Graph`] says what exists and everything about each node, [`Plan`] says when,
+//! and [`Executor`] walks it. No `#[pyclass]` here: a core type carrying one
+//! could no longer be used without an interpreter loaded.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -39,8 +17,7 @@ mod transport;
 
 pub use build::{IntoGraph, node};
 
-/// What it takes to declare a graph: the trait to implement, the trait the DSL
-/// hangs its methods off, and the macro that lets your types stand in `>>`.
+/// What it takes to declare a graph.
 ///
 /// ```ignore
 /// use somatize_core::prelude::*;

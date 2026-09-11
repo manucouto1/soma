@@ -1,34 +1,7 @@
 //! The far side: serving whatever arrives, over standard input or a port.
 //!
-//! Two axes, and they do not mix. **Where it listens**:
-//! [`Serving::over_stdin`] talks to a client that started it, and
-//! [`Serving::listen`] opens a port and serves whoever comes, which is what
-//! makes a worker an independent process. **Where it gets what it executes**:
-//!
-//! | | where it gets it | who uses it |
-//! |---|---|---|
-//! | [`Serving::own`] | it brings it | a Rust binary with its nodes |
-//! | [`Serving::provisioned`] | the client sends it | the generic worker: `pip install` and nothing else |
-//!
-//! Two constructors and not an optional parameter because they reject different
-//! things: offering the first an artifact is an error, and not offering the
-//! second one is too. An `Option` would have turned both into a branch that
-//! gets forgotten.
-//!
-//! What arrives is **cached by the artifact's id**, so a second run resends
-//! nothing. One is kept and not a map: collecting Python catalogs would be
-//! collecting live objects with nobody saying when they are released.
-//!
-//! **One thread per conversation.** The first version served connections one at
-//! a time and deadlocked: two branches of a wave against one worker open two
-//! connections, the second sits in the `accept` queue, and the first does not
-//! release its own until the `forward` finishes. Serializing was right, but at
-//! **message** granularity and not session granularity.
-//!
-//! `stdout` **is** the wire, so not one `println!` in a worker; for talking
-//! there is `stderr`, which [`Worker`](crate::Worker) leaves inherited. In
-//! Python this is more dangerous, because a stray `print` in a user's node — or
-//! in a library on import — does the same thing.
+//! One thread per conversation — serving one at a time deadlocked on a wave's
+//! two connections — and `stdout` **is** the wire, so no `println!` in a worker.
 
 use crate::Catalog;
 use crate::frame;
@@ -64,8 +37,7 @@ impl<'a> Serving<'a> {
         }
     }
 
-    /// A worker that starts **empty** and is sent what to execute, with this to
-    /// interpret it.
+    /// A worker that starts empty and is sent what to execute, read by this.
     pub fn provisioned(provision: &'a dyn Provision) -> Self {
         Self {
             source: Source::Sent(provision),
@@ -76,91 +48,59 @@ impl<'a> Serving<'a> {
         }
     }
 
-    /// The same worker, with somewhere to keep the artifacts it is sent.
-    ///
-    /// The `have`/`want` finally having a `have`: offered an artifact it already
-    /// has **in the store**, it says `Ready` and not a byte crosses. A shared
-    /// folder means the second worker stood up is provisioned without the
-    /// client noticing.
+    /// The same worker, with somewhere to keep the artifacts it is sent, so one
+    /// it already has costs no bytes.
     pub fn store(mut self, store: &'a dyn Store) -> Self {
         self.store = Some(store);
         self
     }
 
-    /// Writes a reading of this machine to the store this often, whether or not
-    /// anybody is asking it to do anything.
-    ///
-    /// The idle half, and the pipe is CU20's rule: *where a connection is open,
-    /// facts come back down it; where there is none, they go to the store*. An
-    /// idle worker's connection is one **nobody is reading**, so beating down it
-    /// would fill a buffer nobody drains and hand over the **oldest** beats
-    /// whenever somebody finally looked.
-    ///
-    /// Off unless asked for, and it does nothing without a
-    /// [`store`](Serving::store) to write to.
+    /// Writes a reading of this machine to the store this often, idle or not. To
+    /// the store and not the wire: an idle connection is one nobody is reading.
     pub fn reporting(mut self, every: Duration) -> Self {
         self.every = Some(every);
         self
     }
 
-    /// The same worker, able to keep what the slices it runs produce.
-    ///
-    /// Separate from [`Serving::store`] and not derived from it: that one keeps
-    /// **artifacts**, so a worker is not sent a catalog it already has; this one
-    /// keeps **values**, so a node whose answer is already known is not run at
-    /// all. Both can be the same directory underneath.
-    ///
-    /// What is remembered about each node does not come from here: it arrives
-    /// with the work, because it belongs to the graph.
+    /// The same worker, able to keep what the slices it runs produce. Apart from
+    /// [`store`](Serving::store), which keeps artifacts rather than values.
     pub fn keeping(mut self, keeper: &'a dyn Keeper) -> Self {
         self.keeper = Some(keeper);
         self
     }
 
-    /// The same worker, able to read and write down what only exists in a
-    /// process.
-    ///
-    /// **The same codecs as the client's**, or the two ends do not understand
-    /// each other — which is what the error says when it happens. Whoever stands
-    /// this worker up installs it; it does not travel.
+    /// Able to write down what only exists in a process. Must be the client's own.
     pub fn packing(mut self, codec: &'a dyn Codec) -> Self {
         self.codec = Some(codec);
         self
     }
 
-    /// Serves over standard input, until the client closes.
-    ///
-    /// Returns `Ok(())` when the input ends **between** messages, which is how
-    /// it normally finishes. A failure of what gets executed is not an error
-    /// here: it travels back as an answer.
+    /// Serves over standard input until the client closes. Fails only on the wire:
+    /// what gets executed travels its own failure back as an answer.
     pub fn over_stdin(self) -> io::Result<()> {
         let every = self.every;
         let shared = Shared::of(self);
         let stop = AtomicBool::new(false);
-        // The handle and not the lock guard: a `StdoutLock` is not `Send`, and
-        // what writes down this pipe is now also whatever is watching the run,
-        // from a wave's threads. `attend` holds its own lock over it.
+        // The handle, not the guard: a `StdoutLock` is not `Send` and a wave watches
+        // from several threads.
         std::thread::scope(|scope| {
             if let Some(every) = every {
                 let (shared, stop) = (&shared, &stop);
                 scope.spawn(move || reporting(shared, every, stop));
             }
             let said = attend(&shared, io::stdin().lock(), io::stdout());
-            // A pipe ends when the client goes, and the scope will not return
-            // while the clock is still ticking in it.
+            // A pipe ends when the client goes; the scope waits for the clock.
             stop.store(true, Ordering::Relaxed);
             said
         })
     }
 
-    /// Stands on `addr` and serves whoever connects. It does not return: it
-    /// stops by being shut down, and a client that cuts out does not stop it.
+    /// Stands on `addr` and serves whoever connects. It does not return.
     pub fn listen(self, addr: impl ToSocketAddrs) -> io::Result<()> {
         self.listen_at(addr, |_| {})
     }
 
-    /// The same, reporting which address it ended up open on, so port `0` can
-    /// be asked for.
+    /// The same, saying which address it opened on, so port `0` can be asked for.
     pub fn listen_at(
         self,
         addr: impl ToSocketAddrs,
@@ -201,27 +141,21 @@ impl<'a> Serving<'a> {
                     }
                 }));
             }
-            // The listener only ends if it broke, and the scope will not
-            // return while the reporting thread is still in it.
+            // The listener only ends if it broke; the scope waits for the clock.
             stop.store(true, Ordering::Relaxed);
         });
         Ok(())
     }
 }
 
-/// What every session on this worker has in common. One per [`Serving`], lent
-/// to each session, so the catalog that arrives serves the next client too.
+/// What every session shares, so an arriving catalog serves the next client too.
 struct Shared<'a> {
     source: Source<'a>,
     store: Option<&'a dyn Store>,
     keeper: Option<&'a dyn Keeper>,
     codec: Option<&'a dyn Codec>,
     loaded: Mutex<Loaded<'a>>,
-    /// When this **process** came up, and how much it has run in total.
-    ///
-    /// Here and not on a `Session`, which is one client's conversation: an
-    /// uptime that restarted whenever somebody reconnected would be a figure of
-    /// connections dressed as a figure of machines.
+    /// When this process came up — not this session, or it would time reconnections.
     since: Instant,
     served: AtomicU64,
 }
@@ -248,8 +182,7 @@ impl<'a> Shared<'a> {
         Machine::here(self.since.elapsed(), self.served.load(Ordering::Relaxed))
     }
 
-    /// What is inside, even if another session broke: a poisoned `Mutex` holds
-    /// a catalog, not a half-finished invariant.
+    /// What is inside, even poisoned: it holds a catalog, not half an invariant.
     fn held(&self) -> MutexGuard<'_, Loaded<'a>> {
         match self.loaded.lock() {
             Ok(inside) => inside,
@@ -258,15 +191,12 @@ impl<'a> Shared<'a> {
     }
 }
 
-/// What one client's conversation remembers between messages. Per session, so a
-/// client that cuts out leaves nothing behind.
+/// What one conversation remembers, so a client that cuts out leaves nothing.
 #[derive(Default)]
 struct Session {
-    /// What was asked for, between the `Send` and the `Provision`, which
-    /// arrives without its name.
+    /// What was asked for, since the `Provision` arrives without its name.
     awaiting: Option<(String, String)>,
-    /// The artifact this client greeted with, if it brought one. What it gets
-    /// checked against is [`Shared::loaded`], on every job.
+    /// The artifact this client greeted with, checked against `loaded` on every job.
     mine: Option<String>,
 }
 
@@ -299,25 +229,15 @@ impl Loaded<'_> {
     }
 }
 
-/// A watcher that puts what it saw back down the same connection.
-///
-/// The far half of the live view, and it decides nothing: a fact goes out
-/// exactly as the engine here emitted it, and the client is the one that says
-/// it came from this host — because the name of this host is the graph's, and a
-/// worker does not know it.
-///
-/// Behind a `Mutex` because a [`Wave`](somatize_core::Plan::Wave) emits from
-/// several threads at once, and half a frame interleaved with half of another
-/// is a connection that cannot be resynchronised.
+/// Puts what it saw back down the same connection, attributing nothing. Behind a
+/// `Mutex`: a wave emits from several threads and half a frame cannot resync.
 struct Relaying<'a, W: Write + Send> {
     to: &'a Mutex<W>,
 }
 
 impl<W: Write + Send> Watcher for Relaying<'_, W> {
     fn saw(&self, fact: &Fact) {
-        // Nothing here can be reported and nothing here should stop the run: a
-        // fact that cannot be written means the connection is gone, and the
-        // answer about to be sent down it will say so properly.
+        // A fact that cannot be written means the connection is gone anyway.
         let Ok(encoded) = Answer::Saw(fact.clone()).to_bytes() else {
             return;
         };
@@ -327,16 +247,8 @@ impl<W: Write + Send> Watcher for Relaying<'_, W> {
     }
 }
 
-/// Writes a reading of this machine to the store on a clock, until told to stop.
-///
-/// The idle half. There is no name for a machine here — `w1` is the client's
-/// word and there is no client — so it files under what the machine calls
-/// itself, and whoever reads joins the two by seeing the same `id` on a reading
-/// that **did** come down a wire.
-///
-/// One name, rewritten. The store stamps every write, so a reading that has not
-/// moved is a machine that has stopped, and finding that out is a scan with no
-/// fetches.
+/// Writes a reading to the store on a clock, under what the machine calls itself
+/// since `w1` is the client's word. One name, rewritten, so reading is a scan.
 fn reporting(shared: &Shared<'_>, every: Duration, stop: &AtomicBool) {
     let Some(store) = shared.store else {
         return;
@@ -346,12 +258,9 @@ fn reporting(shared: &Shared<'_>, every: Duration, stop: &AtomicBool) {
         let said = reading.said();
         let (kind, mut meta) = said.flattened();
         meta.insert(0, ("fact".into(), kind.to_string()));
-        // The whole of it is in the record and the blob has nothing to add,
-        // which is what the price list is for: this costs a scan to read and
-        // never a fetch.
+        // All of it in the record, so reading costs a scan and never a fetch.
         if let Ok(digest) = store.put(&[]) {
-            // A store that will not take it is not something to stop serving
-            // over, and there is nobody to tell: a worker's job is the work.
+            // Nobody to tell, and a worker's job is the work.
             let _ = store.bind(&machine::filed(&reading.id), &digest, meta);
         }
         // Slept in slices so shutting down does not wait out the interval.
@@ -367,8 +276,7 @@ fn reporting(shared: &Shared<'_>, every: Duration, stop: &AtomicBool) {
 /// The loop, with both ends as arguments so it is testable without a process.
 fn attend(shared: &Shared<'_>, mut input: impl Read, output: impl Write + Send) -> io::Result<()> {
     let mut session = Session::default();
-    // Shared with whatever is watching the run, which writes down the same
-    // socket while the answer is still being worked out.
+    // Shared with the watcher, which writes down this socket meanwhile.
     let output = Mutex::new(output);
 
     while let Some(payload) = frame::recv(&mut input)? {
@@ -377,8 +285,7 @@ fn attend(shared: &Shared<'_>, mut input: impl Read, output: impl Write + Send) 
             Ok(request) => reply(shared, &mut session, request, &output),
         };
         let encoded = answer.to_bytes().unwrap_or_else(|e| {
-            // If not even the answer can be encoded, that fact is the answer:
-            // staying quiet would leave the other side waiting forever.
+            // Staying quiet would leave the other side waiting forever.
             Answer::Failed(e.to_string())
                 .to_bytes()
                 .expect("text can always be written")
@@ -414,8 +321,7 @@ fn reply<W: Write + Send>(
                     return Answer::Refused(e.to_string());
                 }
                 session.mine = Some(label.id.clone());
-                // The `have`/`want`. Already open with this artifact, or in the
-                // store, means not a byte crosses.
+                // `have`/`want`: already open or in the store means no bytes cross.
                 if matches!(&*shared.held(), Loaded::Sent { id, .. } if *id == label.id) {
                     return Answer::Ready;
                 }
@@ -444,9 +350,7 @@ fn reply<W: Write + Send>(
             };
             match provision.provide(&kind, &bytes) {
                 Ok(provisioned) => {
-                    // Kept for the next worker to be stood up, and for this one
-                    // if it is restarted. A failure to keep it is not a failure
-                    // to work: it will just be sent again.
+                    // For the next worker; failing to keep it only costs a resend.
                     if let Some(Err(e)) = shared.store.map(|store| keep(store, &kind, &id, &bytes))
                     {
                         eprintln!("the artifact could not be kept: {e}");
@@ -467,23 +371,16 @@ fn reply<W: Write + Send>(
             keys,
             mut slice,
         } => {
-            // What this machine looks like, said **before** the work rather
-            // than after: a reading taken once the slice is over is a reading
-            // of a machine that has just stopped, and the question is what it
-            // was like while it was asked.
+            // Before the work: after it, the reading is of a machine that stopped.
             shared.served.fetch_add(1, Ordering::Relaxed);
             Relaying { to: output }.saw(&shared.reading().said());
 
-            // The lock is released before executing — a `Catalog` clones by
-            // `Arc` — or every client would serialize against the run.
+            // Released before executing, or every client serializes against the run.
             let ready = {
                 let loaded = shared.held();
                 match (&session.mine, &*loaded) {
-                    // A worker holds **one** catalog. If somebody else
-                    // provisioned it with another artifact after this client
-                    // greeted, executing now would run their implementations —
-                    // and an id that exists in both would do it in silence.
-                    // Checked here because this is where it can go wrong.
+                    // One catalog per worker: provisioned since the greeting, this would
+                    // silently run somebody else's implementations.
                     (Some(mine), Loaded::Sent { id, .. }) if mine != id => {
                         return Answer::Failed(format!(
                             "this worker was provisioned with `{id}` after you greeted \
@@ -499,12 +396,10 @@ fn reply<W: Write + Send>(
                     "this worker has no catalog yet: work arrived before the greeting".into(),
                 );
             };
-            // The one thing a slice cannot bring is what runs its nodes, which
-            // is what this worker has. Joined by id, here.
+            // A slice cannot bring what runs its nodes. Joined by id, here.
             let missing = catalog.implementing(&mut slice);
             if let Some(first) = missing.first() {
-                // The same word the core uses for the same condition — see
-                // `CompileError::NoImplementation`. One failure, one vocabulary.
+                // The core's word for the same condition: one failure, one vocabulary.
                 return Answer::Failed(format!(
                     "node `{first}` has no registered implementation on this worker{}",
                     match missing.len() {
@@ -513,22 +408,16 @@ fn reply<W: Write + Send>(
                     }
                 ));
             }
-            // What is remembered arrived with the work and is fed in whether or
-            // not there is anywhere to keep things here: it is the graph's, and a
-            // slice that carries on to a third host has to take it along.
+            // Fed in with or without a keeper here: a third host needs it too.
             let relaying = Relaying { to: output };
             let mut executor = Executor::new(&slice)
-                // The engine here is told exactly what the engine at home is
-                // told, and knows no more about where it ends up. That it ends
-                // up on a socket is this file's secret.
+                // Told what the engine at home is told; the socket is this file's secret.
                 .watching(&relaying);
             if let Some(keeper) = shared.keeper {
                 executor = executor.keeping(keeper);
             }
-            // Alive again before anything reads it, and not at the boundary
-            // where a node is handed its argument: a value that only passes
-            // through here is never handed to anybody, and the two ends have to
-            // be the same one.
+            // Before anything reads it, not where a node is handed it: a value that
+            // only passes through is never handed to anybody.
             let (input, known) = match shared.codec {
                 None => (input, known),
                 Some(codec) => match (codec.unpacked(&input), unpacked_all(codec, &known)) {
@@ -545,17 +434,8 @@ fn reply<W: Write + Send>(
     }
 }
 
-/// The answer to a slice that ran: written down, and with whatever stays here
-/// left out of it.
-///
-/// **Packing goes first.** `travelling` drops what does not travel, and a tensor
-/// with a codec does travel — asking before writing it down would leave behind
-/// exactly what this exists to carry.
-///
-/// The two halves are not treated alike: `produced` is what the steps here read,
-/// so one that cannot be written down **stays here** and is named by
-/// `RunError::Lost` if anybody reads it; `last` is the value of the slice itself
-/// and has a reader over there by definition.
+/// The answer to a slice that ran, with whatever stays here left out. Packing
+/// goes first, or a tensor with a codec is dropped as untravellable.
 fn answering(codec: Option<&dyn Codec>, outcome: Outcome) -> Answer {
     let Some(codec) = codec else {
         return Answer::Done(outcome.travelling());
@@ -582,11 +462,7 @@ fn answering(codec: Option<&dyn Codec>, outcome: Outcome) -> Answer {
     )
 }
 
-/// What the store has for this artifact, opened. `None` if it does not have it.
-///
-/// A store that cannot be reached is **not** a refusal: it is one trip more, so
-/// it is noted and we ask the client. What does refuse is an artifact that is
-/// there and cannot be opened, which is the same failure as one arriving broken.
+/// What the store has for this artifact. Unreachable is a miss; unopenable fails.
 fn kept(
     store: Option<&dyn Store>,
     provision: &dyn Provision,
@@ -601,8 +477,7 @@ fn kept(
         Ok(None) => return Ok(None),
         Ok(Some(bound)) => match store.get(&bound.digest) {
             Ok(Some(bytes)) => bytes,
-            // Bound to bytes that are not there: the record is right and the
-            // blob is missing, so it is the client's turn again.
+            // The record is right and the blob is missing: the client's turn again.
             Ok(None) => return Ok(None),
             Err(e) => {
                 eprintln!("the store could not be read: {e}");
@@ -626,12 +501,8 @@ fn keep(store: &dyn Store, kind: &str, id: &str, bytes: &[u8]) -> Result<(), Sto
     )
 }
 
-/// What an artifact is called in the store.
-///
-/// The kind is in the name because two artifacts of different kinds can
-/// honestly be given the same id by whoever produces them — the same catalog
-/// pickled and packed as a manifest — and opening one with the other's
-/// `Provision` is not a mistake worth allowing.
+/// What an artifact is called in the store. The kind is in it, since two kinds
+/// can honestly share an id.
 fn name_of(kind: &str, id: &str) -> String {
     format!("artifact:{kind}:{id}")
 }

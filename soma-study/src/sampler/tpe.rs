@@ -5,24 +5,18 @@ use super::{Random, Sampler};
 use crate::{Dimension, Goal, Point, Setting, Space};
 
 /// Tree-structured Parzen Estimator: model what the good trials did, model what
-/// the bad ones did, and propose where the first is likely and the second is not.
-///
-/// The one that looks at **what already happened**, which is also its one honest
-/// cost: it cannot derive trial 7 from the seed and the index alone, so a study
-/// spread over a folder gets a different search than one in a single process.
-/// That is what being guided means, not a bug to fix.
+/// the bad ones did, propose where the first is likely and the second is not.
+/// **The one that looks at what already happened**, which is also its cost.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tpe {
     /// Which way is better.
     pub goal: Goal,
-    /// Draw at random until this many trials have finished. Below two there is
-    /// nothing to split into good and bad, so two is the floor whatever is said.
+    /// Draw at random until this many finish. Two is the floor whatever is said:
+    /// below it there is nothing to split into good and bad.
     pub startup: usize,
-    /// How many places to consider before proposing one. More is a better
-    /// proposal and costs nothing but arithmetic — no trial is run for it.
+    /// How many places to weigh before proposing one; more costs only arithmetic.
     pub candidates: usize,
-    /// What share of the finished trials counts as good. `0.25` keeps the best
-    /// quarter as the thing to imitate.
+    /// What share of the finished trials counts as good.
     pub quantile: f64,
     /// The seed of the draws.
     pub seed: u64,
@@ -34,8 +28,7 @@ impl Tpe {
         if space.is_empty() {
             return None;
         }
-        // A trial that reported nothing comparable says nothing about where to
-        // look: it is dropped rather than counted as terrible.
+        // A trial that reported nothing comparable is dropped, not counted as terrible.
         let scored: Vec<(&Point, f64)> = seen
             .iter()
             .filter_map(|(point, at)| at.filter(|at| !at.is_nan()).map(|at| (point, at)))
@@ -45,12 +38,8 @@ impl Tpe {
         }
 
         let (good, mut bad) = self.split(&scored);
-        // In flight: somebody is trying it and nobody knows how it will do. It
-        // goes in the pile to keep away from — that is *constant liar* — but it
-        // **does not vote on how big the other pile is**. Counted, it would push
-        // the quantile up and promote a trial out of the bad pile; if that trial
-        // sat next to the one in flight, the warning would pull the search
-        // towards it. Measured: one proposal in two hundred became thirty-nine.
+        // In flight: it goes in the pile to keep away from — *constant liar* — but **does
+        // not vote on how big the other pile is**. Counted, it drags the quantile.
         bad.extend(
             seen.iter()
                 .filter(|(_, at)| at.is_none())
@@ -81,9 +70,8 @@ impl Tpe {
         best
     }
 
-    /// The finished trials in two piles: the ones worth imitating and the rest.
-    /// Both piles are non-empty — with everything good there is nothing to
-    /// prefer it to.
+    /// The finished trials in two non-empty piles: with everything good there is
+    /// nothing to prefer it to.
     fn split<'a>(&self, scored: &[(&'a Point, f64)]) -> (Vec<&'a Point>, Vec<&'a Point>) {
         let mut order: Vec<(&Point, f64)> = scored.to_vec();
         order.sort_by(|(_, one), (_, other)| match self.goal {
@@ -100,9 +88,8 @@ impl Tpe {
     }
 }
 
-/// Where on this knob's line each of those trials sat. A trial that has no value
-/// for it, or one of another kind — a point recorded against a space that has
-/// since changed — is simply not there.
+/// Where on this knob's line each of those sat; one with no value for it, or of
+/// another kind, is simply not there.
 fn placed(points: &[&Point], name: &str, dimension: &Dimension) -> Vec<f64> {
     points
         .iter()
@@ -111,12 +98,11 @@ fn placed(points: &[&Point], name: &str, dimension: &Dimension) -> Vec<f64> {
         .collect()
 }
 
-/// A value for this knob, and how much better the good pile likes it than the
-/// bad one. Summed over the knobs, that is what picks the candidate.
+/// A value for this knob and how much more the good pile likes it, which summed
+/// over the knobs is what picks the candidate.
 fn propose(dimension: &Dimension, good: &[f64], bad: &[f64], state: &mut u64) -> (Setting, f64) {
     if good.is_empty() {
-        // Nothing to imitate for this knob: draw it from the space and let the
-        // others decide the candidate.
+        // Nothing to imitate for this knob: draw from the space and let the others decide.
         let (from, to) = span(dimension);
         return (settle(dimension, from + unit(state) * (to - from)), 0.0);
     }
@@ -134,8 +120,8 @@ fn along(dimension: &Dimension, good: &[f64], bad: &[f64], state: &mut u64) -> (
     (settle(dimension, place), gain)
 }
 
-/// A knob that is a list of names: counts, with one imaginary observation of
-/// each so an option nobody tried is unlikely rather than impossible.
+/// A knob that is a list of names: counts, with one imaginary observation each so
+/// an untried option is unlikely rather than impossible.
 fn among(options: &[String], good: &[f64], bad: &[f64], state: &mut u64) -> (Setting, f64) {
     let tally = |seen: &[f64]| {
         let mut counts = vec![1.0; options.len()];
@@ -162,8 +148,7 @@ fn among(options: &[String], good: &[f64], bad: &[f64], state: &mut u64) -> (Set
     (Setting::Choice(options[which].clone()), gain)
 }
 
-/// One draw from the window the good pile makes: pick an observation and land
-/// near it, or fall back on the prior that keeps the whole range reachable.
+/// One draw from the good pile's window: near an observation, or from the prior.
 fn drawn_from(values: &[f64], from: f64, to: f64, state: &mut u64) -> f64 {
     let prior = 1.0 / (values.len() as f64 + 1.0);
     let place = if unit(state) < prior {
@@ -175,9 +160,8 @@ fn drawn_from(values: &[f64], from: f64, to: f64, state: &mut u64) -> f64 {
     place.clamp(from, to)
 }
 
-/// How likely that place is under the window those values make. The prior — a
-/// wide bell over the range, weighted as one extra observation — is what stops
-/// three trials declaring the rest of the space impossible.
+/// How likely that place is under those values. The prior — a wide bell weighted
+/// as one extra observation — stops three trials ruling out the whole space.
 fn density(values: &[f64], from: f64, to: f64, place: f64) -> f64 {
     if values.is_empty() {
         return bell_at(place, (from + to) / 2.0, (to - from) / 2.0);
@@ -192,9 +176,8 @@ fn density(values: &[f64], from: f64, to: f64, place: f64) -> f64 {
     how.max(f64::MIN_POSITIVE)
 }
 
-/// How wide each bell is: Scott's rule, floored so identical observations do not
-/// make a spike of zero width and ceilinged at the range so a single one does
-/// not flatten into nothing.
+/// How wide each bell is: Scott's rule, floored so identical observations are not
+/// a spike of zero width and capped at the range so one does not flatten out.
 fn width_of(values: &[f64], span: f64) -> f64 {
     let many = values.len() as f64;
     let mean = values.iter().sum::<f64>() / many;

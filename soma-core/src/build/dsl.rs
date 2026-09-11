@@ -6,29 +6,13 @@
 //! let graph = (Source >> (Left.on(Device::Cuda(0)) | Right) >> Join).checked()?;
 //! ```
 //!
-//! `>>` chains and `|` opens branches, the same syntax as the Python DSL, and a
-//! node stands in an expression **as itself**: there is no id to invent and no
-//! wrapper to open. What names it is its type, `snake_case`d, and two of a class
-//! get `encode` and `encode_2` the way Python's `free_id` has always done it.
-//! `.named()` is there for when the derived name is not what you meant.
-//!
-//! The macro is coherence's fault: `impl<L: Node, R: Node> Shr<R> for L` is
-//! `E0210`, since `L` is not local, while `impl<R: IntoGraph> Shr<R> for Add`
-//! is fine in the crate where `Add` lives. What cannot be written once
-//! generically is emitted once per type, where the type is local.
-//!
-//! A blanket `impl<N: Node> IntoGraph for N` would spare it, and cannot exist:
-//! [`Node`] requires this trait, so the blanket would be its own premise. That
-//! requirement is what makes a node nobody somatized fail where it is
-//! **declared**, naming itself and the fix, instead of as a missing operator on
-//! whichever side of a `>>` it happened to land.
+//! The macro is coherence's fault: `Shr` cannot be implemented for every `Node`
+//! from here (`E0210`), only for each type where that type lives.
 
 use crate::{Device, Draft, Graph, Host, Node};
 use std::ops::{BitOr, Shr};
 
-/// What can stand at either end of a `>>`. Every modifier is a provided method,
-/// so a bare node gets `.on()` and the rest without the macro emitting an
-/// inherent `impl` into somebody's type, where it could collide.
+/// What can stand at either end of a `>>`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has not been somatized, so it cannot go in a graph expression",
     label = "this node is not part of the DSL",
@@ -36,9 +20,7 @@ use std::ops::{BitOr, Shr};
     note = "a node from another crate has to be wrapped in a struct of your own first"
 )]
 pub trait IntoGraph {
-    /// This, as a graph of one node. `where Self: Sized` keeps it out of a
-    /// vtable, which is what lets [`Node`](crate::Node) require this trait
-    /// without `dyn Node` ceasing to exist.
+    /// This, as a graph of one node. `Sized` keeps it out of a vtable.
     fn into_graph(self) -> Graph<Draft>
     where
         Self: Sized;
@@ -87,9 +69,7 @@ pub trait IntoGraph {
     }
 }
 
-/// A graph goes into a bigger expression whatever state it is in, and comes out
-/// a draft: fusing can collide two asked-for names, so what was checked has to
-/// be checked again.
+/// Any state in, a draft out: fusing can collide two asked-for names.
 impl<S> IntoGraph for Graph<S> {
     fn into_graph(self) -> Graph<Draft> {
         self.drafted()
@@ -116,28 +96,20 @@ impl<S, R: IntoGraph> BitOr<R> for Graph<S> {
 
 /// One node, by hand, when you have an id to give it and no expression to write.
 pub fn node<N: Node + 'static>(id: impl Into<crate::NodeId>, implementation: N) -> Graph {
-    // Through `into_graph` and not `Graph::of`: giving a node a name of your own
-    // must not cost it what it was built with.
+    // Not `Graph::of`: naming a node must not cost it its declaration.
     implementation.into_graph().named(id)
 }
 
-/// Lets these types stand in a graph expression. Write it once beside their
-/// `impl Node`: it emits, in your crate where your types are local, the three
-/// impls the orphan rule will not let the core write generically.
+/// Lets these types stand in a graph expression. Write it beside their `impl Node`.
 #[macro_export]
 macro_rules! somatize {
     () => {};
 
-    // With its fields: they go into the key, because `Embed(512)` and
-    // `Embed(64)` are one class and two answers. Naming them is the point —
-    // reading them all would put a node's counter in a key, which is the bug
-    // CU27 paid for. What cannot be written down steadily has no `Declare` and
-    // does not compile.
+    // Named and not read: reading every field is what put a counter in a key.
     ($t:ident { $($f:ident),* $(,)? } $($rest:tt)*) => {
         impl $crate::IntoGraph for $t {
             fn into_graph(self) -> $crate::Graph {
-                // Annotated: with no fields at all the list is empty, and an
-                // empty one has nothing to infer from.
+                // Annotated: with no fields the list is empty and infers nothing.
                 let declared: ::std::vec::Vec<::std::string::String> =
                     ::std::vec![$($crate::wrote(stringify!($f), &self.$f)),*];
                 $crate::Graph::declaring(
@@ -150,11 +122,10 @@ macro_rules! somatize {
         $crate::somatize!(@more $($rest)*);
     };
 
-    // A tuple struct says its fields by position: `Add(0)` is `self.0`.
+    // By position: `Add(0)` is `self.0`.
     ($t:ident ( $($f:tt),* $(,)? ) $($rest:tt)*) => {
         impl $crate::IntoGraph for $t {
             fn into_graph(self) -> $crate::Graph {
-                // Positional, so the position is the name already.
                 let declared: ::std::vec::Vec<::std::string::String> =
                     ::std::vec![$($crate::Declare::declared(&self.$f)),*];
                 $crate::Graph::declaring(
@@ -167,9 +138,7 @@ macro_rules! somatize {
         $crate::somatize!(@more $($rest)*);
     };
 
-    // Without: nothing goes into the key beyond the class. Right for a node
-    // with no parameters, and `Softmax {}` says so on purpose where this only
-    // fails to say it.
+    // Nothing in the key beyond the class, which `Softmax {}` states instead.
     ($t:ident $($rest:tt)*) => {
         impl $crate::IntoGraph for $t {
             fn into_graph(self) -> $crate::Graph { $crate::Graph::of(self) }

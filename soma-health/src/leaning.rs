@@ -1,20 +1,6 @@
-//! What a model is **leaning on** — not the same question as whether it is
-//! healthy. A network can pass every check in [`verdict`](crate::verdict) and be
-//! learning the wrong thing.
-//!
-//! It comes from a real project: symptom channels for detecting a mental-health
-//! condition, months spent on the architecture, and the predictive signal was in
-//! the **self-disclosure** and not in the presence of symptoms. No amount of
-//! looking at gradients was ever going to say so. What says so is cheap: take
-//! one input away and score it again.
-//!
-//! A contribution is the score with an input **shuffled** minus the score with
-//! it intact, as a share of what all of them are worth. Shuffled and not zeroed,
-//! because a zero is a value — often an unusually informative one.
-//!
-//! It is a **ranking** and not an attribution. Two inputs carrying the same
-//! signal both look unimportant, because removing either leaves the other, and
-//! that is a true thing about the data rather than a flaw in the method.
+//! What a model is **leaning on**: a network can pass every check in
+//! [`verdict`](crate::verdict) and be learning the wrong thing. The score with an
+//! input **shuffled** minus the score intact — a zero is a value, so not zeroed.
 
 use crate::{Flag, Thresholds};
 
@@ -23,21 +9,15 @@ use crate::{Flag, Thresholds};
 pub struct Contribution {
     /// What it is called — the key of the input, or the node that reads it.
     pub name: String,
-    /// How much worse the score gets without it, as a share of the total drop
-    /// across every input. Between `0.0` and `1.0` when the drops are positive;
-    /// a **negative** one is real and means the model does better without that
-    /// input, which is worth seeing rather than clamping away.
+    /// Its share of the total drop. **Negative is real** — the model does better
+    /// without it — and is left unclamped so somebody sees it.
     pub share: f64,
     /// And the raw difference, in whatever the score was measured in.
     pub drop: f64,
 }
 
-/// What is wrong with what a model is leaning on. Empty is not a clean bill:
-/// with one input there is nothing to compare.
-///
-/// The two findings are opposite ends of one worry. An input that costs nothing
-/// to remove is one the model is not using; an input that carries everything is
-/// a model with one leg.
+/// What is wrong with what a model leans on, the two findings being opposite
+/// ends of one worry. Empty is not a clean bill: one input has nothing to compare.
 pub fn leaning(shares: &[Contribution], thresholds: &Thresholds) -> Vec<Flag> {
     if shares.len() < 2 {
         return Vec::new();
@@ -59,10 +39,8 @@ pub fn leaning(shares: &[Contribution], thresholds: &Thresholds) -> Vec<Flag> {
     flags
 }
 
-/// Turns raw drops into shares, which is the only arithmetic here. Divided by
-/// the **total** and not the largest, so they add up to one. When nothing
-/// matters, every share is zero rather than a division by nothing, and
-/// `IGNORED_INPUT` fires on all of them — which is right.
+/// Raw drops as shares of the **total**, so they add to one. When nothing
+/// matters every share is zero, and `IGNORED_INPUT` fires on all of them.
 pub fn shares(drops: &[(String, f64)]) -> Vec<Contribution> {
     let total: f64 = drops.iter().map(|(_, drop)| drop.max(0.0)).sum();
     drops

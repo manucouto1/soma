@@ -10,8 +10,7 @@ struct Embed {
 
 struct Softmax;
 
-/// A node that counts, which is the shape CU27 paid for: `calls` moves while
-/// the graph runs and has no business in a key.
+/// Counts: `calls` moves while the graph runs and has no business in a key.
 struct Counting {
     factor: f64,
     calls: std::sync::atomic::AtomicU32,
@@ -22,8 +21,7 @@ struct Tagged {
     seen: HashSet<String>,
 }
 
-/// Somatized without braces although its field is what tells one from another.
-/// The hole, given a name so it can be asserted on.
+/// Somatized without braces though its field is what tells one from another.
 struct Sloppy {
     dim: usize,
 }
@@ -77,8 +75,7 @@ fn the_fields_it_was_given_are_written_down() {
 
 #[test]
 fn two_of_a_class_built_differently_declare_differently() {
-    // The whole reason this exists: without it they share a key and the second
-    // is handed the first one's value, with no error and no warning.
+    // Without it they share a key and the second gets the first one's value.
     let graph = (Embed { dim: 512, heads: 8 } | Embed { dim: 64, heads: 2 })
         .checked()
         .unwrap();
@@ -90,8 +87,7 @@ fn two_of_a_class_built_differently_declare_differently() {
 
 #[test]
 fn empty_braces_say_there_is_nothing_to_declare() {
-    // Which is not the same as saying nothing: `somatize!(Softmax)` leaves no
-    // declaration at all, and this states that the class is the whole of it.
+    // Not the same as saying nothing: `somatize!(Softmax)` declares nothing.
     let graph = Softmax.into_graph().checked().unwrap();
     assert_eq!(declaration_of(&graph, "softmax"), "Softmax()");
 }
@@ -110,10 +106,7 @@ fn what_moves_while_the_graph_runs_is_left_out() {
 
 #[test]
 fn an_unordered_container_is_written_sorted() {
-    // Measured before it was designed: a `HashMap`'s `Debug` is its iteration
-    // order, which is seeded per process — eight runs gave eight texts. A key
-    // is computed on a client and again on a worker, so that is a cache that
-    // never hits.
+    // Measured: a `HashMap`'s `Debug` is iteration order — eight runs, eight texts.
     let one = Tagged {
         tags: HashMap::from([("b".into(), 2), ("a".into(), 1)]),
         seen: HashSet::from(["z".into(), "y".into()]),
@@ -138,9 +131,7 @@ fn an_unordered_container_is_written_sorted() {
 
 #[test]
 fn a_node_somatized_without_braces_declares_nothing() {
-    // The hole the macro cannot close: it is given a name and never sees the
-    // fields behind it, so two `Sloppy` of different sizes are one key. What
-    // catches it is `cacheable`, where a key is about to be built.
+    // The macro sees a name and never the fields, so two `Sloppy` are one key.
     let graph = Sloppy { dim: 512 }.into_graph().checked().unwrap();
     assert!(
         graph
@@ -153,8 +144,7 @@ fn a_node_somatized_without_braces_declares_nothing() {
 
 #[test]
 fn two_of_a_class_that_declares_nothing_are_indistinguishable() {
-    // The consequence, stated rather than implied: this is the failure CU27
-    // exists to prevent, and the macro alone cannot see it coming.
+    // The failure CU27 exists to prevent, which the macro cannot see coming.
     let graph = (Sloppy { dim: 512 } | Sloppy { dim: 64 })
         .checked()
         .unwrap();
@@ -164,9 +154,7 @@ fn two_of_a_class_that_declares_nothing_are_indistinguishable() {
 
 #[test]
 fn keeping_the_output_of_something_undeclared_is_refused() {
-    // Which is where the hole the macro cannot see gets closed: `cacheable`
-    // runs before the first node does, and it is the last place that can still
-    // tell somebody, rather than handing them the wrong value in silence.
+    // `cacheable` runs before the first node: the last place that can still tell.
     let broken = (Sloppy { dim: 512 }.frozen().cached()).checked().unwrap();
     assert_eq!(
         broken.cacheable(),
@@ -179,9 +167,7 @@ fn keeping_the_output_of_something_undeclared_is_refused() {
 
 #[test]
 fn declaring_nothing_on_purpose_is_enough_to_be_kept() {
-    // `Softmax {}` states that the class is the whole of it, which is a
-    // different thing from never saying — and for a node with no parameters it
-    // is the truth.
+    // `Softmax {}` states the class is the whole of it, unlike never saying.
     let fine = Softmax.frozen().cached().checked().unwrap();
     assert_eq!(fine.cacheable(), Ok(()));
 }

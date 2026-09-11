@@ -26,8 +26,7 @@ def test_k_folds_are_a_partition_of_the_samples():
 
 
 def test_it_yields_what_a_loop_written_against_sklearn_already_expects():
-    # The pair is `(train, test)` and in that order, so moving a study over is
-    # changing the import and nothing else.
+    # `(train, test)` in that order, so moving a study over is one import.
     for train, test in Partition.kfold(4, shuffle=0).folds(12):
         assert len(test) == 3
         assert len(train) == 9
@@ -76,8 +75,7 @@ def test_time_series_never_trains_on_its_own_future():
 
 
 def test_a_gap_drops_what_sits_between_the_two_sides():
-    # Purged and embargoed cross-validation, which is a parameter here and not
-    # a scheme of its own.
+    # Purged and embargoed cross-validation, as a parameter and not a scheme.
     folds = Partition.time_series(2, gap=2).folds(9)
 
     assert folds[0] == ([0], [3, 4, 5])
@@ -115,9 +113,7 @@ def test_one_key_per_sample_or_it_says_which_one_is_short():
 
 
 def test_keys_that_are_there_and_are_not_needed_change_nothing():
-    # What is missing fails, what is spare is ignored: it is what lets the same
-    # data be cut two ways to compare them, and what makes stratifying by
-    # accident impossible — the scheme asks for it, never the presence of `y`.
+    # Missing fails and spare is ignored: the scheme asks, never the presence.
     bare = Partition.kfold(3, shuffle=4).folds(6)
     laden = Partition.kfold(3, shuffle=4).folds(6, classes=[0, 1] * 3, groups=[1, 1, 2, 2, 3, 3])
 
@@ -125,8 +121,7 @@ def test_keys_that_are_there_and_are_not_needed_change_nothing():
 
 
 def test_a_cut_writes_itself_down_so_a_key_can_be_made_of_it():
-    # The reason it is an enum and not a class you subclass: without a name,
-    # fold 3 of one cut and fold 3 of another are the same cache entry.
+    # An enum because without a name, fold 3 of two cuts is one cache entry.
     assert str(Partition.kfold(5)) == "kfold:5"
     assert str(Partition.kfold(5, shuffle=7)) == "kfold:5:shuffled:7"
     assert str(Partition.time_series(5, gap=2)) == "timeseries:5:gap:2"

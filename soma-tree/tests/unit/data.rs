@@ -1,10 +1,7 @@
 //! Whose each value in the store is, and what is said about what is nobody's.
 //!
-//! The records are written **by hand and with soma's names**, for the same
-//! reason as in `trials`: what has to be defended is that this reader
-//! understands what is on somebody's disk, and calling the other library's
-//! writer would have the two agree on any format at all, including one nobody
-//! has stored.
+//! The records are written by hand with soma's names: calling the other library's
+//! writer would have the two agree on any format at all.
 
 use somatize_core::Key;
 use somatize_store::{Local, Store, name_of};
@@ -63,8 +60,7 @@ fn taken(names: &[(&str, &str)], fingerprints: &[(&str, &str)]) -> Snapshot {
 
 #[test]
 fn a_value_belongs_to_the_version_that_will_ask_for_it() {
-    // The strongest thing that can be said: not that something like it made
-    // this, but that it is the value this version would ask for.
+    // Not that something like it made this, but that it is the value this version asks for.
     let (_at, kept) = somewhere();
     kept_value(&kept, "sha256:one", "embed", "a1b2c3d4", "9f2c1a");
     let known = HashMap::from([("c1", taken(&[("embed", "sha256:one")], &[]))]);
@@ -77,9 +73,8 @@ fn a_value_belongs_to_the_version_that_will_ask_for_it() {
 
 #[test]
 fn and_also_to_the_one_that_only_shares_its_code() {
-    // The one that survives what the other does not. A key is computed against
-    // the probing environment, so probing a three-month-old commit today gives
-    // other keys; the fingerprint was written by whoever ran, and is still there.
+    // A key is computed against the probing environment, so an old commit gives other
+    // keys; the fingerprint was written by whoever ran, and is still there.
     let (_at, kept) = somewhere();
     kept_value(&kept, "sha256:one", "embed", "a1b2c3d4", "9f2c1a");
     let known = HashMap::from([(
@@ -109,9 +104,8 @@ fn where_both_hold_the_key_wins() {
 
 #[test]
 fn one_value_can_belong_to_several_versions_at_once() {
-    // And not a tie to be broken: four commits in a row that do not touch
-    // `embed` share its answer, which is exactly what a cache is for. Picking
-    // one would be inventing an answer.
+    // Four commits sharing `embed`'s answer is what a cache is for; picking one
+    // would be inventing an answer.
     let (_at, kept) = somewhere();
     kept_value(&kept, "sha256:one", "embed", "a1b2c3d4", "9f2c1a");
     let known = HashMap::from([
@@ -126,9 +120,8 @@ fn one_value_can_belong_to_several_versions_at_once() {
 
 #[test]
 fn what_belongs_to_no_version_comes_out_anyway_saying_what_is_known() {
-    // The case this exists not to keep quiet about. A mute hash stays in the
-    // store for ever; one saying which node and which code made it is still a
-    // true sentence even when it matches nothing that was looked at.
+    // A mute hash stays for ever; one naming node and code is still true even when
+    // it matches nothing that was looked at.
     let (_at, kept) = somewhere();
     kept_value(
         &kept,
@@ -152,11 +145,8 @@ fn what_belongs_to_no_version_comes_out_anyway_saying_what_is_known() {
 
 #[test]
 fn the_bookkeeping_of_whoever_looks_is_nobodys_data() {
-    // Three writers share this store and only one leaves intermediates. The
-    // journal, the probe cache and a reading of an environment are what
-    // **explains** the attribution, not something to attribute — counting them
-    // would show somebody their own notebook as if it were an intermediate
-    // that might be spare.
+    // The journal, the probe cache and an environment reading explain the attribution
+    // rather than being attributable: counting them shows somebody their own notebook.
     let (_at, kept) = somewhere();
     let digest = kept.put(b"whatever").expect("the blob");
     for name in [
@@ -181,10 +171,8 @@ fn the_bookkeeping_of_whoever_looks_is_nobodys_data() {
 
 #[test]
 fn a_probe_from_before_this_existed_reads_the_same() {
-    // A snapshot kept before the model published these fields is still a good
-    // answer to everything else. Falling over for reading something nobody
-    // asked it for back then would throw away an investigation's record for a
-    // function added afterwards.
+    // An older snapshot still answers everything else; falling over for a field added
+    // afterwards throws away an investigation's record.
     let (_at, kept) = somewhere();
     kept_value(&kept, "sha256:one", "embed", "a1b2c3d4", "9f2c1a");
     let mut old = taken(&[], &[]);

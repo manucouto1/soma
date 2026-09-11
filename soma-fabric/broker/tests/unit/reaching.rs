@@ -1,12 +1,7 @@
 //! One host, reached through a broker, standing in the engine's hole.
 //!
-//! Two kinds of test here and both are needed. The **accounting** ones use a
-//! desk that writes down what it was asked, and pin the rules that have no
-//! visible effect until something goes wrong: that a session is greeted once
-//! across four hosts, that a rendezvous nobody took is not released. The
-//! **end-to-end** one stands up a real worker on a thread of this process and
-//! carries a real slice to it, because everything else in this file would pass
-//! just as happily if the wire were never opened at all.
+//! The accounting tests pin rules with no visible effect until something goes
+//! wrong; the end-to-end one opens a real wire, which none of the others would.
 
 use somatize_core::{
     Ctx, Executor, Host as CoreHost, Node, NodeError, NodeId, Plan, Transport, Value, compile,
@@ -35,8 +30,7 @@ impl Node for Add {
     }
 }
 
-/// A broker that writes down what it was asked before answering it. The only
-/// way to see rules whose whole point is that nothing happens.
+/// A broker that writes down what it was asked: the only way to see nothing happen.
 fn noting(listing: Vec<(Host, Path)>) -> (Arc<Session>, Arc<Mutex<Vec<Ask>>>) {
     let heard = Arc::new(Mutex::new(Vec::new()));
     let noted = Arc::clone(&heard);
@@ -83,8 +77,7 @@ fn run_through(host: &str, transport: &dyn Transport, input: f64) -> Result<Valu
 
 #[test]
 fn building_a_handle_asks_the_broker_nothing() {
-    // A graph names hosts a run may never reach: a branch not taken is a worker
-    // not needed. So nothing is asked until something is dispatched.
+    // A branch not taken is a worker not needed, so nothing is asked until dispatch.
     let (session, heard) = noting(vec![(Host::new("w1"), nowhere())]);
     let _reaching = Reaching::new(Arc::clone(&session), Host::new("w1"));
 
@@ -97,8 +90,7 @@ fn building_a_handle_asks_the_broker_nothing() {
 
 #[test]
 fn an_unreachable_host_fails_when_it_is_needed_and_not_when_it_is_named() {
-    // The behaviour change this buys, and it is deliberate: before a broker,
-    // `Worker::at("bad:7000")` failed in the constructor.
+    // Deliberate: before a broker, `Worker::at("bad:7000")` failed in the constructor.
     let (session, _heard) = noting(vec![]);
     let reaching = Reaching::new(Arc::clone(&session), Host::new("w1"));
 
@@ -118,8 +110,7 @@ fn a_host_whose_address_nobody_is_on_names_the_host_and_the_address() {
 
 #[test]
 fn four_hosts_share_one_greeting() {
-    // A greeting belongs to the conversation, not to a host. Four of them would
-    // be asking the same question four times.
+    // A greeting belongs to the conversation: four would ask the same thing four times.
     let listing: Vec<(Host, Path)> = ["w1", "w2", "w3", "w4"]
         .iter()
         .map(|name| (Host::new(*name), nowhere()))
@@ -128,8 +119,7 @@ fn four_hosts_share_one_greeting() {
 
     for name in ["w1", "w2", "w3", "w4"] {
         let reaching = Reaching::new(Arc::clone(&session), Host::new(name));
-        // Each fails to connect, which is fine: the greeting and the rendezvous
-        // have already happened by then.
+        // Failing to connect is fine: the greeting and rendezvous already happened.
         let _ = run_through(name, &reaching, 0.0);
     }
 
@@ -163,9 +153,7 @@ fn a_rendezvous_nobody_took_is_not_let_go_of() {
 
 #[test]
 fn the_paths_the_negotiation_has_not_arrived_for_are_refused_by_name() {
-    // They are in the message from the first version on purpose. Until the
-    // negotiation picks one, saying so beats failing further down as a
-    // connection that never happened.
+    // In the message from version one: saying so beats failing further down.
     for path in [
         Path::InProcess { slot: SlotId(0) },
         Path::Mount {
@@ -188,16 +176,13 @@ fn the_paths_the_negotiation_has_not_arrived_for_are_refused_by_name() {
 
 #[test]
 fn a_slice_reaches_a_real_worker_through_the_broker() {
-    // Everything above this line would pass if the wire were never opened.
-    // Here one is: a worker standing on a port of this machine, found through
-    // the broker, sent a slice, and its answer comes back.
+    // Here a wire really opens: a worker on a port, found through the broker.
     let (opened, address) = channel();
     std::thread::Builder::new()
         .name("a-worker".into())
         .spawn(move || {
             let mut catalog = Catalog::new();
-            // Adds five, where the client's `x` adds one. If the answer is 5,
-            // it ran over there.
+            // Adds five where the client's adds one: an answer of 5 ran over there.
             catalog.insert("x", Arc::new(Add(5.0)));
             let _ = Serving::own(&catalog).listen_at("127.0.0.1:0", |addr| {
                 let _ = opened.send(addr);
@@ -289,10 +274,7 @@ fn letting_the_handle_go_lets_the_rendezvous_go() {
     run_through("w1", &reaching, 0.0).unwrap();
     drop(reaching);
 
-    // `done` is sent and not waited for, so asking now would be racing the
-    // desk. One errand queue served by one thread means FIFO: any question that
-    // comes back is a `Done` that has already been through. A barrier, not a
-    // sleep.
+    // One errand queue, one thread: any answer means the `Done` is through. A barrier.
     let _ = session.find(&Host::new("a name nobody listed"));
 
     assert!(
@@ -308,8 +290,7 @@ fn letting_the_handle_go_lets_the_rendezvous_go() {
 
 #[test]
 fn needs_is_empty_and_travels_anyway() {
-    // The named hole: it goes on the wire from the first version so that the day
-    // it fills, `Reach` does not change shape.
+    // On the wire from version one so `Reach` does not change shape when it fills.
     let (session, heard) = noting(vec![(Host::new("w1"), nowhere())]);
     let reaching = Reaching::new(Arc::clone(&session), Host::new("w1"));
     let _ = run_through("w1", &reaching, 0.0);
@@ -345,9 +326,7 @@ fn a_worker_standing() -> String {
 
 #[test]
 fn two_hosts_at_one_address_share_one_wire() {
-    // The rule that matters most and shows least. A worker has *one* catalog,
-    // so a process named twice and provisioned twice keeps only the second
-    // half — and takes every activation over there with it.
+    // A worker has one catalog: named twice and provisioned twice, only the second lives.
     let addr = a_worker_standing();
     let at_it = Path::Direct {
         endpoint: Endpoint::Address(addr),
@@ -365,8 +344,7 @@ fn two_hosts_at_one_address_share_one_wire() {
         "two names for one place opened two wires, so one catalog would have \
          replaced the other"
     );
-    // Two rendezvous, because they are two names; one wire, because they are
-    // one place.
+    // Two rendezvous for two names, one wire because they are one place.
     assert_eq!(
         heard
             .lock()
@@ -380,12 +358,8 @@ fn two_hosts_at_one_address_share_one_wire() {
 
 #[test]
 fn two_hosts_with_the_same_command_are_two_processes() {
-    // The other half, and today's suite already requires it: two hosts built
-    // from the identical `argv` have to be two workers. A command is a thing to
-    // run, and running it twice gives two of them.
-    // `cat` stands there while its input is open and leaves when it closes,
-    // which is exactly what the wire's `Drop` does to a child. Anything that
-    // outlives its stdin makes this test wait for it.
+    // Two hosts from identical `argv` are two workers: a command is a thing to run.
+    // `cat` leaves when its stdin closes, which is what the wire's `Drop` does.
     let argv = vec!["cat".to_string()];
     let same = Path::Direct {
         endpoint: Endpoint::Command(argv),
@@ -406,8 +380,7 @@ fn two_hosts_with_the_same_command_are_two_processes() {
 
 #[test]
 fn a_host_is_asked_about_once_however_many_times_it_is_wanted() {
-    // Deciding what to pack resolves every host before the run; the run then
-    // resolves them again as it reaches them. That has to be one question.
+    // Packing resolves every host and the run resolves them again: one question.
     let (session, heard) = noting(vec![(Host::new("w1"), nowhere())]);
 
     let first = session.find(&Host::new("w1")).unwrap();

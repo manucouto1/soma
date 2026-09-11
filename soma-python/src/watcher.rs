@@ -1,16 +1,9 @@
-//! What happened, on its way to Python: a [`Recorder`] exposed so a training run
-//! can keep what happened, and an adapter that hands every fact to whatever
-//! Python callable was given — which is what lets a notebook draw a curve
-//! **while** it is being drawn.
+//! What happened, on its way to Python, so a notebook can draw a curve **while**
+//! it is being drawn.
 //!
-//! A fact reaches Python as a `dict` with a `fact` key naming it and its fields
-//! beside it, all text — **exactly what would be written down**, since it is
-//! [`Fact::flattened`] and nothing else. It goes the other way too:
-//! [`PyRecorder`] is callable with that same `dict`, which is how a loss gets
-//! into the record without the core learning what one is.
-//!
-//! `watching=[recorder, print]` builds one watcher holding two. The core
-//! provides a hole and does not manage tenants.
+//! A fact reaches Python as the `dict` it would be written down as, and goes back
+//! the same way — which is how a loss enters the record without the core learning
+//! what one is.
 
 use crate::store::PyStore;
 use pyo3::exceptions::PyValueError;
@@ -34,16 +27,10 @@ pub struct PyRecorder {
 
 #[pymethods]
 impl PyRecorder {
-    /// A recorder over this store. Without a `run` it makes a name up, and
-    /// [`run`](Self::run) says which.
-    ///
-    /// `summarising` names the kinds of fact that go **into the record** as
-    /// `<kind>.<field>` and not only into its blob, which makes reading them back
-    /// cost one scan instead of one fetch per `forward`::
+    /// A recorder over this store. `summarising` names the kinds that go into the
+    /// record itself, so reading them costs one scan instead of a fetch per forward::
     ///
     ///     Recorder(store, run="tuesday", summarising=["loss"])
-    ///
-    /// Said here rather than guessed there: `loss` is this side's word.
     #[new]
     #[pyo3(signature = (store, *, run = None, summarising = None))]
     fn new(store: &PyStore, run: Option<String>, summarising: Option<Vec<String>>) -> Self {
@@ -66,11 +53,8 @@ impl PyRecorder {
         self.inner.run()
     }
 
-    /// One fact from a vocabulary that is not the engine's.
-    ///
-    /// The same `dict` the engine's facts arrive as: a `fact` key naming it,
-    /// and text beside it. That is the whole of how level 2 meets level 1 —
-    /// **in the record**, and not in a type either of them shares.
+    /// One fact from another vocabulary, in the same `dict`: that is how level 2 meets
+    /// level 1 — in the record, not in a shared type.
     fn __call__(&self, fact: &Bound<'_, PyDict>) -> PyResult<()> {
         let kind = match fact.get_item("fact")? {
             Some(kind) => kind.extract::<String>()?,
@@ -86,8 +70,7 @@ impl PyRecorder {
             if name == "fact" {
                 continue;
             }
-            // Text to text, like everything else in a record: the vocabulary is
-            // the caller's, and what it is written as is not.
+            // Text to text: the vocabulary is the caller's, the writing is not.
             fields.push((name, what.str()?.extract::<String>()?));
         }
         self.inner.said(&kind, fields);
@@ -99,10 +82,7 @@ impl PyRecorder {
     }
 }
 
-/// The recorder as the engine sees it.
-///
-/// A wrapper and not the `Arc` itself, because both of them belong to other
-/// crates and a trait cannot be implemented for a foreign type from here.
+/// The recorder as the engine sees it. A wrapper, since both types are foreign.
 struct Recording(Arc<Recorder>);
 
 impl Watcher for Recording {
@@ -111,19 +91,16 @@ impl Watcher for Recording {
     }
 }
 
-/// Hands every fact to a Python callable, taking the GIL from whatever thread
-/// the engine is on — including a wave's, which is why the call is short and
-/// does nothing but build a `dict`.
+/// Hands every fact to a Python callable, taking the GIL from a wave's thread —
+/// which is why the call does nothing but build a `dict`.
 struct Calling(Py<PyAny>);
 
 impl Watcher for Calling {
     fn saw(&self, fact: &Fact) {
         Python::with_gil(|py| {
             if let Err(e) = self.0.call1(py, (as_dict(py, fact),)) {
-                // A watcher cannot fail by contract, and stopping a training run
-                // because a print raised would be the observability layer
-                // breaking the thing it observes. It is said once, loudly, where
-                // a worker's own complaints go.
+                // A watcher cannot fail: stopping a run because a print raised would be the
+                // observability breaking what it observes.
                 e.print(py);
             }
         });
@@ -152,12 +129,10 @@ fn as_dict<'py>(py: Python<'py>, fact: &Fact) -> Bound<'py, PyDict> {
     said
 }
 
-/// Whatever was passed as `watching=`, as something the engine can be told to
-/// use: a [`PyRecorder`], any callable, or a list of either.
+/// Whatever `watching=` was given: a recorder, a callable, or a list of either.
 pub fn watching(given: &Bound<'_, PyAny>) -> PyResult<Box<dyn Watcher>> {
     if let Ok(recorder) = given.downcast::<PyRecorder>() {
-        // The typed path, which costs no GIL per fact — and there are as many
-        // facts as there are nodes times steps.
+        // The typed path: no GIL per fact, and there are nodes times steps of them.
         return Ok(Box::new(Recording(recorder.get().inner.clone())));
     }
     if given.is_instance_of::<PyList>() || given.is_instance_of::<PyTuple>() {

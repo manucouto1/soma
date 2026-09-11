@@ -1,26 +1,16 @@
 //! What a `Store` promises, checked on every implementor there is.
 //!
-//! This file is the reason a second implementation is worth having: every
-//! assertion is written against `&dyn Store` and run against each — a directory
-//! always, a bucket when there is one to talk to. What a trait's contract
-//! actually **is** only becomes visible when something other than the first
-//! implementor has to keep it; until then "the contract" and "whatever `Local`
-//! does" are the same sentence and nobody can tell them apart.
+//! Every assertion is written against `&dyn Store`: a contract only becomes
+//! visible when something other than the first implementor has to keep it. It has
+//! no counterpart in `src/` because it covers the trait, not a file.
 //!
-//! It has no counterpart in `src/`, the same way `study`'s `invariants` has
-//! none: what it covers is the trait, not a file.
-//!
-//! The bucket half is opt-in, because it needs something to talk to:
+//! The bucket half is opt-in, and **not gated as a whole** — a contract that only
+//! runs with an optional feature on is a contract nobody checks:
 //!
 //! ```text
 //! docker compose -f store/tests/docker/compose.yaml up -d
 //! SOMA_S3=http://127.0.0.1:9000 cargo test -p somatize-store --features s3
 //! ```
-//!
-//! Without the feature, or without `SOMA_S3`, that half says so on `stderr` and
-//! the directory half runs exactly as before. **Not gated as a whole**: a
-//! contract that only runs when an optional feature is on is a contract nobody
-//! checks.
 
 use crate::tempdir::Dir;
 use somatize_store::{Digest, Local, Store, StoreError};
@@ -64,8 +54,7 @@ fn on_every_store(called: &str, contract: impl Fn(&dyn Store, &str)) {
     let _ = env::var("SOMA_S3");
 }
 
-/// Names of this run's own, so two runs over one bucket do not collide — a
-/// bucket, unlike a scratch directory, is not thrown away between them.
+/// Names of this run's own: a bucket, unlike a directory, is not thrown away.
 fn mine(called: &str, what: &str) -> String {
     format!("test/{}/{called}/{what}", std::process::id())
 }
@@ -212,11 +201,8 @@ fn a_scan_finds_what_was_bound_in_a_settled_order() {
             );
         }
 
-        // Only this test's own names, and that is the point rather than a
-        // convenience: a directory here is this test's alone, but a bucket is
-        // shared with everything else running, so between two scans somebody
-        // legitimately binds something. What has to be settled is the order of
-        // what *this* test wrote, not that the store stood still.
+        // A bucket is shared, so between two scans somebody legitimately binds something:
+        // what is settled is the order of what *this* test wrote, not that the store stood still.
         let ours = |scan: &[somatize_store::Bound]| -> Vec<String> {
             scan.iter()
                 .filter(|bound| names.contains(&bound.name))
@@ -235,8 +221,7 @@ fn a_scan_finds_what_was_bound_in_a_settled_order() {
 
 #[test]
 fn a_record_that_is_not_a_record_is_corrupt_and_not_missing() {
-    // The directory alone: putting rubbish where a record goes needs to reach
-    // behind the store, and only one of the two lets a test do that honestly.
+    // Only a directory lets a test reach behind the store honestly.
     let scratch = Dir::new();
     let store = Local::at(scratch.path()).expect("a directory store");
     let digest = store.put(b"fine").expect("a write");
@@ -257,9 +242,7 @@ fn a_record_that_is_not_a_record_is_corrupt_and_not_missing() {
     ));
 }
 
-/// An endpoint that says yes to everything, which is the failure this store
-/// exists to refuse. Answers `200` to every request; a handful of connections is
-/// plenty for two probes and a delete.
+/// An endpoint that says yes to everything, which is what this store refuses.
 #[cfg(feature = "s3")]
 fn always_yes() -> String {
     use std::io::{Read, Write};

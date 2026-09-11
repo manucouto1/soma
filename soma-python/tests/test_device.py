@@ -1,16 +1,9 @@
 """Where a node runs: `.on("cuda:0")`, `place()` and what reaches the `forward`.
 
-Two things worth being clear on before reading:
-
-**Placing is not executing.** The core does not know how to move anything to a
-GPU; what it does is carry the declaration all the way to the node's `ctx`. The
-one that obeys is the node, with `.to(ctx.device)`. What keeps disobeying from
-being free is the postcondition: if a placed node returns something that is
-somewhere else, that is a named error.
-
-**Placing changes nothing else.** Not the plan, not the order, not the result.
-That is why the device does not live in the `Plan`: the plan says when each node
-runs, not where.
+**Placing is not executing**: the core carries the declaration to the node's
+`ctx` and the node obeys with `.to(ctx.device)`. Disobeying is not free — a
+placed node returning something elsewhere is a named error. And placing changes
+nothing else: not the plan, not the order, not the result.
 """
 
 import pytest
@@ -66,9 +59,7 @@ def test_named_and_on_commute():
 
 
 def test_place_does_the_same_as_on():
-    # `.on()` needs the object inside an expression; `place()` only the id,
-    # which is all that is left when the graph was built by hand or when the
-    # placement is decided afterwards.
+    # `place()` needs only the id, which is all a graph built by hand has.
     dsl = Graph.somatize(Add(1).named("a").on("cuda:0"))
 
     by_hand = Graph()
@@ -80,8 +71,7 @@ def test_place_does_the_same_as_on():
 
 
 def test_placing_afterwards_in_a_loop():
-    # The case `.on()` cannot cover: the placement comes from what is on the
-    # machine, not from what was written in the expression.
+    # A placement that comes from the machine and not from the expression.
     g = Graph.somatize(Add(1).named("a") >> Add(2).named("b") >> Add(3).named("c"))
     for i, nid in enumerate(g.nodes()):
         g.place(nid, f"cuda:{i % 2}")
@@ -108,8 +98,7 @@ def test_replacing_overwrites_the_previous_one():
     ],
 )
 def test_a_name_that_names_no_place_fails_at_declaration(bad, warning):
-    # The reason `Device` is an enum: the typo is caught here, not inside torch
-    # halfway through a run.
+    # Why `Device` is an enum: a typo is caught here and not inside torch.
     with pytest.raises(ValueError, match=warning):
         Graph.somatize(Add(1).on(bad))
 
@@ -216,8 +205,7 @@ def test_obeying_passes_without_noise():
 
 
 def test_what_does_not_know_where_it_is_is_not_checked():
-    # A placed node that returns text cannot be checked from outside. Placing it
-    # did not make much sense anyway.
+    # A placed node returning text cannot be checked from outside.
     g = Graph.somatize(Identity().named("n").on("cuda:0"))
     assert g.forward("hello") == "hello"
 
@@ -232,11 +220,8 @@ nn = torch.nn
 
 
 class Layer(Node):
-    """The pattern: the parameters once, the input every time.
-
-    It is everything you have to write in order to obey a placement, and it goes
-    here by hand on purpose: until this same body repeats three times, there is
-    nothing to pull out into a base class.
+    """The pattern: the parameters once, the input every time. By hand on purpose —
+    until this body repeats three times there is nothing to pull out.
     """
 
     def __init__(self, in_, out):
@@ -256,8 +241,7 @@ class Layer(Node):
 
 
 def test_meta_tests_placement_without_hardware():
-    # `meta` is the reason the variant exists: it checks end to end that the
-    # placement arrives and is obeyed on any machine.
+    # `meta` checks end to end that a placement arrives and is obeyed anywhere.
     g = Graph.somatize(Layer(4, 3).named("layer").on("meta"))
     output = g.forward(Opaque(torch.zeros(2, 4)))
 
@@ -280,8 +264,7 @@ no_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA")
 
 @no_cuda
 def test_one_node_runs_on_the_gpu_and_the_next_on_the_cpu():
-    # With a single GPU on the machine this is what can really be tested:
-    # spreading across two GPUs stays declared but not executed here.
+    # With one GPU, spreading across two stays declared and not executed.
     g = Graph.somatize(Layer(4, 3).named("gpu").on("cuda:0") >> Layer(3, 2).named("cpu").on("cpu"))
     output = g.forward(Opaque(torch.zeros(2, 4)))
 
@@ -290,8 +273,7 @@ def test_one_node_runs_on_the_gpu_and_the_next_on_the_cpu():
 
 @no_cuda
 def test_the_backward_pass_crosses_the_device_hop():
-    # It is what makes the whole of CU10 cheap: `.to()` between devices is
-    # differentiable, so `Opaque` has not had to change a thing.
+    # `.to()` between devices is differentiable, so `Opaque` changed nothing.
     torch.manual_seed(0)
     on_gpu, on_cpu = Layer(4, 3), Layer(3, 2)
     g = Graph.somatize(on_gpu.named("gpu").on("cuda:0") >> on_cpu.named("cpu").on("cpu"))

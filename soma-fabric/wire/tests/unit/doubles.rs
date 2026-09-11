@@ -1,9 +1,7 @@
 //! The catalog on this side of the wire.
 //!
-//! It has to know **the same ids** as the worker's, which is why it is
-//! duplicated in `src/bin/test-worker.rs`: they are two processes, and both
-//! knowing who `a` is is exactly the contract. In a real system they would be
-//! two calls to the same factory function.
+//! It knows the same ids as the worker's, duplicated in `src/bin/test-worker.rs`:
+//! two processes both knowing who `a` is *is* the contract.
 
 use somatize_core::{Ctx, Node, NodeError, Value};
 use somatize_fabric_wire::Catalog;
@@ -58,8 +56,7 @@ impl Node for Opaque {
     }
 }
 
-/// Reads whatever it is handed and says whether it was something that only
-/// exists in the process it ran in: the second step of a stretch on one host.
+/// Says whether what it got only exists in this process.
 pub struct Reads;
 
 impl Node for Reads {
@@ -102,19 +99,14 @@ pub fn catalog() -> Catalog {
     catalog.insert("reads", Arc::new(Reads));
     catalog.insert("broken", Arc::new(Fail));
     catalog.insert("device", Arc::new(WhichDevice));
-    // These only run in the worker. They are here so `compile` finds them, and
-    // they fail if anyone executes them in this process — which is exactly what
-    // their tests have to rule out.
+    // Here so `compile` finds them; they fail if executed in this process.
     for id in ["meet_one", "meet_two", "ask", "unwritable", "slow"] {
         catalog.insert(id, Arc::new(Fail));
     }
     catalog
 }
 
-/// A directory of its own, removed when it goes out of scope.
-///
-/// Written here rather than taken as a dependency: it is eight lines, and a
-/// test crate that pulls in a library to make a folder has lost the plot.
+/// A directory of its own, removed on drop. Eight lines beats a dependency.
 pub struct Dir(std::path::PathBuf);
 
 impl Dir {
@@ -141,6 +133,5 @@ impl Drop for Dir {
     }
 }
 
-// Only `Add` says anything: the rest answer the same whatever you build them
-// with, because there is nothing to build them with.
+// Only `Add` declares: the rest have nothing to be built with.
 somatize_core::somatize!(Add(0), Mean, WhereIRan, Opaque, Reads, Fail, WhichDevice);

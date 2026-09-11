@@ -1,5 +1,4 @@
-//! The place where a node runs: how it is written and what gets rejected. The
-//! **shape** is validated here; the **existence** only torch knows.
+//! How a device is written and what is rejected. Shape here; existence is torch's.
 
 use somatize_core::{Device, DeviceError};
 
@@ -17,8 +16,7 @@ fn the_three_there_are_today() {
 
 #[test]
 fn it_is_written_the_way_torch_writes_it() {
-    // It genuinely matters: what reaches the node is handed to `.to()` as is,
-    // without translating along the way.
+    // What reaches the node goes to `.to()` as is, with no translation.
     assert_eq!(Device::Cpu.to_string(), "cpu");
     assert_eq!(Device::Cuda(1).to_string(), "cuda:1");
     assert_eq!(Device::Meta.to_string(), "meta");
@@ -33,16 +31,14 @@ fn the_round_trip_gives_the_same_thing() {
 
 #[test]
 fn a_typo_is_caught_at_declaration_and_not_halfway_through_a_run() {
-    // It is the reason this is an enum: a `Device(String)` validated by shape
-    // alone would accept `cude:0` and the failure would surface inside torch.
+    // Why it is an enum: a `Device(String)` would surface `cude:0` inside torch.
     assert_eq!(read("cude:0"), Err(DeviceError::Unknown("cude".into())));
     assert_eq!(read("gpu:0"), Err(DeviceError::Unknown("gpu".into())));
 }
 
 #[test]
 fn bare_cuda_is_not_a_placement() {
-    // In torch it means "the current GPU", which is thread state. To whoever is
-    // placing, that says nothing.
+    // In torch it means the current GPU, which is thread state, not a placement.
     assert_eq!(read("cuda"), Err(DeviceError::NeedsIndex("cuda".into())));
 }
 

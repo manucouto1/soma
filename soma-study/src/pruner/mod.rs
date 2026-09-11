@@ -1,18 +1,8 @@
 //! Whether a trial that is going badly is worth another epoch.
 //!
-//! Each scheme is a type of its own with its own `verdict`, and [`Pruner`] is the
-//! family for when the scheme arrives as data.
-//!
-//! | scheme | judged against | needs other trials |
-//! |---|---|---|
-//! | [`Percentile`] | **the others** at the same step | yes |
-//! | [`Threshold`] | **a constant** you already know is hopeless | no |
-//! | [`Patience`] | **itself**: it has stopped improving | no |
-//!
-//! `Median` is not a fourth: it is [`Percentile`] with `p = 50`. Successive
-//! halving and Hyperband are deliberately not here — they are not verdicts on a
-//! trial but a way of handing budget out across the whole population, which is
-//! the shape of the loop, and the loop belongs to whoever writes it.
+//! Each scheme is a type of its own with its own `verdict`, judged against the
+//! others ([`Percentile`]), a constant ([`Threshold`]) or itself ([`Patience`]);
+//! [`Pruner`] is the family for when the scheme arrives as data.
 //!
 //! A pruner does not stop anything. It answers, and **the loop stops calling**:
 //!
@@ -23,8 +13,8 @@
 //!         break
 //! ```
 //!
-//! So this adds **zero lines to level 2**. A trainer that had to be told to stop
-//! would be a callback crossing the boundary.
+//! So this adds **zero lines to level 2**: a trainer told to stop would be a
+//! callback crossing the boundary.
 
 mod judging;
 mod patience;
@@ -61,9 +51,8 @@ impl Verdict {
     }
 }
 
-/// Why a trial is not worth another epoch. Structured and not a string, because
-/// *how many were pruned, and for which of the three reasons* is the question
-/// you ask of a search that pruned too much.
+/// Why a trial is not worth another epoch. Structured, because *how many and
+/// for which reason* is what you ask of a search that pruned too much.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
     /// It reported something that is not a number. Every scheme prunes this.
@@ -131,9 +120,8 @@ pub enum Pruner {
 }
 
 impl Pruner {
-    /// Continue, or the reason not to. `mine` is what this trial has reported so
-    /// far, in order; `others` the same for those that finished. A step is **the
-    /// n-th report**, so trials have to report on the same schedule — true of
+    /// Continue, or the reason not to, given this trial's reports and the finished
+    /// ones'. A step is **the n-th report**, so trials report on a schedule — true of
     /// every pruner that compares across trials, optuna's included.
     pub fn verdict(&self, mine: &[f64], others: &[Vec<f64>]) -> Verdict {
         match self {
@@ -145,8 +133,7 @@ impl Pruner {
 }
 
 impl fmt::Display for Pruner {
-    /// As text, which is the form that goes into the record of a run. Written by
-    /// the scheme itself, because the name belongs with the thing it names.
+    /// As text, which is what goes into a run's record.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Percentile(rule) => rule.fmt(f),

@@ -1,8 +1,5 @@
-//! One configuration: what each knob was set to.
-//!
-//! It writes itself down — `batch=32,lr=0.001` — because that is a trial's
-//! **name**: what a record is filed under. Derived from the values in the
-//! space's order, so two machines that never spoke file it identically.
+//! One configuration, which writes itself down — `batch=32,lr=0.001` — because
+//! that is a trial's **name**. In the space's order, so two machines that never spoke file it identically.
 
 use std::fmt;
 

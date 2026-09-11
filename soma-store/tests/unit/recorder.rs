@@ -6,8 +6,7 @@ use somatize_store::{Local, Recorder, Store};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// A store of its own, in a directory nobody else is using. Shared, because a
-/// recorder holds on to one and the test looks in the same one.
+/// A store of its own, shared: a recorder holds one and the test looks in it.
 fn store() -> (Arc<dyn Store>, tempdir::Dir) {
     let where_ = tempdir::Dir::new();
     let store: Arc<dyn Store> = Arc::new(Local::at(where_.path()).unwrap());
@@ -58,9 +57,7 @@ fn detail(store: &dyn Store, name: &str) -> Vec<(String, String)> {
 
 #[test]
 fn nothing_is_written_until_the_forward_is_over() {
-    // The grain, and it is the whole design: a record is a `forward`, so a node
-    // running is not one. Otherwise five nodes over ten thousand steps would be
-    // fifty thousand writes.
+    // A record is a `forward`: otherwise five nodes over ten thousand steps is fifty thousand writes.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -76,8 +73,7 @@ fn nothing_is_written_until_the_forward_is_over() {
 
 #[test]
 fn a_scan_says_how_it_went_without_reading_a_single_blob() {
-    // The same split as a trial's record, for the same reason: "how is it
-    // going" is asked constantly and the detail almost never.
+    // The same split as a trial's: "how is it going" is asked constantly, detail never.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -134,9 +130,7 @@ fn each_forward_is_its_own_record_numbered_from_zero() {
 
 #[test]
 fn a_forward_that_broke_says_so_where_a_scan_can_see_it() {
-    // Whoever is looking at a study of ten thousand steps wants the ones that
-    // broke, and paying a fetch per step to find out would be the whole point
-    // of the split thrown away.
+    // A fetch per step to find the ones that broke throws the split away.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -156,8 +150,7 @@ fn a_forward_that_broke_says_so_where_a_scan_can_see_it() {
 
 #[test]
 fn a_run_can_be_given_the_name_it_already_has() {
-    // A training run is findable by the name it was known by; a `forward` in a
-    // notebook has no reason to invent one, and gets one anyway.
+    // A run is found by its name; a notebook `forward` has none and gets one anyway.
     let (store, _where) = store();
     let recorder = Recorder::named(store.clone(), "tuesday");
 
@@ -169,9 +162,8 @@ fn a_run_can_be_given_the_name_it_already_has() {
 
 #[test]
 fn what_level_two_says_lands_in_the_forward_it_belongs_to() {
-    // A loss is computed **after** the `forward` that produced it has ended, so
-    // a recorder that only knew how to open a new record would file every loss
-    // one step late. It goes into the one that closed last, rewritten.
+    // A loss is computed after its `forward` ends, so it goes into the one that
+    // closed last, rewritten, or every loss would be filed one step late.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -191,8 +183,7 @@ fn what_level_two_says_lands_in_the_forward_it_belongs_to() {
 
 #[test]
 fn and_the_next_forward_still_starts_a_new_record() {
-    // The rule has to hold both ways: level 2's door never opens a record and
-    // level 1's always does once one has closed.
+    // Both ways: level 2's door never opens a record and level 1's always does.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -209,8 +200,7 @@ fn and_the_next_forward_still_starts_a_new_record() {
 
 #[test]
 fn rewriting_a_record_says_the_same_thing_about_the_same_facts() {
-    // A record that is rewritten is written by the same code from the same
-    // facts, so the summary a scan reads cannot drift from the detail beside it.
+    // Rewritten by the same code from the same facts, so summary and detail cannot drift.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone());
 
@@ -231,9 +221,7 @@ fn rewriting_a_record_says_the_same_thing_about_the_same_facts() {
 
 #[test]
 fn what_was_asked_to_be_summarised_is_in_the_record_itself() {
-    // The lesson CU18 already paid for: ten thousand losses read one blob at a
-    // time is ten thousand round trips, and the number wanted from each of them
-    // is one.
+    // Ten thousand losses one blob at a time is ten thousand trips for one number each.
     let (store, _where) = store();
     let recorder = Recorder::over(store.clone()).summarising(["loss"]);
 

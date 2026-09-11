@@ -82,8 +82,7 @@ fn it_fits_inside_a_list_and_inside_a_map() {
 
 #[test]
 fn what_travels_is_everything_but_an_opaque() {
-    // The question whoever is about to send it asks, and it is the core's to
-    // answer: it is the one that knows what an opaque is.
+    // The core's to answer: it is the one that knows what an opaque is.
     assert!(Value::Null.travels());
     assert!(Value::text("hello").travels());
     assert!(!Value::opaque(7u32).travels());
@@ -91,8 +90,7 @@ fn what_travels_is_everything_but_an_opaque() {
 
 #[test]
 fn an_opaque_at_any_depth_stops_the_whole_value_travelling() {
-    // The one that would slip through if the question were about the outermost
-    // variant: a list of numbers with one opaque hidden in it.
+    // What slips through if the question is about the outermost variant only.
     assert!(Value::list(vec![Value::number(1.0), Value::text("two")]).travels());
     assert!(!Value::list(vec![Value::number(1.0), Value::opaque(7u32)]).travels());
     assert!(

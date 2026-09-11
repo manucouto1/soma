@@ -1,8 +1,6 @@
 //! The four ways a pair of endpoints ends up talking.
 //!
-//! Only two of them can be answered today. All four are tested, because the
-//! reason they are all in the message is that the ones nobody answers yet must
-//! not change shape when somebody does.
+//! Only two are answerable today; all four are tested so the rest keep their shape.
 
 use somatize_fabric_broker::{Endpoint, Path, Reply, SessionId, SlotId};
 use std::path::PathBuf;
@@ -36,8 +34,7 @@ fn all_four_paths_cross_including_the_one_that_transfers_nothing() {
 
 #[test]
 fn a_pipe_and_a_socket_are_the_same_path() {
-    // Not two variants: what varies is how the stream is obtained, which is the
-    // whole reason `Direct` carries an endpoint and not an address.
+    // What varies is how the stream is obtained, hence an endpoint and not an address.
     for endpoint in [
         Endpoint::Address("node3:7000".into()),
         Endpoint::Command(vec!["python".into(), "-m".into(), "somatize.worker".into()]),
@@ -70,8 +67,7 @@ fn a_command_keeps_its_arguments_in_order() {
 
 #[test]
 fn how_long_it_is_good_for_crosses_as_a_duration() {
-    // A duration and not an instant, so that what is read here does not depend
-    // on two machines agreeing about what time it is.
+    // A duration, not an instant: two machines need not agree about the time.
     let reply = Reply::Met {
         path: Path::InProcess { slot: SlotId(3) },
         good_for: Some(std::time::Duration::from_millis(1500)),

@@ -1,9 +1,7 @@
 //! Everything a command needs standing up before it can ask anything.
 //!
-//! In the library and not in the binary because a request handler needs exactly
-//! the same things a terminal command does, and two ways of finding the probe
-//! or of deciding where answers are remembered would be two tools wearing one
-//! name.
+//! Here and not in the binary: a request handler needs the same things, and two
+//! ways of finding the probe would be two tools wearing one name.
 
 use crate::journal::Journal;
 use crate::moves::Moves;
@@ -19,29 +17,18 @@ use std::path::{Path, PathBuf};
 /// `soma-tree.toml`, at the root of the repository being explored.
 #[derive(Deserialize)]
 pub struct Config {
-    /// `module:function` — takes nothing, returns a `Graph`.
-    ///
-    /// Optional, and not as a convenience: **reading an investigation's
-    /// reasoning should not require knowing how to build its graph**. Finished
-    /// work — a paper, a repository nobody runs, one from before soma — has
-    /// reasoning worth reading and may have nothing to probe. Without it, what
-    /// needs a probe says so and the rest works.
+    /// `module:function`, optional: reading a reasoning must not require knowing
+    /// how to build its graph, since finished work may have nothing to probe.
     #[serde(default)]
     pub build: Option<String>,
     /// The interpreter that can import somatize. Rarely the one on `PATH`.
     #[serde(default = "python_on_path")]
     pub python: PathBuf,
-    /// What this investigation is called, so several can share one store
-    /// without seeing each other. Defaults to the repository's own name.
-    ///
-    /// **It is in the name records are bound under**, which is the one part of
-    /// this that cannot be changed later without moving somebody's directories.
+    /// What this investigation is called, so several share a store. It is in the
+    /// name records bind under, so changing it moves somebody's directories.
     pub tree: Option<String>,
-    /// Which way is better: `min` for a loss, `max` for an accuracy.
-    ///
-    /// Declared here because it is **not in the store**: the direction lives in
-    /// the `Goal` handed to a sampler and is written in no record. Without it
-    /// trials are shown by their range, which is true anyway.
+    /// Which way is better, declared here because no record holds it. Without
+    /// it, trials are shown by their range.
     pub goal: Option<String>,
 }
 
@@ -50,10 +37,7 @@ fn python_on_path() -> PathBuf {
 }
 
 impl Config {
-    /// How to build the graph, or why it cannot be.
-    ///
-    /// The message is for whoever is about to probe and not for whoever reads:
-    /// somebody looking at the reasoning never gets here.
+    /// How to build the graph, or why it cannot be. For whoever is about to probe.
     pub fn building(&self) -> Result<&str, String> {
         self.build.as_deref().ok_or_else(|| {
             format!(
@@ -65,14 +49,8 @@ impl Config {
         })
     }
 
-    /// Read from the repository and not from the checkout: how an experiment
-    /// is built is a fact about the project now, and reading it out of each
-    /// commit would leave one predating the file unprobeable.
-    ///
-    /// **Not being there is not a failure**, for the same reason `build` is
-    /// optional: a repository from before soma has a reasoning worth reading
-    /// and nothing to probe, and it has no `soma-tree.toml` either. What needs
-    /// a probe still says so, through [`building`](Self::building).
+    /// Read from the repository and not the checkout, or a commit predating the
+    /// file would be unprobeable. Not being there is no failure.
     pub fn read(repo: &Path) -> Result<Self, String> {
         let at = repo.join("soma-tree.toml");
         let text = match std::fs::read_to_string(&at) {
@@ -83,9 +61,8 @@ impl Config {
         toml::from_str(&text).map_err(|why| format!("{} is not readable: {why}", at.display()))
     }
 
-    /// Which way is better, if it was declared. What is not understood is
-    /// refused rather than read as *not declared*: a typo in `goal` would stop
-    /// saying which was best with nothing saying why.
+    /// Which way is better, refusing what it does not understand: a typo would
+    /// stop saying which was best with nothing saying why.
     pub fn towards(&self) -> Result<Option<crate::trials::Goal>, String> {
         match self.goal.as_deref() {
             None => Ok(None),
@@ -103,9 +80,7 @@ impl Config {
         })
     }
 
-    /// The interpreter, made absolute against the repo so that a relative
-    /// `.venv/bin/python` still resolves once the probe runs in a worktree
-    /// somewhere else entirely.
+    /// The interpreter, absolute, so a relative one resolves from a worktree.
     pub fn interpreter(&self, repo: &Path) -> PathBuf {
         match self.python.is_absolute() || self.python.components().count() == 1 {
             true => self.python.clone(),
@@ -114,9 +89,7 @@ impl Config {
     }
 }
 
-/// It owns what [`Probing`] borrows, which is the whole reason it is a struct:
-/// the interpreter's path and the build's name outlive every commit asked
-/// about, and threading them through each call said nothing.
+/// It owns what [`Probing`] borrows: those outlive every commit asked about.
 pub struct Bench {
     pub repo: PathBuf,
     pub config: Config,
@@ -135,17 +108,13 @@ impl Bench {
         let repo = repo.canonicalize()?;
         let config = Config::read(&repo)?;
         let python = config.interpreter(&repo);
-        // The recipe identifies the probe and what it builds. With nothing to
-        // build there is no probing, and an empty recipe is never used: it is
-        // the path by which reasoning is read with nothing runnable.
+        // An empty recipe is never used: it is how a reasoning is read with
+        // nothing runnable.
         let recipe = match config.build.as_deref() {
             Some(build) => recipe(build, given)?,
             None => Digest::of(b""),
         };
-        // Laid down whatever the config says: `prettified` and `compared` ask
-        // the probe without needing a `build`, and this costs one write, once
-        // ever, into a directory `Local::at` below already has to be able to
-        // create `blobs/` in.
+        // Laid down either way: `prettified` and `compared` need no `build`.
         let probe = probe_laid_down(&where_probes_are_remembered())?;
         let remembering = Local::at(match store {
             Some(store) => store.to_path_buf(),
@@ -186,16 +155,9 @@ impl Bench {
     }
 }
 
-/// A whole line of exploration, probed and compared and judged.
-///
-/// The one entry point both a terminal and a request handler use, so neither
-/// can drift from the other about what an investigation contains.
-/// The bench is handed in and not built here.
-///
-/// It used to take the paths and stand one up of its own, which quietly made
-/// this the second place that reads `soma-tree.toml` — so a name said on the
-/// command line reached the journal and not the walk, and a verdict written
-/// one moment was invisible the next with nothing saying why.
+/// A whole line of exploration, probed, compared and judged: the one entry point
+/// a terminal and a handler share. The bench is handed in, or this would be a
+/// second reader of `soma-tree.toml` and a verdict could go invisible.
 pub fn walking(
     bench: &Bench,
     store: Option<&Path>,
@@ -208,14 +170,11 @@ pub fn walking(
     if shown.is_empty() {
         return Err(format!("`{range}` names no commits").into());
     }
-    // The range says what to show; every line in it needs the commit under it
-    // to be compared against, and three branches have three of those.
+    // Every line shown needs the commit under it, and three branches have three.
     let mut commits = shown.clone();
     commits.extend(revision::beneath(&bench.repo, &shown));
 
-    // With nothing to build nothing is probed, and that is not an error: the
-    // history, the journal, the trials and the reasoning read the same. What
-    // is missing is what each edit did.
+    // Nothing to build is no error: only what each edit did goes missing.
     let known = match bench.config.build {
         Some(_) => probed(bench, &probing, &commits)?,
         None => HashMap::new(),
@@ -234,28 +193,20 @@ pub fn walking(
     )
 }
 
-/// How many probes run at once.
-///
-/// Not the core count, which is the number this looks like it should be. What a
-/// probe holds is an interpreter with the checkout's own `somatize` imported,
-/// and that is torch: a quarter of a gigabyte, each. So the bound is memory and
-/// it does not grow with the machine — twenty cores would ask for five
-/// gigabytes to walk one line, and `cargo test` runs twenty of *those* at once.
+/// How many probes run at once. **Memory and not cores**: each holds an
+/// interpreter with torch imported, a quarter of a gigabyte, and `cargo test`
+/// runs twenty of these at a time.
 const AT_ONCE: usize = 4;
 
-/// A snapshot for every one of these commits.
-///
-/// Asked of the store first and of a checkout second. On a line somebody has
-/// already looked at, this lays out no worktrees at all — which is the whole
-/// reason a walk of ten commits is affordable.
+/// A snapshot per commit, the store first: a line looked at once lays out no
+/// worktrees at all.
 pub fn probed<'a>(
     bench: &Bench,
     probing: &Probing,
     commits: &'a [String],
 ) -> Result<HashMap<&'a str, Snapshot>, Box<dyn std::error::Error>> {
-    // Cut here, which is where the reason is known. Letting it through sent an
-    // empty build to Python and came back `one of --build or --compare`, which
-    // tells nobody that what is missing is a line in their soma-tree.toml.
+    // Cut here, where the reason is known: Python's own error names the flag
+    // and not the missing line in `soma-tree.toml`.
     bench.config.building()?;
     let mut known: HashMap<&str, Snapshot> = HashMap::new();
     for commit in commits {
@@ -284,18 +235,10 @@ pub fn probed<'a>(
         .map(|(n, commit)| Worktree::of(&bench.repo, commit, laid_out.path(), &n.to_string()))
         .collect::<Result<_, _>>()?;
 
-    // Threads and not tasks: what this waits on is a Python interpreter
-    // importing torch, which is somebody else's CPU and not an idle socket.
-    // There is nothing here for an executor to interleave.
-    //
-    // A pool of `AT_ONCE` and not a thread per commit, and what the pool shares
-    // is an index rather than a chunk each: a commit that takes a minute holds
-    // up nothing behind it. Answers come back by position, because what names a
-    // snapshot here is the revspec that was asked for and a probe only knows
-    // the hash it resolved to.
+    // Threads and not tasks: this waits on an interpreter importing torch. The
+    // pool shares an index, so a slow commit holds up nothing behind it.
     use std::sync::atomic::{AtomicUsize, Ordering};
-    // Both outlive the scope on purpose: a worker borrows them, so declaring
-    // them inside would be lending what is about to go out of scope.
+    // Both outlive the scope: a worker borrows them.
     let next = AtomicUsize::new(0);
     let (tell, heard) = std::sync::mpsc::channel();
     let fresh = std::thread::scope(|scope| {
@@ -329,23 +272,9 @@ pub fn probed<'a>(
     Ok(known)
 }
 
-/// Where a probe's answer is kept when nobody said where.
-///
-/// A cache and not a store of record: it holds only what can be worked out
-/// again from a commit, so deleting it costs time and nothing else.
-/// The probe itself, compiled in.
-///
-/// **Not found at run time, because there was nowhere honest to look.** It used
-/// to be sought beside the binary and then, failing that, at the
-/// `CARGO_MANIFEST_DIR` of whoever compiled it — so a `cargo install` left a
-/// binary depending on a registry checkout it does not own, and copying the
-/// file beside the executable was a step nobody performs.
-///
-/// And it does not go in the wheel either, which is the other tempting answer:
-/// the probe belongs to **this tool** while `somatize` belongs to the checkout
-/// being explored, so `python -m somatize.tree.probe` would run the explored
-/// project's probe against its own graph and quietly answer a different
-/// question.
+/// Where a probe's answer is kept by default: a cache, so deleting it costs time.
+/// The probe is **compiled in** — beside the binary breaks `cargo install`, and
+/// in the wheel would run the explored project's probe against its own graph.
 const PROBE: &str = include_str!("soma_tree_probe.py");
 
 pub fn where_probes_are_remembered() -> PathBuf {
@@ -356,10 +285,8 @@ pub fn where_probes_are_remembered() -> PathBuf {
         .join("somatize-tree")
 }
 
-/// What a remembered answer depends on, other than the commit.
-///
-/// The probe's **own source** is in here, and that is the point: a snapshot is
-/// a pure function of a commit only for a fixed probe.
+/// What a remembered answer depends on besides the commit, the probe's own
+/// source included: a snapshot is pure only for a fixed probe.
 fn recipe(build: &str, given: Option<&Path>) -> Result<Digest, String> {
     let input = match given {
         Some(given) => std::fs::read(given).map_err(|why| format!("{}: {why}", given.display()))?,
@@ -370,22 +297,9 @@ fn recipe(build: &str, given: Option<&Path>) -> Result<Digest, String> {
     ))
 }
 
-/// The compiled-in probe, on disk under `cache`, because `python` is handed a
-/// path.
-///
-/// Named by its own digest under the cache this tool already owns, so it is
-/// written once and can never be stale: a probe that changed is a different
-/// name and the old file is simply not asked for. Three of the four ways the
-/// probe is called pass it as `argv[1]`, and the fourth is already using stdin
-/// for the source it formats, so there is no reading it from a pipe.
-///
-/// Keeping the name in the file keeps it in a traceback, where somebody
-/// debugging their own `build()` will read it — and a file under a cache is
-/// still there when they go and look, which a temporary directory is not.
-///
-/// The cache is a parameter and not read from the environment in here: it is
-/// **this tool's** and never the store `--store` points at, and saying which of
-/// the two it is at the call site is the whole difference.
+/// The compiled-in probe on disk, since `python` is handed a path. Named by its
+/// own digest, so it is written once and can never be stale, and it stays under
+/// a cache where a traceback's reader can still find it.
 pub fn probe_laid_down(cache: &Path) -> Result<PathBuf, String> {
     let digest = Digest::of(PROBE.as_bytes());
     let hex = digest
@@ -399,8 +313,7 @@ pub fn probe_laid_down(cache: &Path) -> Result<PathBuf, String> {
         return Ok(laid);
     }
     std::fs::create_dir_all(&at).map_err(|why| format!("{}: {why}", at.display()))?;
-    // Written beside and moved into place: two walks starting at once must not
-    // hand `python` a file that is half there.
+    // Written beside and moved: two walks must not hand `python` half a file.
     let landing = at.join(format!("soma_tree_probe-{hex}.{}.py", std::process::id()));
     std::fs::write(&landing, PROBE).map_err(|why| format!("{}: {why}", landing.display()))?;
     std::fs::rename(&landing, &laid).map_err(|why| format!("{}: {why}", laid.display()))?;

@@ -1,33 +1,9 @@
-//! One host, reached through a broker, standing in the engine's `Transport`
-//! hole.
+//! One host, reached through a broker, standing in the engine's `Transport` hole.
 //!
-//! The seam: above it the engine says *carry this slice to `w1`* and knows
-//! nothing else; below it a broker was asked where `w1` is and a wire was opened
-//! to whatever it said. Neither half learns about the other.
-//!
-//! Thin on purpose. Everything true across hosts — where each one turned out to
-//! be, which of them are the same place — belongs to the
-//! [`Session`](crate::Session), the only thing that sees more than one at a
-//! time. What is left here is one name, what is staged for it, and the wire once
-//! there is one.
-//!
-//! **The connection waits until somebody sends work.** A graph names hosts a run
-//! may never reach, so this opens nothing when it is built; the rendezvous may
-//! already have happened, but a rendezvous is tens of bytes and a connection is
-//! a socket or a process. The visible consequence: **an unreachable host now
-//! fails when it is needed rather than when it is named.**
-//!
-//! Packing an artifact is expensive and happens up front, because a worker has
-//! **one** catalog and half of one is a different catalog. Those two look like
-//! they conflict and do not: [`Reaching::offering`] *stages* the artifact, and
-//! the bytes only move inside the wire's own greeting, on the first dispatch —
-//! so the same artifact twice does nothing, and changing one out from under an
-//! open session fails rather than swapping a catalog with live state in it.
-//!
-//! A [`Reply::Met`](crate::Reply::Met) can carry a `good_for` and **nothing here
-//! enforces it**: no broker issues one today, so enforcing it would be a
-//! mechanism with no tenant. The day one does, the enforcement is this type's —
-//! it is the only thing that knows when the rendezvous was granted.
+//! The connection waits until somebody sends work: a graph names hosts a run may
+//! never reach, so an unreachable one fails when it is needed rather than when it
+//! is named. An artifact is only *staged* here; the bytes move inside the wire's
+//! own greeting.
 
 use crate::{Host, Session};
 use somatize_core::{Cargo, Outcome, Plan, Transport, TransportError, Watcher};
@@ -36,25 +12,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// One host, reached through a broker.
 pub struct Reaching {
-    /// The conversation this host is reached through. Shared: one session
-    /// serves every host of a run, greets once for all of them, and is what
-    /// notices that two of them are the same place.
+    /// The conversation this host is reached through, shared by every host of a run.
     session: Arc<Session>,
-    /// The name the graph gave it. Every message about this rendezvous names
-    /// it, including the one sent when this is dropped.
+    /// The name the graph gave it, which every message about this rendezvous names.
     host: Host,
-    /// What to provision the far side with, staged until there is a wire to
-    /// stage it on. `None` is a worker that brings its own catalog.
+    /// What to provision the far side with, staged until there is a wire.
     carries: Mutex<Option<(Artifact, String)>>,
-    /// The wire, once there is one. Behind a lock because [`Transport`] is
-    /// `Sync` and two branches of a wave arrive here at the same time — the
-    /// first through opens it and the second finds it open.
+    /// The wire, once there is one. Locked: a wave's branches arrive together and the
+    /// first through opens it.
     open: Mutex<Option<Arc<Worker>>>,
 }
 
 impl Reaching {
-    /// A host that will be connected to through this session when somebody
-    /// needs it.
+    /// A host connected to through this session when somebody needs it.
     pub fn new(session: Arc<Session>, host: Host) -> Self {
         Self {
             session,
@@ -69,11 +39,8 @@ impl Reaching {
         &self.host
     }
 
-    /// Tells it what to provision the far side with, before the first job.
-    ///
-    /// Staged if the wire is not open yet, handed straight over if it is — and
-    /// either way the far side only receives it if it asks, because the wire
-    /// announces an artifact's **name** and sends the bytes on request.
+    /// What to provision the far side with, before the first job. It only receives it
+    /// if it asks: the wire announces a name and sends bytes on request.
     pub fn offering(
         &self,
         artifact: Artifact,
@@ -81,16 +48,13 @@ impl Reaching {
     ) -> Result<(), TransportError> {
         let open = locked(&self.open);
         if let Some(worker) = open.as_ref() {
-            // Open session: the wire owns this rule and enforces it, including
-            // the refusal to swap a catalog with live state behind it.
+            // Open session: the wire owns this rule, and the refusal to swap live state.
             return worker.offering(artifact, runtime);
         }
         drop(open);
 
         let mut carries = locked(&self.carries);
-        // Nothing has greeted anybody yet, so replacing is free — and being
-        // handed the same one twice is still nothing, which is what a graph run
-        // in pieces does.
+        // Nothing has greeted yet, so replacing is free and the same one twice is nothing.
         match carries.as_ref() {
             Some((already, _)) if already.id == artifact.id => Ok(()),
             _ => {
@@ -115,8 +79,7 @@ impl Reaching {
 }
 
 impl Transport for Reaching {
-    /// The connection on the first call, and after that this is the wire's
-    /// dispatch with one `Arc` clone in front of it.
+    /// The connection on the first call, then the wire's dispatch behind an `Arc`.
     fn dispatch(
         &self,
         plan: &Plan,
@@ -128,11 +91,8 @@ impl Transport for Reaching {
 }
 
 impl Drop for Reaching {
-    /// Lets the rendezvous go, so that no client has to remember to.
-    ///
-    /// Only one that was taken: a handle nobody sent work to never held
-    /// anything. Nothing fails if this does not arrive, which is why the failure
-    /// is swallowed — a run that finished is not a run to report an error from.
+    /// Lets the rendezvous go, if one was taken. A failure is swallowed: a run that
+    /// finished is not a run to report an error from.
     fn drop(&mut self) {
         if locked(&self.open).is_some() {
             self.session.done(&self.host);

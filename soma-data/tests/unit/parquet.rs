@@ -81,8 +81,7 @@ fn the_last_span_of_a_dataset_is_short_and_that_is_not_an_error() {
 
 #[test]
 fn and_one_past_the_end_is_a_frame_with_no_rows_in_it() {
-    // Which is how whoever is walking a dataset finds out they have arrived,
-    // without asking anybody how long it was.
+    // How a walker finds out they arrived, without asking how long it was.
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Local::at(where_.path()).unwrap());
     holding(store.as_ref(), "data/numbers", &numbers(10, 10));
@@ -94,8 +93,7 @@ fn and_one_past_the_end_is_a_frame_with_no_rows_in_it() {
 
 #[test]
 fn a_span_that_crosses_a_row_group_still_comes_back_as_one_frame() {
-    // Parquet reads a row group at a time, so this arrives as two batches. What
-    // was asked for was rows 6..14, and that is one frame.
+    // Two row groups arrive as two batches; rows 6..14 are one frame.
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Local::at(where_.path()).unwrap());
     holding(store.as_ref(), "data/numbers", &numbers(20, 5));
@@ -142,8 +140,7 @@ fn the_version_is_what_the_store_already_knew() {
 
 #[test]
 fn the_same_data_under_two_names_is_the_same_version() {
-    // Which is what makes a key describe the rows and not the paperwork: two
-    // people who bound the same dataset differently share a cache.
+    // A key describes the rows, so two bindings of one dataset share a cache.
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Local::at(where_.path()).unwrap());
     let bytes = numbers(10, 10);
@@ -184,8 +181,7 @@ fn a_name_nobody_bound_says_so_before_anything_runs() {
 
 #[test]
 fn declaring_a_dataset_does_not_open_it() {
-    // The half of a virtual table worth having: a graph that names a dataset
-    // has not read it. One `resolve`, and the version is already known.
+    // A graph that names a dataset has not read it: one `resolve` and the version is known.
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Counting::over(Local::at(where_.path()).unwrap()));
     holding(store.as_ref(), "data/numbers", &numbers(1000, 100));
@@ -230,15 +226,12 @@ impl Node for Rows {
     }
 }
 
-/// A graph of two nodes: the dataset, and something that reads a frame.
-///
-/// `keeping` is whether the **source**'s own output is worth keeping, which is
-/// only honest once there is a codec that can write a frame down.
+/// The dataset and something that reads a frame. `keeping` is whether the source's
+/// own output is worth keeping, honest only once a codec can write a frame down.
 pub fn reading(source: Parquet, keeping: bool) -> (Graph<Checked>, Arc<Rows>) {
     let mut graph = Graph::new();
 
-    // The version, said the way the digest of settled weights is said: the
-    // declaration froze it, and whoever knows how to hash says it again.
+    // Said like the digest of settled weights: declared, then said again by whoever hashes.
     let version = source.version().to_string();
     graph.add("sms", Arc::new(source), "Parquet").unwrap();
     let sms = graph.entry_mut(&NodeId::from("sms")).unwrap();
@@ -274,11 +267,8 @@ fn a_source_is_a_node_and_the_graph_is_handed_a_span() {
 
 #[test]
 fn the_second_run_finds_the_answer_under_a_name_it_could_work_out() {
-    // The whole point, end to end. What names the rows is the span and the
-    // version, and both are known **before anything is read** — so the second
-    // run recognizes the question, does not answer it again, and **does not
-    // open the dataset**: nothing reads what the source makes that is not
-    // already kept, so the source has nothing left to be for.
+    // Span and version are known before anything is read, so the second run does not
+    // open the dataset: nothing unkept reads what the source makes.
     let where_ = tempdir::Dir::new();
     let disk = Local::at(where_.path()).unwrap();
     let store = Arc::new(Counting::over(disk));

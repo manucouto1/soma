@@ -4,31 +4,18 @@ use super::Sampler;
 use super::drawing::{draw, splitmix};
 use crate::{Point, Space};
 
-/// Cover the space evenly instead of drawing from it evenly.
-///
-/// What separates it from [`Random`](super::Random) is not what it looks at —
-/// both look at nothing — but what it promises. Random is uniform *in
-/// expectation*; this is uniform *by construction, for every prefix*: of the
-/// first `base²` trials exactly one lands in each cell of a `base²` grid, and no
-/// arrangement of the indices makes it otherwise. For a study handed out of a
-/// folder that is the difference between a collision being unlikely and there
-/// being no way to arrange one.
-///
-/// Knob `d` is read in base the `d`-th prime, which is why the promise thins out
-/// once there are many knobs: the high primes need a long prefix before they
-/// look like anything. [`Sobol`](super::Sobol) has no such seam, at the price of
-/// a table. Its point is a function of the **seed and the index**.
+/// Cover the space evenly instead of drawing from it evenly: uniform **by
+/// construction for every prefix**, where [`Random`](super::Random) is uniform
+/// only in expectation — which is what stops two machines proposing neighbours.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Halton {
-    /// The seed, which here permutes the digits rather than drawing them: with
-    /// no scramble a Halton sequence is one fixed sequence, and two studies of
-    /// the same space would search it in exactly the same order.
+    /// The seed, which permutes the digits rather than drawing them: without it two
+    /// studies of one space search the same order.
     pub seed: u64,
 }
 
 impl Halton {
-    /// The `trial`-th point. It never runs out, and it never looks at what the
-    /// finished trials did.
+    /// The `trial`-th point. Never runs out, never looks at what finished.
     pub fn ask(
         &self,
         space: &Space,
@@ -52,25 +39,17 @@ impl Halton {
     }
 }
 
-/// The index written in `base`, read back with its digits reversed and
-/// scrambled — a number in `0.0..1.0`. Reversing is the trick: consecutive
-/// indices differ in their last digit, which becomes the first.
-///
-/// **Every place is scrambled, including the zeroes the index never reaches.**
-/// Scrambling only the digits written down would put a one-digit index and a
-/// two-digit one on different grids, and the first `base²` trials would stop
-/// landing one per cell. It also settles trial zero, which has no digits.
+/// The index in `base`, read back with its digits reversed and scrambled.
+/// Reversing is the trick: consecutive indices differ in their last digit, which
+/// becomes the first.
 fn radical(base: u64, index: u64, seed: u64, which: usize) -> f64 {
     let mut state = seed ^ (which as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    // Never zero, so `digit -> multiplier * digit + offset` is a permutation of
-    // the digits and not a mangling of them: the cover survives the seed. And it
-    // is one multiplier per knob, which is what pulls two large primes back out
-    // of step with each other.
+    // **Never zero**, so `digit -> multiplier * digit + offset` permutes the digits
+    // rather than mangling them: the cover has to survive the seed.
     let multiplier = 1 + splitmix(&mut state) % (base - 1);
     let (mut left, mut place, mut value) = (index, 1.0 / base as f64, 0.0);
     for _ in 0..places(base) {
-        // A fresh offset per place, so it is a permutation *of each place* and
-        // not one rotation of the whole number.
+        // A fresh offset per place, so it permutes each place and not the whole number.
         let offset = splitmix(&mut state) % base;
         value += ((multiplier * (left % base) + offset) % base) as f64 * place;
         left /= base;
@@ -79,8 +58,8 @@ fn radical(base: u64, index: u64, seed: u64, which: usize) -> f64 {
     value
 }
 
-/// How many places are worth scrambling: the first count whose grid is finer
-/// than an `f64` tells apart. Past it every digit falls below the rounding.
+/// How many places are worth scrambling: past the first whose grid is finer than
+/// an `f64` tells apart, every digit falls below the rounding.
 fn places(base: u64) -> u32 {
     let (mut span, mut count) = (1u64, 0);
     while span < 1 << 53 {
@@ -90,8 +69,7 @@ fn places(base: u64) -> u32 {
     count
 }
 
-/// The `which`-th prime, counting from zero. Found rather than tabulated: there
-/// is no ceiling to write down, and a space has a handful of knobs.
+/// The `which`-th prime, found rather than tabulated: there is no ceiling to write.
 fn prime(which: usize) -> u64 {
     let (mut found, mut candidate) = (0, 1u64);
     loop {

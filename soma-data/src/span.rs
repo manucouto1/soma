@@ -3,23 +3,13 @@
 use somatize_core::Value;
 use std::fmt;
 
-/// The rows a source is being asked for: `take` of them, starting at `at`.
-///
-/// This is what a graph reading from a source is handed as its **input**, and
-/// the input is the one value a cache hashes by content. Two numbers, so naming
-/// it is free; the rows are named by the source's version instead.
-///
-/// And it is what makes a stream cacheable. A span is a **position**, and a
-/// position is repeatable: rows 400..500 are the same rows tomorrow, whatever
-/// has arrived since. What moves is not the source's state, it is which spans
-/// exist. A source answering *whatever is newest* is the other thing, and the
-/// engine already refuses to cache under it.
+/// The rows a source is asked for. A span is a **position**, which is what makes a
+/// stream cacheable: rows 400..500 are the same rows tomorrow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     /// The first row, counting from zero.
     pub at: u64,
-    /// How many, at most: the last span of a dataset is short and that is not an
-    /// error.
+    /// How many, at most: the last span of a dataset is short, which is no error.
     pub take: u64,
 }
 
@@ -29,11 +19,8 @@ impl Span {
         Self { at, take }
     }
 
-    /// The span this value is, if it is one.
-    ///
-    /// A `Map` of two numbers and not a pair of positions in a list: what a
-    /// record shows is what was asked for, and `{"at": 4096, "take": 64}` says
-    /// it where `[4096, 64]` needs the reader to remember the order.
+    /// The span this value is, if it is one. A `Map` and not a pair, so a record shows
+    /// `{"at": 4096, "take": 64}` instead of an order to remember.
     pub fn of(value: &Value) -> Result<Self, SpanError> {
         let (Some(at), Some(take)) = (value.get("at"), value.get("take")) else {
             return Err(SpanError(format!(

@@ -1,73 +1,37 @@
-//! What a machine says about itself. The one thing no record can derive.
+//! What a machine says about itself: the one thing no record can derive.
 //!
-//! Everything else about a worker is already written down by whoever asked it
-//! to do something. What is **not** in there is the machine — how loaded it is,
-//! how much memory is left, how long it has been up — which is the half of *see
-//! the health of the workers* that a scan cannot answer.
-//!
-//! A load average is not a fact about a graph, so putting it in
-//! [`Fact`](somatize_core::Fact) as its own variant would be the engine
-//! learning what a machine is. The vocabulary lives **here**, where a host is
-//! already a thing, and it crosses as `(kind, pairs)` inside
-//! [`Fact::Said`](somatize_core::Fact::Said).
-//!
-//! Which costs nothing on the wire: `Answer::Saw` already carries a `Fact`, and
-//! the engine already wraps whatever arrives in [`Fact::Elsewhere`] — so this
-//! **arrives saying which host it came from** without one line attributing it.
-//!
-//! It is read and never judged. No thresholds here or near here: whether 0.9
-//! busy is bad is somebody's opinion at a bound, and those live in `health/`.
+//! Its own vocabulary, crossing as `(kind, pairs)` inside `Fact::Said`, so the
+//! engine never learns what a load average is. Read and never judged — thresholds
+//! are opinions and live in `health/`.
 
 use somatize_core::Fact;
 use std::time::Duration;
 
-/// What one machine looks like right now.
-///
-/// A struct and not an enum: these are not alternatives but a snapshot, every
-/// one of them measured at the same instant. `None` is **nobody measured it**
-/// and never zero — a kernel that keeps no load average is not an idle machine.
+/// A snapshot of one machine, every field measured at the same instant. `None` is
+/// nobody measured it, never zero.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machine {
-    /// How long this worker process has been up.
-    ///
-    /// Its own monotonic clock and never a wall clock: two machines' wall
-    /// clocks disagree by minutes on a cluster as a matter of course. What the
-    /// reader gets is a duration, and *when* is stamped by whoever writes it.
+    /// How long this process has been up, by a monotonic clock: two machines' wall
+    /// clocks disagree by minutes on a cluster.
     pub up: Duration,
-    /// The run queue against the number of cores, so two machines of different
-    /// sizes can be compared.
-    ///
-    /// The ratio and not the raw load, because a load of 8 is a busy laptop and
-    /// an idle compute node. [`Machine::cores`] is beside it for whoever wants
-    /// to undo the division.
+    /// The run queue over the cores, since a load of 8 is a busy laptop and an idle
+    /// compute node. `cores` is beside it to undo the division.
     pub busy: Option<f64>,
     /// How many cores it divided by.
     pub cores: Option<usize>,
-    /// What fraction of memory is in use.
-    ///
-    /// Against what the kernel says is **available** rather than what is free:
-    /// page cache is not memory anybody is short of, and counting it as used is
-    /// how a perfectly healthy machine reads as full.
+    /// What fraction of memory is in use, against what is **available**: counting page
+    /// cache as used reads a healthy machine as full.
     pub memory: Option<f64>,
     /// How many slices this worker has run since it started.
     pub served: u64,
-    /// What this machine calls **itself**: its hostname and this process.
-    ///
-    /// Not the name the graph gave it. **A worker does not know that name** —
-    /// `w1` is the client's word, which is why the client attributes a fact. A
-    /// reading written to a store has no client to attribute it, so it is filed
-    /// under something the worker can know on its own, and whoever reads joins
-    /// the two by seeing the same `id` on a reading that **did** come down a
-    /// wire.
+    /// What the machine calls itself, not the name the graph gave it — `w1` is the
+    /// client's word, and a reading written to a store has no client to attribute it.
     pub id: String,
 }
 
 impl Machine {
-    /// A reading of the machine this is running on.
-    ///
-    /// Everything comes from `/proc`, which is Linux. Elsewhere the fields are
-    /// `None` and say so by being `None` — a worker on a laptop still reports
-    /// its uptime and how much it has served.
+    /// A reading of the machine this runs on. Everything comes from `/proc`, so
+    /// elsewhere the fields are `None` and say so.
     pub fn here(up: Duration, served: u64) -> Self {
         let cores = std::thread::available_parallelism()
             .map(|one| one.get())
@@ -82,12 +46,8 @@ impl Machine {
         }
     }
 
-    /// This reading as the fact that crosses, already flat.
-    ///
-    /// Named `machine`, which is what it will be written down as and what a
-    /// reader filters on. A field that was not measured is **absent** rather
-    /// than empty: a reader that finds no `busy` has to be able to tell *this
-    /// kernel does not say* from *nothing is running*.
+    /// This reading as the fact that crosses. A field not measured is **absent**, so a
+    /// reader can tell *this kernel does not say* from *nothing is running*.
     pub fn said(&self) -> Fact {
         let mut pairs = vec![
             ("up_us".into(), self.up.as_micros().to_string()),
@@ -110,22 +70,11 @@ impl Machine {
         }
     }
 
-    /// A reading, back out of the pairs [`said`](Self::said) wrote.
-    ///
-    /// Here and not wherever it is read: two halves of one format in two crates
-    /// drift, and the day a field is added the writer and the reader would each
-    /// look right and disagree about what a reading is.
-    ///
-    /// **What is not there is `None`**, which is the rule the other half writes
-    /// by. A field that *is* there and will not parse is treated the same way,
-    /// on purpose — refusing all of it would throw away the uptime for the sake
-    /// of the load average.
+    /// A reading, back out of the pairs `said` wrote. Here, or the two halves of one
+    /// format drift in two crates.
     pub fn read(pairs: &[(String, String)]) -> Self {
         Self {
-            // Absent is zero here and only here: `up` and `served` are what
-            // the process itself counted and not measurements of a kernel, so a
-            // reading without them is one this version cannot read rather than
-            // a machine that did not say.
+            // Zero here only: these are counted by the process, not measured off a kernel.
             up: Duration::from_micros(parsed(pairs, "up_us").unwrap_or(0)),
             busy: parsed(pairs, "busy"),
             cores: parsed(pairs, "cores"),
@@ -144,26 +93,18 @@ fn beside<'p>(pairs: &'p [(String, String)], what: &str) -> Option<&'p str> {
         .map(|(_, said)| said.as_str())
 }
 
-/// The same, read as whatever it should be. Anything that will not parse is
-/// nobody having said it, which is [`Machine::read`]'s whole rule.
+/// The same, parsed. Anything that will not is nobody having said it.
 fn parsed<T: std::str::FromStr>(pairs: &[(String, String)], what: &str) -> Option<T> {
     beside(pairs, what)?.parse().ok()
 }
 
-/// Where a reading of this machine is filed in a store.
-///
-/// **One name per machine and rewritten every time**, not one per reading. That
-/// buys two things: a store that does not grow while a worker sits there, and
-/// liveness for free — the store stamps every write, so a reading that has not
-/// moved is a machine that has stopped, found out by a scan with no fetches.
+/// Where a reading is filed: **one name per machine, rewritten**, so the store does
+/// not grow and a reading that has not moved is a machine that has stopped.
 pub fn filed(id: &str) -> String {
     format!("machine/{id}")
 }
 
-/// What this machine calls itself: its hostname, and which process on it.
-///
-/// The pid matters: two workers on one box are two workers, and filing both
-/// under the hostname would have the second quietly overwriting the first.
+/// Its hostname and pid — two workers on one box would otherwise overwrite.
 fn mine() -> String {
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
@@ -189,9 +130,7 @@ fn memory() -> Option<f64> {
     let mut total: Option<f64> = None;
     let mut free: Option<f64> = None;
     for line in said.lines() {
-        // A line this does not understand is skipped and not fatal: losing the
-        // whole reading because one kernel grew a field is the kind of thing
-        // that goes wrong on the machine you cannot log into.
+        // A line this does not understand is skipped: one new kernel field is not fatal.
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };

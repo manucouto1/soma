@@ -1,27 +1,8 @@
 """The stub describes the module that was actually built.
 
-`_somatize.pyi` is a promise about a binary it cannot see. The promise rots the
-first time somebody adds a `#[pymethods]` and does not think about typing, and
-nothing complains: the stub goes on type-checking, it just stops describing
-reality. **A stub that lies is worse than no stub**, because what it produces is
-a confident wrong answer where `Any` would have produced a shrug.
-
-So it is checked against the compiled module, here. These tests do not verify
-that the *types* are right — no test can, a type is a claim about meaning. They
-verify that the two have the same **shape**: the same classes, the same methods
-and attributes on each, the same parameter names in the same order, and the same
-parameters carrying defaults. That is the drift that happens by accident. What is
-left — a wrong type on a parameter that does exist — is the part a person has to
-get right, and it is the part a reviewer can see in a diff.
-
-Two PyO3 shapes this has to know about, and both bit while it was being written:
-
-- **A `#[new]`'s signature lands on the type**, as `cls.__text_signature__`, and
-  not on `__new__`. A class with no `#[new]` has `None` there, which is how
-  "constructible" is asked.
-- **A `#[getter]` is a `getset_descriptor`**, which is not callable, so it never
-  shows up as a method. In the stub the same thing is written `@property def`,
-  which *is* a function — so the decorator is what sorts it, not the node type.
+A stub that lies goes on type-checking and stops describing reality, so what is
+checked is the shape. Two PyO3 shapes that bit: a `#[new]`'s signature lands on
+the type as `__text_signature__`, and a `#[getter]` is a `getset_descriptor`.
 """
 
 from __future__ import annotations
@@ -36,8 +17,7 @@ import somatize._somatize as ext
 
 STUB = Path(ext.__file__).with_name("_somatize.pyi")
 
-# Every class has these by construction; the stub is not expected to redeclare
-# them.
+# Every class has these by construction; the stub does not redeclare them.
 UNIVERSAL = {
     "__doc__",
     "__module__",
@@ -58,15 +38,7 @@ UNIVERSAL = {
     "__init__",
 }
 
-# What PyO3 fills in for free the moment a class defines `__eq__`: it writes the
-# whole `tp_richcompare` slot, so all six names appear in `vars(cls)` and the
-# four orderings answer `NotImplemented` — `Space() < Space()` is a `TypeError`.
-# They are not surface and the stub does not declare them.
-#
-# The price, said plainly: if a class ever *does* define an ordering by hand,
-# this stops noticing that the stub left it out. Nothing in the extension orders
-# anything today, and the day one does, the name goes on the class that has it
-# rather than into this set.
+# PyO3 writes the whole `tp_richcompare` slot for an `__eq__`, orderings included.
 DERIVED_FROM_EQ = {"__ne__", "__lt__", "__le__", "__gt__", "__ge__"}
 
 
@@ -164,12 +136,8 @@ def _runtime_functions() -> dict[str, object]:
 
 
 def _own_methods(cls: type) -> set[str]:
-    """What the class itself defines, not what it inherits.
-
-    Dunders count when the class defines one: `__len__` on a graph and
-    `__getitem__` on a point are surface somebody uses, and a checker needs them
-    declared before `len(g)` or `p["lr"]` type-checks.
-    """
+    """What the class itself defines. Dunders count: a checker needs `__len__`
+    declared before `len(g)` type-checks."""
     derived = DERIVED_FROM_EQ if "__eq__" in vars(cls) else set()
     return {
         n
@@ -224,16 +192,9 @@ def test_a_class_declares_the_attributes_it_has(name):
 
 @pytest.mark.parametrize("name", sorted(_runtime_classes()))
 def test_a_class_is_constructible_in_the_stub_only_if_it_is_constructible(name):
-    """`Bound`, `Frame` and `Point` have no `#[new]`.
-
-    They arrive as answers — a bound name out of a store, a frame out of a
-    source, a point out of a sampler — and calling them raises `TypeError: No
-    constructor defined`. So the stub declares no `__init__` for them.
-
-    What this does *not* buy is worth saying: leaving `__init__` out does not
-    make a checker reject `Point()`. It falls back to `object.__init__`, which
-    takes no arguments, so the no-argument call still passes. What it does buy is
-    that the stub never advertises a constructor the extension does not have.
+    """`Bound`, `Frame` and `Point` have no `#[new]`: they arrive as answers and calling
+    them raises. Leaving `__init__` out does not make a checker reject `Point()` —
+    what it buys is that the stub never advertises a constructor that is not there.
     """
     built = _runtime_classes()[name]
     stub = _stub_classes()[name]

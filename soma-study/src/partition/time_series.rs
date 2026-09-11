@@ -4,14 +4,8 @@ use super::{Fold, Partition, PartitionError};
 use crate::Samples;
 use std::fmt;
 
-/// The one scheme that is deliberately **not** a partition: the first block has
-/// nothing before it to learn from, so it only ever trains and is never held
-/// out. Every other scheme here holds out each sample exactly once.
-///
-/// `gap` drops that many samples between the two sides, which is what purged
-/// and embargoed cross-validation are — a parameter, not a scheme. It uses
-/// neither the classes nor the groups, and unlike the rest `k = 1` is
-/// meaningful: a plain holdout of the tail.
+/// Deliberately **not** a partition: the first block has nothing before it, so it
+/// only ever trains, where every other scheme holds each sample out once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TimeSeries {
     /// How many splits.

@@ -29,8 +29,7 @@ fn shares_add_up_to_one_so_they_can_be_read_as_how_much_of_what_matters() {
 
 #[test]
 fn an_input_the_model_is_not_using_says_so() {
-    // The finding this whole thing exists for: the channel the research was
-    // about costs nothing to remove.
+    // The finding this exists for: the channel the research was about costs nothing.
     assert_eq!(
         said(&[("symptoms", 0.001), ("text", 2.0)]),
         ["IGNORED_INPUT(symptoms)", "SOLE_RELIANCE(text)"]
@@ -51,8 +50,7 @@ fn one_input_carrying_everything_is_worth_knowing_before_it_goes_missing() {
 
 #[test]
 fn a_model_that_loses_nothing_whatever_you_take_away_is_using_none_of_it() {
-    // Every share zero rather than a division by nothing, and every input
-    // flagged — which is exactly right.
+    // Every share zero rather than a division by nothing, and every input flagged.
     let out = said(&[("a", 0.0), ("b", -0.1)]);
 
     assert_eq!(out, ["IGNORED_INPUT(a)", "IGNORED_INPUT(b)"]);
@@ -60,8 +58,7 @@ fn a_model_that_loses_nothing_whatever_you_take_away_is_using_none_of_it() {
 
 #[test]
 fn an_input_the_model_does_better_without_keeps_its_negative() {
-    // Real, and worth seeing rather than clamped away: it means the channel is
-    // actively getting in the way.
+    // Worth seeing rather than clamped: the channel is actively getting in the way.
     let out = drops(&[("noise", -0.4), ("text", 2.0)]);
 
     assert!(out[0].drop < 0.0);

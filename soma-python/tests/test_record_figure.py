@@ -1,8 +1,7 @@
-"""A run, drawn — while it happens and after it is over.
+"""A run, drawn while it happens and after it is over.
 
-The property everything here rests on is that those two are **one figure**: a
-fact read back off a store is the very dict a watcher was handed, so `Live` and
-`progress` fill the same drawing rather than slowly stopping to agree.
+Those two are one figure: a fact read back is the very dict a watcher was
+handed, so `Live` and `progress` cannot slowly stop agreeing.
 """
 
 import math
@@ -63,8 +62,7 @@ def test_live_and_read_back_draw_the_same_thing(g, tmp_path):
 
 
 def test_live_keeps_one_row_per_forward_and_not_one_per_fact(g, tmp_path):
-    # Watching a run for an afternoon must not grow with the facts, only with
-    # the steps: a `forward` of a hundred nodes is one row either way.
+    # It grows with the steps and not the facts: a hundred nodes is one row.
     live = Live()
     run(g, Store(str(tmp_path)), live, steps=12)
 
@@ -72,9 +70,7 @@ def test_live_keeps_one_row_per_forward_and_not_one_per_fact(g, tmp_path):
 
 
 def test_the_smoothed_line_stays_inside_what_was_measured():
-    # A mean cannot leave the range of what it averages. A spline through the
-    # points could, and a loss curve dipping below a minimum that never happened
-    # is exactly the kind of lie this project's figures may not tell.
+    # A spline could dip below a minimum that never happened; a mean cannot.
     raw = [2.0, 0.1, 1.7, 0.3, 1.5, 0.2, 1.1]
 
     smoothed = drawn._smoothed(raw, window=3)
@@ -84,9 +80,7 @@ def test_the_smoothed_line_stays_inside_what_was_measured():
 
 
 def test_the_mean_is_centred_and_not_trailing():
-    # A trailing mean is the same curve shifted right, and drawn over the raw
-    # series that shift reads as the smoothing disagreeing with the measurement.
-    # Nothing is being predicted — every point is already in hand.
+    # A trailing mean is the same curve shifted right, which reads as disagreement.
     raw = [0.0] * 5 + [1.0] * 5
 
     smoothed = drawn._smoothed(raw, window=5)
@@ -102,8 +96,7 @@ def test_asking_for_no_smoothing_gives_back_what_was_measured():
 
 
 def test_a_forward_with_no_loss_is_a_gap_and_not_a_zero(g, tmp_path):
-    # `None` is a break in the line; zero would be a step down to nothing, which
-    # on a loss curve reads as the best result of the run.
+    # `None` breaks the line; zero would read as the best result of the run.
     store = Store(str(tmp_path))
     recorder = Recorder(store, run="tuesday", summarising=["loss"])
     g.forward(0.0, watching=recorder)
@@ -136,8 +129,7 @@ def test_the_title_says_what_the_figure_is_showing(g, tmp_path):
 
 
 def test_a_node_is_coloured_by_where_it_ran_and_by_nothing_else(tmp_path):
-    # The same rule the graph's fill obeys, out of the same table: a device is
-    # green, another machine is orange. Not fast-or-slow, not good-or-bad.
+    # Hue says where, never good-or-bad, out of the same table as the graph.
     on_device = Graph.somatize(Add(1).named("a").on("cuda:0") >> Add(2).named("b"))
     store = Store(str(tmp_path))
     on_device.forward(0.0, watching=Recorder(store, run="tuesday"))
@@ -149,9 +141,7 @@ def test_a_node_is_coloured_by_where_it_ran_and_by_nothing_else(tmp_path):
 
 
 def test_the_graph_and_the_run_are_drawn_from_the_same_table():
-    # A library whose graph is light and whose curves are dark is two libraries,
-    # and the rule CU19 wrote about one table applied one level up the moment
-    # there was a second figure.
+    # A library whose graph is light and whose curves are dark is two libraries.
     assert graph_figure.PALETTE is _theme.PALETTE
 
 
@@ -168,9 +158,7 @@ def test_without_plotly_drawing_says_how_to_get_it(g, tmp_path, monkeypatch):
 
 
 def test_a_live_view_outside_a_notebook_reads_as_nothing(g, tmp_path):
-    # The same wall CU19 hit: plotly answers `{}` with no renderer configured,
-    # and an empty bundle has to become `None` or the cell shows neither a
-    # figure nor a `repr`.
+    # Plotly answers `{}` with no renderer, and an empty bundle must become `None`.
     live = Live()
     run(g, Store(str(tmp_path)), live, steps=2)
 

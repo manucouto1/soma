@@ -1,12 +1,7 @@
-"""The client against a worker that **was already running**.
+"""The client against a worker that was already running: the use case.
 
-It is the whole use case: the worker stood up on its own, in the background, and
-this program only connects and sends it work. The address arrives as an
-argument, as it would from an environment variable or a node file.
-
-`sys.path` and not `PYTHONPATH`: the worker is someone else's process, started
-earlier and from somewhere else, so `net` is **not** within its reach by any
-means. Whatever it uses, it got over the wire.
+The address arrives as an argument. `sys.path` and not `PYTHONPATH`, since the
+worker is somebody else's process and `net` is out of its reach by any means.
 """
 
 import os

@@ -1,9 +1,7 @@
-"""The example's nodes. **Both sides** import this file.
+"""The example's nodes, imported by both sides.
 
-That the catalog is built by a function — rather than travelling — is the
-decision that separates soma from the original soma: an `Arc<dyn Node>`
-does not cross a wire, so either it is there, or it arrives inside an artifact
-someone knows how to open.
+An `Arc<dyn Node>` does not cross a wire, so either the code is there or it
+arrives inside an artifact somebody knows how to open.
 """
 
 import os
@@ -53,11 +51,8 @@ def nodes():
 
 
 def graph(Graph, n, distributed=True):
-    """The same network, distributed or whole here.
-
-    That it is the same expression with and without `.at()` is not a
-    convenience of the test: it is the guarantee. Distributing is a decision
-    about **where**, not a change in what the graph computes.
+    """The same network, distributed or whole. That it is one expression with and
+    without `.at()` is the guarantee: distributing decides where, not what.
     """
     away = (lambda node, host: node.at(host)) if distributed else (lambda node, _: node)
     return Graph.somatize(

@@ -1,19 +1,12 @@
-//! What names what a node produces, before it produces it.
+//! What names a node's output before it exists.
 //!
-//! A key is a Merkle hash **over the recipe** and not over the data: the
-//! identity of the node, what it was built with, the digest of the state it is
-//! settled at, and the keys of its predecessors. Only a root hashes content, so
-//! the key is known before anything runs and changing the classifier does not
-//! touch the key of the embeddings underneath it.
-//!
-//! The core computes none of them: hashing needs an algorithm and the core has
-//! no dependencies, so a `Key` arrives from the [`Keeper`](crate::Keeper) and
-//! this is only the shape it arrives in.
+//! A Merkle hash over the **recipe** — identity, declaration, state, and the
+//! keys above — so only a root hashes content and a key is known before
+//! anything runs. The core computes none: they arrive from a `Keeper`.
 
 use std::fmt;
 
-/// What a node's output is called, wherever it is kept. Text and not bytes
-/// because it is a name: it ends up in an index, a log line and an error.
+/// What a node's output is called. Text, because it ends up in logs and errors.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(
     feature = "serde",
@@ -23,9 +16,7 @@ use std::fmt;
 pub struct Key(String);
 
 impl Key {
-    /// A key somebody else computed. Only a [`Keeper`](crate::Keeper) should be
-    /// calling this: two keys made by different recipes have to be different,
-    /// and nothing here can check that.
+    /// A key somebody else computed. Only a `Keeper` should call it.
     pub fn new(text: impl Into<String>) -> Self {
         Self(text.into())
     }
@@ -42,25 +33,19 @@ impl fmt::Display for Key {
     }
 }
 
-/// What a node's output is called: one name, or one per item.
-///
-/// The second is what a [`.mapped()`](crate::Graph::mapped) node produces: with
-/// one name per node, adding a document to a list of a thousand misses all
-/// thousand; with one per item, the thousand hit and the new one runs.
+/// One name, or one per item — which is what a [`.mapped()`](crate::Graph::mapped)
+/// node produces, so a new document among a thousand runs alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Keys {
     /// The output is one thing and has one name.
     One(Key),
-    /// The output is a list, and each item is named on its own — in order, and
-    /// as long as the list.
+    /// The output is a list, each item named on its own, in order.
     PerItem(Vec<Key>),
 }
 
 impl Keys {
-    /// The one name, if there is one. `None` for a list of them: what a single
-    /// name over many is made of is
-    /// [`Keeper::combine`](crate::Keeper::combine)'s to decide.
+    /// The one name, if there is one. `None` for a list of them.
     pub fn one(&self) -> Option<&Key> {
         match self {
             Self::One(key) => Some(key),
@@ -68,7 +53,7 @@ impl Keys {
         }
     }
 
-    /// Every name in it, in order: one, or as many as there are items.
+    /// Every name in it, in order.
     pub fn each(&self) -> &[Key] {
         match self {
             Self::One(key) => std::slice::from_ref(key),

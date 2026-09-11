@@ -1,8 +1,7 @@
 //! A store that keeps count of what it was asked to do.
 //!
-//! Shared, because the questions this crate exists to answer are questions
-//! about **what was not read**: a version that costs no bytes, a dataset that
-//! is not opened twice. Neither can be asserted without counting.
+//! The questions this crate answers are about what was **not** read, and neither
+//! can be asserted without counting.
 
 use somatize_store::{Bound, Digest, Local, Meta, Store, StoreError};
 use std::sync::Mutex;

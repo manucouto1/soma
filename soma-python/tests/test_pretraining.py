@@ -1,27 +1,8 @@
 """Pretraining a body, settling it, and keeping what it produces.
 
-The case the whole cache was written for, end to end and with real gradients:
-
-1. a **body** worth training once — here two blocks, pretrained against a
-   decoder that is then thrown away;
-2. a **head** that changes twenty times in an afternoon;
-3. and a **tokenizer** that has no gradients at all, no weights and no state,
-   and still costs something to run every time.
-
-The three are nodes and nothing tells them apart but what they return, which is
-the point of a single contract. What tells them apart *here* is what is said
-about them: the tokenizer and the body are settled and kept, the head is not.
-
-What this file is defending, beyond the numbers:
-
-- **a node with no gradients is not a special case.** It is settled like any
-  other, it is kept like any other, and what it produces does not have to be a
-  tensor — a list of ints crosses and is kept without anybody registering a
-  codec for it;
-- **`freeze` settles what was declared, not the graph.** The head keeps its
-  gradient in the same call that takes the body's away;
-- **what is kept is per batch, not per step.** Six epochs over four batches is
-  twenty-four forwards of the head and four of the body.
+The case the cache was written for, with real gradients: a body trained once, a
+head that changes twenty times an afternoon, and a tokenizer with no gradients.
+All three are nodes, and only what is *said* about them differs.
 """
 
 import json
@@ -40,8 +21,7 @@ TEXTS = ["the dog runs", "a cat sleeps", "birds fly high", "the fish swims"]
 
 
 class Tokenize(Node):
-    """Text to ids. Deterministic on purpose: `hash()` of a str is salted per
-    process, and a cache keyed by content cannot live with that."""
+    """Text to ids, deterministic: `hash()` of a str is salted per process."""
 
     def __init__(self):
         self.calls = 0
@@ -112,13 +92,10 @@ class Head(Node):
 
 @pytest.fixture
 def body():
-    """The tokenizer and the two trainable pieces, declared once. The same
-    objects go into every graph below, which is what makes them the same
-    weights."""
+    """Declared once: the same objects in every graph, hence the same weights."""
     torch.manual_seed(0)
     tokenize, embed, block = Tokenize(), Embed(), Block(DIM, HID)
-    # Nobody is named by hand: an id nobody gives comes from the class,
-    # `CleanText` -> `clean_text`, and it is suffixed if it is already taken.
+    # An id nobody gives comes from the class, suffixed if it is taken.
     return tokenize >> embed >> block, (tokenize, embed, block)
 
 
@@ -167,8 +144,7 @@ def test_the_body_runs_once_per_batch_and_the_head_once_per_step(body, batches, 
 
 
 def test_another_head_over_the_same_body_runs_none_of_it(body, batches, tmp_path):
-    # The labchain case: what changes is the head, and what is underneath it was
-    # named before it existed.
+    # The head changes, and what is underneath was named before it existed.
     expression, (tokenize, embed, block) = body
     pretrained(expression, batches)
     _, first = settled(expression, Head(HID, CLASSES), str(tmp_path))
@@ -231,11 +207,7 @@ def test_there_is_one_kept_value_per_node_and_batch(body, batches, tmp_path):
     _, trainer = settled(expression, Head(HID, CLASSES), str(tmp_path))
     trainer.fit(batches, epochs=3)
 
-    # The **values**, not the records. A store holds more written down than one
-    # run's values — the reading of the environment they were produced against,
-    # to look no further — and counting files counted that too. Raising the
-    # number to 13 would have left the test saying *twelve* about something
-    # that was no longer twelve of anything.
+    # The values and not the records, which count the environment readings too.
     kept = [
         json.loads(record.read_text())["name"]
         for record in (tmp_path / "names").rglob("sha256*")
@@ -245,8 +217,7 @@ def test_there_is_one_kept_value_per_node_and_batch(body, batches, tmp_path):
 
 
 def test_a_tokenizer_is_kept_without_anybody_registering_a_codec(body, batches, tmp_path):
-    # What it returns is a list of ints, not a tensor: it crosses as data and is
-    # kept as data. `Opaque` is for what cannot.
+    # A list of ints crosses and is kept as data; `Opaque` is for what cannot.
     expression, (tokenize, _, _) = body
     graph = Graph.somatize(tokenize.frozen().cached())
 
@@ -258,9 +229,7 @@ def test_a_tokenizer_is_kept_without_anybody_registering_a_codec(body, batches, 
 
 
 def test_it_needs_no_freeze_call_because_it_has_no_state(body, tmp_path):
-    # `somatize.torch.freeze` is for turning gradients off and hashing weights.
-    # Something with neither is settled by saying so and nothing else — and the
-    # check before a run knows the difference.
+    # With no gradients and no weights, saying so is all there is to settling.
     expression, (tokenize, _, _) = body
     graph = Graph.somatize(tokenize.frozen().cached())
 
@@ -268,14 +237,10 @@ def test_it_needs_no_freeze_call_because_it_has_no_state(body, tmp_path):
 
 
 def test_it_still_has_to_be_declared_settled(body, batches, tmp_path):
-    # And this is not a formality. The core cannot tell a tokenizer from a net:
-    # what it knows is that everything upstream of something kept has to be
-    # unable to change, and a tokenizer with an adaptive vocabulary would be
-    # exactly the thing that breaks it.
+    # A tokenizer with an adaptive vocabulary is what this refuses.
     expression, (tokenize, embed, block) = body
     graph = Graph.somatize(tokenize >> (embed >> block).frozen().cached())
-    # Obedience is checked first, and it is a different complaint: settle the
-    # body so that what is left is the one being tested.
+    # Obedience is a different complaint, so settle the body out of the way.
     freeze(graph)
 
     with pytest.raises(ValueError, match="tokenize"):
@@ -294,8 +259,7 @@ def test_a_head_that_still_trains_cannot_be_kept(body, batches, tmp_path):
 
 
 def test_a_body_declared_settled_and_never_settled_refuses_to_run(body, tmp_path):
-    # Without the digest of the weights the key does not depend on them, and two
-    # checkpoints of the same class would be kept under one name.
+    # Without the digest, two checkpoints are kept under one name.
     expression, _ = body
     graph = Graph.somatize(expression.frozen().cached() >> Head(HID, CLASSES))
 
@@ -304,8 +268,7 @@ def test_a_body_declared_settled_and_never_settled_refuses_to_run(body, tmp_path
 
 
 def test_the_trainer_settles_what_was_declared_on_its_own(body, batches, tmp_path):
-    # Which is why the tests above never call `freeze` by hand: declaring it is
-    # the graph's half, and `Trainer` does the other one before the first step.
+    # Why the tests above never call `freeze`: `Trainer` does it before step one.
     expression, (_, embed, _) = body
     graph, _ = settled(expression, Head(HID, CLASSES), str(tmp_path))
 
@@ -314,13 +277,8 @@ def test_the_trainer_settles_what_was_declared_on_its_own(body, batches, tmp_pat
 
 
 class Cut(Node):
-    """Has weights and hands out something the backward pass cannot cross.
-
-    It is what a node on **another host** looks like from here — what crosses a
-    wire is the value, not the graph that made it — without needing another host
-    to see it. A cache hit looks the same, and so does a branch the loss never
-    reads: one symptom, one check.
-    """
+    """Weights, and an output the backward pass cannot cross: what a node on
+    another host looks like from here, and what a cache hit looks like too."""
 
     def __init__(self):
         self.layers = nn.Linear(DIM, HID)
@@ -342,9 +300,7 @@ def tensors():
 
 
 def test_training_something_the_gradient_never_reaches_stops(tensors):
-    # Without this the run does not fail: it trains the head, the loss comes
-    # down because the head is learning, and the body never moves. Silently
-    # wrong numbers, which is the one failure worth a type of its own.
+    # Otherwise the loss comes down on the head while the body never moves.
     cut = Cut()
     graph = Graph.somatize(cut >> Head())
     trainer = Trainer(
@@ -362,8 +318,7 @@ def test_training_something_the_gradient_never_reaches_stops(tensors):
 
 
 def test_leaving_them_out_of_the_optimizer_is_how_you_say_it_is_deliberate(tensors):
-    # Split learning is exactly this on purpose: the far side runs its own
-    # backward with its own optimizer, and this one holds only what it trains.
+    # Split learning is this: the far side runs its own backward and optimizer.
     cut = Cut()
     graph = Graph.somatize(cut >> Head())
     head = graph.implementation("head")
@@ -377,8 +332,7 @@ def test_leaving_them_out_of_the_optimizer_is_how_you_say_it_is_deliberate(tenso
 
 
 def test_a_settled_body_is_not_an_orphan(body, batches, tmp_path):
-    # And the everyday case does not trip it: `freeze` leaves `requires_grad`
-    # off, so those parameters are not waiting for a gradient — they are done.
+    # `freeze` leaves `requires_grad` off, so those are done and not waiting.
     expression, _ = body
     _, trainer = settled(expression, Head(HID, CLASSES), str(tmp_path))
 

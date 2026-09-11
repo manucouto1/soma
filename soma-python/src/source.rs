@@ -8,12 +8,9 @@ use pyo3::prelude::*;
 use somatize_core::{Ctx, Node};
 use somatize_data::Parquet;
 
-/// A parquet file in a store, answering spans of rows. A node like any other and
-/// deliberately not special: the DSL, the device, `.at()`, `.cached()` and the
-/// record all reach it because `somatize.data.Parquet` puts a `forward` on it.
-///
-/// What it has that a node does not is [`version`](PySource::version) — what this
-/// dataset **is** — and it costs one lookup and no bytes.
+/// A parquet file in a store, answering spans of rows: a node like any other, so the
+/// DSL, `.at()`, `.cached()` and the record all reach it. What it adds is `version`,
+/// which costs one lookup and no bytes.
 #[pyclass(name = "Source", module = "somatize._somatize", frozen)]
 pub struct PySource {
     inner: Parquet,

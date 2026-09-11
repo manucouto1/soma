@@ -1,13 +1,11 @@
-//! The mechanics every scheme shares: dealing indices out, and putting the folds
-//! back together. Free functions because they are not anybody's — having
-//! `assemble` in **one** place is what makes both sides of every fold ascending
+//! The mechanics every scheme shares: dealing indices out and reassembling
+//! folds. In one place, which is what makes both sides of every fold ascending
 //! by construction rather than by each scheme remembering to.
 
 use super::{Fold, PartitionError};
 use std::collections::BTreeMap;
 
-/// Fewer than two folds is not a cut, and more folds than samples leaves one
-/// empty. Both are the declaration being wrong, not the data.
+/// Fewer than two folds is not a cut, more than samples leaves one empty.
 pub(super) fn checked(k: usize, n: usize) -> Result<(), PartitionError> {
     if k < 2 {
         Err(PartitionError::TooFewFolds { k })
@@ -27,9 +25,8 @@ pub(super) fn in_order(n: usize) -> Vec<usize> {
 pub(super) fn ordering(n: usize, shuffle: Option<u64>) -> Vec<usize> {
     let mut order = in_order(n);
     if let Some(seed) = shuffle {
-        // Fisher-Yates over splitmix64: ten lines against a dependency, and the
-        // seed has to mean the same thing on every machine that reads the same
-        // record — which rules out whatever `rand` defaults to this year.
+        // Fisher-Yates over splitmix64, ours because a seed must mean the same on
+        // every machine that reads the same record.
         let mut state = seed;
         for i in (1..order.len()).rev() {
             order.swap(i, (next(&mut state) % (i as u64 + 1)) as usize);
@@ -47,8 +44,7 @@ fn next(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The indices sharing each key, keyed in ascending key order so the result
-/// does not depend on which sample happened to come first.
+/// The indices sharing each key, in ascending key order so it is stable.
 pub(super) fn grouped_by(keys: &[u32], order: &[usize]) -> BTreeMap<u32, Vec<usize>> {
     let mut out: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for &index in order {
@@ -57,8 +53,7 @@ pub(super) fn grouped_by(keys: &[u32], order: &[usize]) -> BTreeMap<u32, Vec<usi
     out
 }
 
-/// The groups biggest first, ties by key, and the check that there are enough
-/// of them: with fewer groups than folds one fold gets nothing.
+/// Groups biggest first, ties by key; fewer groups than folds leaves one empty.
 pub(super) fn heaviest_first(
     members: BTreeMap<u32, Vec<usize>>,
     k: usize,
@@ -74,8 +69,7 @@ pub(super) fn heaviest_first(
     Ok(ordered)
 }
 
-/// `items` into `k` parts, the first `len % k` of them one longer. That is what
-/// makes the folds differ by at most one when the count does not divide.
+/// `items` into `k` parts, the first `len % k` one longer, so they differ by one.
 pub(super) fn deal(items: &[usize], k: usize) -> Vec<Vec<usize>> {
     let (size, extra) = (items.len() / k, items.len() % k);
     let mut out = Vec::with_capacity(k);

@@ -23,8 +23,7 @@ fn a_class_and_a_group_are_said_separately_and_stack() {
 
 #[test]
 fn one_key_per_sample_or_it_says_which_one_is_short() {
-    // The realistic slip: `y` of a different length than the dataset. It is
-    // caught here and not as a fold that quietly leaves samples out.
+    // `y` of another length, caught here and not as a fold quietly leaving samples out.
     assert_eq!(
         Samples::of(10).by_class(vec![0, 1, 0]),
         Err(SamplesError::Mismatch {
@@ -45,9 +44,7 @@ fn one_key_per_sample_or_it_says_which_one_is_short() {
 
 #[test]
 fn the_values_are_opaque_and_need_not_start_at_zero() {
-    // They are compared, never ordered or counted on: a class is a name that
-    // happens to be a number, which is what makes turning `y` into these one
-    // line on the Python side.
+    // Compared, never ordered: a class is a name that happens to be a number.
     let samples = Samples::of(4).by_class(vec![31337, 4, 31337, 4]).unwrap();
     assert_eq!(samples.strata(), Some(&[31337, 4, 31337, 4][..]));
 }

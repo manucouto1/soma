@@ -1,9 +1,8 @@
 """Whether the model is learning what you think it is learning.
 
 The question that is not about the network at all, and the one a real project
-spent months not asking: symptom channels for a mental-health condition, where
-interpretability and performance came one at a time. The signal was in the
-self-disclosure. Nothing in the architecture was ever going to say so.
+spent months not asking: the signal was in the self-disclosure, and nothing in
+the architecture was ever going to say so.
 """
 
 import pytest
@@ -94,8 +93,7 @@ def test_and_the_shares_say_how_lopsided_it_is():
 
 
 def test_two_channels_that_both_carry_it_say_nothing():
-    # The detector may not cry wolf: a model using both of its inputs is the
-    # ordinary case and has to come back quiet.
+    # A model using both inputs is the ordinary case and must come back quiet.
     torch.manual_seed(0)
     g = two_branches()
     data = []
@@ -120,9 +118,7 @@ def test_nothing_is_trained_and_nothing_is_changed():
 
 
 def test_shuffling_keeps_the_channel_and_breaks_only_what_it_lines_up_with():
-    # A zero is a value, and often an unusually informative one. What is being
-    # asked about is the **correspondence** with the answer, and shuffling is
-    # what destroys exactly that and nothing else.
+    # A zero is a value; shuffling destroys the correspondence and nothing else.
     what = torch.arange(12.0).reshape(4, 3)
 
     moved = shuffled(what, [3, 2, 1, 0])
@@ -132,8 +128,7 @@ def test_shuffling_keeps_the_channel_and_breaks_only_what_it_lines_up_with():
 
 
 def test_an_opaque_is_unwrapped_and_wrapped_again():
-    # Shuffling the wrapper rather than the tensor is a very quiet way of
-    # measuring nothing.
+    # Shuffling the wrapper rather than the tensor measures nothing, quietly.
     what = Opaque(torch.arange(8.0).reshape(4, 2))
 
     moved = shuffled(what, [1, 0, 3, 2])

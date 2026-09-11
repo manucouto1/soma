@@ -1,8 +1,7 @@
 //! The reasoning, against a store in a temporary directory.
 //!
-//! A real `Local` and not a double: what is defended here is that two people
-//! writing at once get two moves, and that is a claim about how a store
-//! behaves under two writers.
+//! A real `Local`: that two people writing at once get two moves is a claim about
+//! how a store behaves under two writers.
 
 use somatize_store::Local;
 use somatize_tree::moves::{
@@ -15,20 +14,13 @@ fn somewhere() -> (tempfile::TempDir, Local) {
     (at, kept)
 }
 
-/// Adds a move covering everything and citing nothing, the ordinary case.
-///
-/// The name is made up here rather than taken from the prose: two moves in one
-/// test often say nearly the same thing, and a slug of that would collide and
-/// report as a bug in naming rather than in the test.
+/// A move covering everything and citing nothing. The name is made up, not slugged:
+/// two moves saying nearly the same thing would collide and read as a naming bug.
 fn plain(moves: &Moves, kind: Kind, prose: &str) -> u32 {
     named(moves, kind, &a_name(), prose)
 }
 
-/// A name nobody else in this binary will take.
-///
-/// Made up rather than slugged from the prose: two moves in one test often say
-/// nearly the same thing, and a collision there would report as a bug in
-/// naming rather than in the test that wrote it.
+/// A name nobody else here will take, made up rather than slugged from the prose.
 fn a_name() -> String {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     format!(
@@ -46,9 +38,7 @@ fn named(moves: &Moves, kind: Kind, name: &str, prose: &str) -> u32 {
 
 #[test]
 fn a_question_nobody_tried_is_a_move_like_any_other() {
-    // The only kind that can exist with nothing under it. A question nobody
-    // has attacked has nowhere to live otherwise, and that is outstanding work
-    // going missing.
+    // A question nobody has attacked has nowhere else to live: outstanding work.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
 
@@ -79,8 +69,7 @@ fn a_validates_pointing_at_an_attempt_means_nothing_and_is_refused() {
 
 #[test]
 fn answering_and_validating_are_not_the_same_verb() {
-    // Folding hypothesis into question erased exactly this: one gets answered,
-    // the other gets validated or refuted.
+    // Folding the two erased this: one gets answered, the other validated or refuted.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(&moves, Kind::Question, "why does recall fall?");
@@ -119,8 +108,7 @@ fn answering_and_validating_are_not_the_same_verb() {
 
 #[test]
 fn three_partial_answers_push_a_question_without_closing_it() {
-    // *Does more capacity help?* is not settled at once: three attempts get
-    // generated and each answers part. Neither open nor closed.
+    // Three attempts each answer part: neither open nor closed.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(
@@ -170,9 +158,7 @@ fn one_that_settles_it_is_enough_to_call_it_answered() {
 
 #[test]
 fn validating_and_refuting_over_different_situations_is_no_contradiction() {
-    // The combination case: A alone worked, A+B cancel out. Two facts about
-    // two situations. Counting them as a conflict would call the most
-    // instructive thing in an investigation a contradiction.
+    // A alone worked, A+B cancel: two facts about two situations, not a conflict.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = plain(&moves, Kind::Hypothesis, "more capacity improves it");
@@ -209,10 +195,8 @@ fn validating_and_refuting_over_different_situations_is_no_contradiction() {
 
 #[test]
 fn depends_is_not_the_same_as_in_part() {
-    // Came out of running the whole case: both used one word for two things.
-    // A half-answered question is pushed along; a hypothesis that holds here
-    // and not there has a conditional answer, which is the most informative
-    // outcome an investigation gives.
+    // One word for two things: a hypothesis holding here and not there has a
+    // conditional answer, the most informative outcome there is.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = plain(&moves, Kind::Hypothesis, "it improves");
@@ -298,8 +282,7 @@ fn a_scope_of_everything_touches_any_other() {
 
 #[test]
 fn a_scope_drags_along_whatever_hangs_under_its_root() {
-    // *The whole encoder branch* is a root, not an enumeration. That is what
-    // makes asking whether two scopes touch affordable.
+    // A root and not an enumeration, which is what makes asking about overlap cheap.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let branch = plain(&moves, Kind::Attempt, "the encoder branch");
@@ -339,8 +322,7 @@ fn a_scope_drags_along_whatever_hangs_under_its_root() {
 
 #[test]
 fn one_move_hangs_under_two_questions_at_once() {
-    // The case that forces the DAG: the combination is about two answers
-    // interacting and fits under neither question.
+    // What forces the DAG: a combination fits under neither question.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q1 = plain(&moves, Kind::Question, "does it improve interpretability?");
@@ -357,8 +339,7 @@ fn one_move_hangs_under_two_questions_at_once() {
 
 #[test]
 fn combines_is_an_edge_from_attempt_to_attempt_and_is_not_hanging() {
-    // It says this attempt **is** the composition of those, which is what lets
-    // *each worked alone, together they cancel* be read.
+    // It says this attempt *is* their composition, which is what lets it be read.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let (a, b) = (
@@ -392,8 +373,7 @@ fn combines_is_an_edge_from_attempt_to_attempt_and_is_not_hanging() {
 
 #[test]
 fn a_cycle_is_refused_when_written_and_not_when_walked() {
-    // With `under` multivalued the shape can no longer be trusted, and a cycle
-    // hangs every later walk — including the one that would draw it.
+    // A cycle hangs every later walk, including the one that would draw it.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let (a, b, c) = (
@@ -410,8 +390,7 @@ fn a_cycle_is_refused_when_written_and_not_when_walked() {
 
 #[test]
 fn an_attempt_cites_layer_one() {
-    // The only kind that touches it, and what ties the reasoning to something
-    // that can be run again.
+    // What ties the reasoning to something that can be run again.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
 
@@ -461,8 +440,7 @@ fn rewording_the_prose_does_not_erase_what_came_before() {
 
 #[test]
 fn nobody_writing_at_the_same_time_loses_their_move() {
-    // The property `claim` exists for, and why this is not a row somebody
-    // updates: two machines over one NFS mount are both heard.
+    // What `claim` is for: two machines over one NFS mount are both heard.
     let (_at, kept) = somewhere();
     let kept = &kept;
 
@@ -494,9 +472,8 @@ fn two_investigations_in_one_store_do_not_see_each_other() {
 
 #[test]
 fn saying_it_again_corrects_the_scope_instead_of_duplicating_it() {
-    // Changing your mind about **where** a finding holds is the ordinary case:
-    // believed general, turned out to be one branch's. If both edges survived,
-    // widening a scope would count as saying it twice.
+    // Believed general, turned out to be one branch's. Both edges surviving would
+    // count widening a scope as saying it twice.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let h = plain(&moves, Kind::Hypothesis, "more capacity improves it");
@@ -589,8 +566,7 @@ fn abandoning_a_line_reaches_the_commits_its_attempts_cite() {
 
 #[test]
 fn an_attempt_hung_after_the_decision_is_born_abandoned() {
-    // The case that justifies deriving it rather than storing it: nobody goes
-    // back to mark anything, and the whole line still reads dead.
+    // Nobody goes back to mark anything, and the whole line still reads dead.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(&moves, Kind::Question, "more capacity?");
@@ -610,9 +586,7 @@ fn an_attempt_hung_after_the_decision_is_born_abandoned() {
 
 #[test]
 fn forking_off_an_abandoned_attempt_starts_clean() {
-    // And this is the opposite, on purpose. Trying something else **because**
-    // that did not work is the move you make at a dead end: inheriting the
-    // abandonment down git ancestry would mark it as more of the same.
+    // Trying something else *because* that failed is the move you make at a dead end.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(&moves, Kind::Question, "more capacity?");
@@ -626,8 +600,7 @@ fn forking_off_an_abandoned_attempt_starts_clean() {
         .unwrap();
     moves.hang(d, a).unwrap();
 
-    // How `placed` hangs a fork: off the parents of whatever cited the
-    // starting commit, not off that attempt itself.
+    // `placed` hangs a fork off the parents of whatever cited the commit.
     tried(&moves, "and what if depth instead of capacity", "bbb", &[q]);
 
     let decided = moves.decided().unwrap();
@@ -637,9 +610,7 @@ fn forking_off_an_abandoned_attempt_starts_clean() {
 
 #[test]
 fn a_decision_with_no_scope_is_about_where_it_hangs_not_the_tree() {
-    // Without this, writing *this line is dead* while looking at one attempt
-    // would mark the whole investigation, quietly. For a question, no scope
-    // means about everything; for a decision it would be a trap.
+    // No scope means everything for a question; for a decision it would be a trap.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let one = plain(&moves, Kind::Question, "capacity?");
@@ -717,11 +688,8 @@ fn a_course_on_something_that_is_not_a_decision_is_refused() {
 
 #[test]
 fn correcting_a_decisions_scope_makes_it_reach_the_commits() {
-    // The bug this closes came out of running it: a decision written while
-    // looking at a finding reached the finding, and a finding is not a line —
-    // nothing hangs off it and it cites no commit — so the decision reached
-    // nowhere and the line went on reading alive. Without a correctable scope
-    // there would be no fix but writing it again.
+    // A decision scoped to a finding reached nowhere — a finding is not a line — so
+    // the line read alive, and without a correctable scope there was no fix.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(&moves, Kind::Question, "capacity?");
@@ -812,9 +780,7 @@ fn a_course_in_a_rewording_of_something_that_decides_nothing_is_refused() {
 
 #[test]
 fn an_attempt_can_cite_a_trial_after_it_was_written() {
-    // The trials run after the attempt is noted, so the evidence is added
-    // afterwards. If it could only travel at creation, an attempt could never
-    // point at what was run with it.
+    // Evidence is added afterwards, or an attempt could never point at what ran.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let a = tried(&moves, "x2", "aaa", &[]);
@@ -841,8 +807,7 @@ fn an_attempt_can_cite_a_trial_after_it_was_written() {
 
 #[test]
 fn citing_the_same_thing_twice_does_not_duplicate_it() {
-    // Two people looking at one screen would ask for it, and a list with the
-    // same trial twice says nothing a list with it once does not.
+    // A list with the same trial twice says nothing the one with it once does not.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let a = tried(&moves, "x2", "aaa", &[]);
@@ -859,8 +824,7 @@ fn citing_the_same_thing_twice_does_not_duplicate_it() {
 
 #[test]
 fn a_question_cites_neither_commits_nor_trials() {
-    // It is about moves, not layer-1 pieces. Letting it cite would let it
-    // point at a commit with nobody knowing what that means.
+    // About moves, not layer-1: citing would point at a commit meaning nothing.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = plain(&moves, Kind::Question, "capacity?");
@@ -924,8 +888,7 @@ fn citing_touches_neither_the_prose_nor_the_scope_nor_the_course() {
 
 #[test]
 fn a_move_is_reached_by_the_name_its_author_chose() {
-    // The whole reason a name exists: the id works while somebody is holding
-    // it, and this is the process that never saw it created.
+    // The id works while somebody holds it; this is the process that never saw it.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     let q = named(
@@ -942,9 +905,8 @@ fn a_move_is_reached_by_the_name_its_author_chose() {
 
 #[test]
 fn finding_a_name_costs_one_lookup_and_not_a_walk_of_every_move() {
-    // Said as a test because it is the reason the name has a record of its
-    // own: `go` and every `--under` ask this, and answering it by reading the
-    // whole reasoning would make the cheapest question the most expensive one.
+    // Why the name has a record: reading the whole reasoning would make the cheapest
+    // question the most expensive one.
     let (_at, kept) = somewhere();
     let moves = Moves::of("t", &kept);
     for n in 0..20 {

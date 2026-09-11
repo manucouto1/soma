@@ -1,22 +1,15 @@
-//! The verdict, on its way to Python. A thin translation and nothing else: the
-//! numbers arrive as a dict, the bounds as a `Thresholds`, and what comes back
-//! is a list of strings.
+//! The verdict, on its way to Python: numbers in as a dict, names out.
 //!
-//! As a dict because that is how they were **written down** — a health fact is a
-//! record entry like any other. So a diagnosis over a stored record and one over
-//! a run in flight take the same argument, which is what makes the invariant
-//! testable rather than aspirational.
+//! A dict because that is how they were **written down**, so a diagnosis over a
+//! stored record and one in flight take the same argument.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-// Aliased, because the function this crate exposes to Python has the same
-// name — it is the same question asked from the other side of the wall.
+// Aliased: the same question asked from the other side of the wall.
 use somatize_health::{Seen, Thresholds, verdict as taken};
 
-/// The bounds a verdict is taken at. **The whole of the opinion, and it is
-/// data**: change one and the same record answers differently, without
-/// training again.
+/// The bounds a verdict is taken at: the whole of the opinion, and it is data.
 #[pyclass(name = "Thresholds", module = "somatize._somatize")]
 #[derive(Clone)]
 pub struct PyThresholds {
@@ -25,11 +18,8 @@ pub struct PyThresholds {
 
 #[pymethods]
 impl PyThresholds {
-    /// The defaults, with whatever you name overridden.
-    ///
-    /// They come from the original soma — tuned for LayerNorm-ish activations
-    /// and Adam-sized steps — plus the literature for the three it did not
-    /// have. They are a starting point and they are meant to be argued with.
+    /// The defaults, overridden by name. From the original soma plus the literature,
+    /// and meant to be argued with.
     #[new]
     #[pyo3(signature = (**over))]
     fn new(over: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
@@ -56,8 +46,7 @@ impl PyThresholds {
                 "plasticity_growth" => inner.plasticity_growth = what,
                 "gain_drift" => inner.gain_drift = what,
                 other => {
-                    // Named, and refused. A threshold quietly ignored is an
-                    // argument somebody thinks they won.
+                    // Named and refused: a threshold quietly ignored is an argument somebody won.
                     return Err(PyValueError::new_err(format!(
                         "`{other}` is not a threshold; there are: grad_low, grad_high, dead_eps, \
                          dead_frac, saturated_at, saturated_frac, update_low, update_high, \
@@ -70,9 +59,7 @@ impl PyThresholds {
         Ok(Self { inner })
     }
 
-    /// What they are, as a dict — for writing them down beside a diagnosis, so
-    /// that an alarm from last week can be read with the bounds it was taken
-    /// at.
+    /// What they are, to write beside a diagnosis, so last week's alarm keeps its bounds.
     fn as_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let said = PyDict::new(py);
         let t = &self.inner;
@@ -110,9 +97,8 @@ impl PyThresholds {
     }
 }
 
-/// What is wrong with these numbers, as a list of names. Named `verdict` like
-/// the Rust it wraps, so `somatize.health.diagnose` is the only `diagnose` there
-/// is. Anything missing is **not measured**, which is not zero and not healthy.
+/// What is wrong with these numbers. Anything missing is **not measured**, which is
+/// neither zero nor healthy.
 #[pyfunction]
 #[pyo3(signature = (seen, thresholds = None))]
 pub fn verdict(
@@ -162,19 +148,11 @@ pub fn verdict(
         .collect())
 }
 
-/// What each input turned out to be worth: its name, its share, and the raw
-/// difference it made.
-///
-/// A `type` and not a bare tuple in the signature, because clippy is right:
-/// three unnamed numbers in a return position is a thing nobody can read twice.
+/// What an input turned out to be worth: name, share, and the difference it made.
 type Worth = (String, f64, f64);
 
-/// What each input is worth, and what is wrong with that.
-///
-/// `drops` is `{name: how much worse the score gets without it}`, measured by
-/// whoever has the data — this side only divides and compares. What comes back
-/// is `(shares, flags)`: the share each input is of what all of them are worth,
-/// and the two ways that goes wrong.
+/// What each input is worth, and what is wrong with that. `drops` is measured by
+/// whoever has the data; this side divides and compares.
 #[pyfunction]
 #[pyo3(signature = (drops, thresholds = None))]
 pub fn leaning(
@@ -200,33 +178,23 @@ pub fn leaning(
     ))
 }
 
-/// Which family of trouble a flag belongs to, by name.
-///
-/// So a figure can give each family a colour: six alarms that all look the same
-/// are one alarm, and the first question anybody asks of four findings is
-/// whether they are four problems or one.
+/// Which family of trouble a flag belongs to, so a figure can colour it: six alarms
+/// that look alike are one alarm.
 #[pyfunction]
 pub fn family(flag: &str) -> PyResult<String> {
     Ok(known(flag)?.family().to_string())
 }
 
-/// What a flag means and what to do about it, by name.
-///
-/// Beside the flag and not in whoever draws it: the bounds and the advice are
-/// one opinion, and splitting them is how a dashboard ends up saying something
-/// this library never said.
+/// What a flag means and what to do. Beside the flag: bounds and advice are one
+/// opinion, and splitting them is how a dashboard says what this never said.
 #[pyfunction]
 pub fn about(flag: &str) -> PyResult<String> {
     Ok(known(flag)?.about().to_string())
 }
 
-/// The flag that name is, whatever it counts.
-///
-/// A list and not a `match`, because it goes the other way: a name arrives as
-/// text out of a record and has to find its variant — so **the compiler does not
-/// keep it**, and a variant added to the enum and not here parses as nothing. It
-/// has happened. The tests that catch it ask every flag a run raises, and every
-/// flag a **probe** raises, what to do about itself.
+/// The flag that name is. A list and not a `match` because it goes the other way,
+/// so **the compiler does not keep it** — a variant added to the enum and not here
+/// parses as nothing. It has happened; the tests ask every flag about itself.
 fn known(flag: &str) -> PyResult<somatize_health::Flag> {
     use somatize_health::Flag;
     let bare = flag.split('(').next().unwrap_or(flag);

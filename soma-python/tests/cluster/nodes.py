@@ -1,13 +1,7 @@
-"""The nodes the cluster runs, and **the containers cannot see this file**.
+"""The nodes the cluster runs, and the containers cannot see this file.
 
-That is the whole reason it is a module of its own: it is mounted nowhere, it is
-in no image, and no `PYTHONPATH` over there names it. Whatever a worker executes
-out of here got there by travelling, and if it did not travel the worker has to
-say so instead of guessing.
-
-They are plain Python on purpose, torch aside: what is being tested is the wire,
-and a 2.5 GB image per worker would be paying for a tensor nobody looks at. The
-one that needs a GPU says so in its name.
+Mounted nowhere and in no image, so whatever a worker executes out of here
+travelled.
 """
 
 from __future__ import annotations
@@ -19,8 +13,7 @@ from somatize import Node
 
 
 def whereabouts():
-    """Which machine and which process. The container's hostname is its id, so
-    two of them cannot pretend to be one."""
+    """Which machine and which process; a container's hostname is its id."""
     return {"host": os.uname().nodename, "pid": float(os.getpid())}
 
 
@@ -39,12 +32,7 @@ class Wrap(Node):
 
 
 class Slow(Node):
-    """Takes its time, so that two of them overlapping is visible from outside.
-
-    A rendezvous through a shared file is what the same-machine tests use; across
-    containers the honest way is the clock — two of these in a wave take about as
-    long as one, or they did not overlap.
-    """
+    """Takes its time: across containers the clock is the honest way to see two overlap."""
 
     SECONDS = 0.6
 
@@ -54,11 +42,7 @@ class Slow(Node):
 
 
 class Sized(Node):
-    """Produces something worth keeping: a list as long as you say.
-
-    Not a tensor, so that a worker with no torch can keep it — what is kept is a
-    value, and a value does not have to be a tensor.
-    """
+    """Produces a list and not a tensor, so a worker with no torch can keep it."""
 
     def __init__(self, how_many=1000):
         self.how_many = how_many
@@ -69,12 +53,7 @@ class Sized(Node):
 
 
 class OnTheDevice(Node):
-    """Says where torch put its tensor, which is the only thing worth asking of
-    a placement that crossed a wire.
-
-    It obeys `ctx.device` the way any placed node does — the core says where and
-    the node moves itself — and reports what it ended up with.
-    """
+    """Says where torch put its tensor, obeying `ctx.device` like any placed node."""
 
     def forward(self, x, ctx):
         import torch
@@ -92,12 +71,8 @@ class OnTheDevice(Node):
 
 
 class Stamp(Node):
-    """Answers something that cannot be answered twice the same.
-
-    A clock reading is the honest way to see a cache across machines: if the
-    second run — on **another worker** — comes back with the same reading and the
-    first one's hostname, it did not compute anything, it read what the other one
-    left in the store they share.
+    """A clock reading, unanswerable twice the same: a second run coming back with the
+    first one's hostname read the store they share instead of computing.
     """
 
     def forward(self, x, ctx):
@@ -105,11 +80,8 @@ class Stamp(Node):
 
 
 class Trainable(Node):
-    """Weights on the far side, and nothing to receive their gradient here.
-
-    From the client this is the trap: it runs, it produces, the loss comes down
-    because whatever is downstream of it **is** learning — and these weights
-    never move. What crosses a wire is the value, not the graph that made it.
+    """Weights on the far side with nothing to receive their gradient here: the loss
+    falls because what is downstream learns, and these never move.
     """
 
     def __init__(self, wide=8, tall=6):
@@ -129,24 +101,8 @@ class Trainable(Node):
 class ByHand(Node):
     """**The control, and nobody should ever write this.** [`Slab`] is the API.
 
-    Split learning done manually: one node that is told which half of the pass it
-    is in and branches on it, keeping its own activation and driving its own
-    optimizer. Every line of it is work the framework is supposed to do, and it
-    is here for exactly one reason — so that
-    `test_the_trainer_writes_that_same_loop` can put it beside a `Trainer` over a
-    plain `Slab` and show the two produce **the same losses, step for step**.
-
-    That comparison is the whole point: a framework that cannot be checked
-    against the thing it replaces is asking to be trusted. So this is what it is
-    checked against, and what it says about the node contract is worth reading —
-
-    Two messages and one node, because a node is one contract: forward keeps its
-    activation alive **here**, where its autograd graph is; backward takes the
-    gradient of the seam — a tensor like any other — and carries on with the
-    chain rule from there. Nothing about the weights ever travels.
-
-    — but a user writes `Slab` and never learns any of it happened. In torch
-    nobody branches on forward versus backward, and nobody does here either.
+    Split learning by hand, so `test_the_trainer_writes_that_same_loop` can put it
+    beside a `Trainer` and show the two give the same losses, step for step.
     """
 
     def __init__(self, wide=8, tall=6, lr=0.1):
@@ -184,9 +140,7 @@ class Head(Node):
         import torch
         from somatize import Opaque
 
-        # A tensor as it is: what a `Trainer` hands the near half of a cut is the
-        # **seam**, and building a tensor out of a tensor detaches it — the
-        # gradient would never reach the far side.
+        # Building a tensor out of a tensor detaches it from the seam.
         landed = x if torch.is_tensor(x) else torch.tensor(x, dtype=torch.float32)
         return Opaque(self.lin(landed))
 
@@ -195,15 +149,8 @@ class Head(Node):
 
 
 class Slab(Node):
-    """A layer, and nothing else: no optimizer, no state between calls, no idea
-    anybody is going to train it. The same class whether it runs here or there,
-    and the same one a `Trainer` hands to a `Split`.
-
-    **This is what split learning looks like to a user**, and the contrast with
-    [`ByHand`] is the point: no branch on which half of the pass this is, no
-    activation held by hand, no optimizer of its own. It is a layer. That the two
-    come out equal is what `test_the_trainer_writes_that_same_loop` proves, and
-    `spam.Embed` is the same shape doing real work.
+    """A layer and nothing else: no optimizer, no state between calls, no idea anybody
+    will train it. What split learning looks like to a user, against [`ByHand`].
     """
 
     def __init__(self, wide=8, tall=6):
@@ -223,19 +170,12 @@ class Slab(Node):
 
 
 class Counts(Node):
-    """How many times **this object** has been asked, over there.
-
-    What makes visible from here something that otherwise has no symptom: a
-    second graph reaching the catalog the worker has **live**, instead of
-    provisioning it again. If the artifact came out with another id — and it
-    did, until the nodes were sorted before packing — the worker would unpack a
-    new object and the count would start over.
+    """How many times this object was asked over there, which shows a second graph
+    reaching the live catalog. It restarts if the artifact id changes, and it did.
     """
 
     def __init__(self, called="one"):
-        # A name so that two of them are **two different pickles**: with the same
-        # state they are indistinguishable, and a test over their order would be
-        # comparing the same bytes with themselves.
+        # A name, or two with the same state are the same bytes.
         self.called = called
         self.times = 0
 

@@ -1,14 +1,9 @@
 //! What was run with a version: the trials, their states and their curves.
 //!
-//! A commit is the version and does not change. What gets tried with it grows
-//! without end — a hundred trials, three analyses, a report — and none of that
-//! can touch a commit's hash, so it is **associated** with the version rather
-//! than versioned. soma writes it from the machine running the study; here it
-//! is only read, because whoever claimed a trial is its only writer and a
-//! second one would invent a race that does not exist today.
+//! What gets tried grows without end and cannot touch a commit's hash, so it is
+//! **associated** with the version rather than versioned. Read-only here.
 //!
-//! The name is the whole of the coupling. soma binds each trial to
-//! `<study>/trial/<n>/<attempt>`, and a study's name is any string:
+//! The name is the whole of the coupling:
 //!
 //! ```text
 //! exp/<tree>/<commit>              ← that version's study
@@ -16,17 +11,9 @@
 //! exp/<tree>/<commit>/said/2       ← what somebody said about that commit
 //! ```
 //!
-//! A commit's study **is** the prefix its journal already lives under, so the
-//! trials land beneath it with no line of soma changing: no correspondence
-//! record, no index to keep. And the store's cost rule holds — state, point and
-//! score are in the **record** — so counting forty commits' trials is one scan
-//! and only the curve is paid for when somebody asks to see it.
-//!
-//! What cannot be said from here is **which is best**: whether `0.0837` is good
-//! depends on a direction that lives in the `Goal` handed to a sampler and is
-//! written in no record. Guessing it would be the quiet lie this tool exists
-//! not to let past, so either `soma-tree.toml` declares it or it is not said,
-//! and the range — true without knowing the direction — is shown instead.
+//! State, point and score are in the record, so counting forty commits is one
+//! scan. **Which is best** cannot be said here: the direction is in no record,
+//! so either `soma-tree.toml` declares it or the range is shown instead.
 
 use serde::{Deserialize, Serialize};
 use somatize_store::{Digest, Store};
@@ -64,22 +51,17 @@ impl Goal {
     }
 }
 
-/// A trial, as it comes back from a scan.
-///
-/// The states are soma's and not this side's — `running`, `done`, `pruned`,
-/// `failed` — and travel as text, so a growing vocabulary is not two places to
-/// migrate.
+/// A trial, as a scan returns it. The states are soma's and travel as text.
 #[derive(Debug, Clone, Serialize)]
 pub struct Trial {
     pub trial: u32,
-    /// Which attempt. The highest wins: claiming is a link, so a trial whose
-    /// machine died is rescued by claiming the next one.
+    /// Which attempt. The highest wins, so a dead machine's trial is rescued.
     pub attempt: u32,
     pub state: Option<String>,
     /// The configuration that ran, as `str(point)` wrote it.
     pub point: Option<String>,
-    /// Absent while running. Present on a `pruned`, and **not comparable**
-    /// with a `done`'s: it was measured after fewer epochs.
+    /// Absent while running. A `pruned`'s is real and not comparable with a
+    /// `done`'s, having been measured after fewer epochs.
     pub score: Option<f64>,
     pub who: Option<String>,
     pub when: u64,
@@ -122,8 +104,7 @@ pub struct Tally {
     /// The range of what is comparable, true without knowing the direction.
     pub lowest: Option<f64>,
     pub highest: Option<f64>,
-    /// The best **only if somebody declared which way is better**. `None`
-    /// otherwise, and then the range is shown in its place.
+    /// The best, only if somebody declared which way is better.
     pub best: Option<f64>,
 }
 
@@ -154,9 +135,7 @@ impl<'a> Trials<'a> {
         format!("exp/{}/{commit}", self.tree)
     }
 
-    /// A commit's trials, the highest attempt of each, in order.
-    ///
-    /// One scan and no fetches.
+    /// A commit's trials, highest attempt of each, in one scan.
     pub fn of_commit(&self, commit: &str) -> Result<Vec<Trial>, Trouble> {
         let mut best: BTreeMap<u32, Trial> = BTreeMap::new();
         let under = format!("{}/trial/", self.study(commit));
@@ -174,9 +153,7 @@ impl<'a> Trials<'a> {
                             attempt,
                             state: beside(&bound.meta, "state").map(str::to_string),
                             point: beside(&bound.meta, "point").map(str::to_string),
-                            // Python's `repr(float(score))`, which Rust reads
-                            // the same. A trial with no score is preferable to
-                            // one with an invented score.
+                            // Python's `repr(float)`, which Rust reads the same.
                             score: beside(&bound.meta, "score").and_then(|one| one.parse().ok()),
                             who: beside(&bound.meta, "who").map(str::to_string),
                             when: bound.when,
@@ -189,14 +166,10 @@ impl<'a> Trials<'a> {
         Ok(best.into_values().collect())
     }
 
-    /// How many trials each commit has and how they are going, in **one scan**.
-    ///
-    /// Asking commit by commit would be forty walks of the store to draw a list
-    /// of forty rows.
+    /// How each commit's trials are going, in one scan rather than forty.
     pub fn counted(&self) -> Result<BTreeMap<String, Tally>, Trouble> {
         let under = format!("exp/{}/", self.tree);
-        // The highest attempt of each `(commit, trial)` before counting:
-        // counting the records would count a rescued trial twice.
+        // Highest attempt first: counting records counts a rescued trial twice.
         let mut best: BTreeMap<(String, u32), Highest> = BTreeMap::new();
         for bound in self.kept.bound().map_err(Trouble::Store)? {
             let Some(rest) = bound.name.strip_prefix(&under) else {
@@ -236,9 +209,8 @@ impl<'a> Trials<'a> {
                 Some("failed") => tally.failed += 1,
                 _ => {}
             }
-            // Only a `done`'s enters the range: a `pruned`'s is real and not
-            // comparable — measured after fewer epochs — and it would make the
-            // range wider than anything anybody measured.
+            // Only a `done`'s: a `pruned`'s would widen the range past anything
+            // anybody measured.
             if let (Some("done"), Some(score)) = (one.state.as_deref(), one.score) {
                 comparable.entry(commit).or_default().push(score);
             }
@@ -272,10 +244,7 @@ struct Highest {
     score: Option<f64>,
 }
 
-/// The `(trial, attempt)` that name is, or `None` if it is not one.
-///
-/// A question and not an assumption, as in soma and for the same reason: a
-/// store holds whatever anybody put in it.
+/// The `(trial, attempt)` that name is: a question, since a store holds anything.
 fn numbered(name: &str, under: &str) -> Option<(u32, u32)> {
     let rest = name.strip_prefix(under)?;
     let (trial, attempt) = rest.split_once('/')?;

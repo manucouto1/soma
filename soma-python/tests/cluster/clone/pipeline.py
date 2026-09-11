@@ -1,12 +1,7 @@
-"""The version of the code a worker with the project **already has**.
+"""The version of the code a worker with the project already has.
 
-This file is mounted read-only into `worker-a` and `worker-b`, and the client
-imports this very copy: both sides are at the same version, which is what
-`mode="project"` needs in order to send forty bytes instead of a pickle.
-
-`clone_old/pipeline.py` is the same module one version behind. Nothing about it
-is staged: it is another file, in another image's mount, and the fingerprints
-come out different because the code is different.
+Mounted read-only into `worker-a` and `worker-b`, and imported by the client, so
+both sides are at one version and `mode="project"` sends forty bytes.
 """
 
 from somatize import Node

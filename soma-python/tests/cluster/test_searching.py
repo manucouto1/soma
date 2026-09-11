@@ -1,24 +1,12 @@
 """What is asserted about the study in `searching.py`.
 
-**The code being tested is not here.** It is in two files next to this one, and
-they are the point — this file only starts them and checks what came out:
+**The code being tested is not here**: `spam.py` is the domain and `searching.py`
+the study, and that one is the whole use case in one screen. This file starts
+them and checks what came out — the first level-3 test with a real pipeline
+under it rather than a tensor of noise.
 
-* `spam.py` — the domain: the messages, and the three nodes that classify them.
-  What a user's own project would contain.
-* `searching.py` — the study: the space, the sampler, the pruner, how a
-  configuration becomes a graph, and the loop. **Read this one.** It is the whole
-  use case in one screen and there is nothing test-shaped in it.
-
-Everything else in this directory tests one property against containers. This
-tests the use case they add up to, and it is the first test of level 3 with a
-real pipeline under it rather than a tensor of noise.
-
-Each machine gets **workers of its own**, and that is not a detail: a worker
-holds one catalog, so two machines running different graphs against the same one
-is the second of them being told to reconnect. What they share is the directory,
-which is the only thing they should share. Both machines still say `.at("a")` and
-`.at("gpu")` — what those names resolve to is each machine's business, which is
-the whole reason a host is a name.
+Each machine gets workers of its own, because a worker holds one catalog. What
+they share is the directory.
 """
 
 from __future__ import annotations
@@ -38,8 +26,7 @@ from .searching import EPOCHS, STUDY, TRIALS, sampler, space
 
 HERE = Path(__file__).resolve().parent
 
-#: Which pair of workers each machine of the study gets. Two, because there are
-#: two workers with torch in them and a machine searching needs one to itself.
+#: Two, because a machine searching needs a worker with torch to itself.
 PAIRS = [("a", "gpu"), ("b", "gpu-b")]
 
 MESSAGES = 600
@@ -47,8 +34,7 @@ MESSAGES = 600
 
 @pytest.fixture(scope="session")
 def data():
-    """The messages, fetched once. Skips if the hub cannot be reached — a suite
-    that goes red because somebody's wifi did says nothing about this library."""
+    """The messages, fetched once; skips if the hub cannot be reached."""
     pytest.importorskip("datasets")
     try:
         return spam.messages(MESSAGES)
@@ -85,8 +71,7 @@ def searched(tmp_path_factory, cluster, two_with_torch, data):
 
 
 def test_every_trial_ran_exactly_once_across_all_of_them(searched):
-    # No queue, no messages, no coordinator. A claim is a claim, and that is the
-    # whole of how eight trials get divided between the machines.
+    # No queue and no coordinator: a claim divides the eight trials.
     _, took = searched
 
     everything = sorted(one["trial"] for machine in took for one in machine)
@@ -96,10 +81,7 @@ def test_every_trial_ran_exactly_once_across_all_of_them(searched):
 
 
 def test_and_they_searched_what_one_machine_alone_would_have(searched):
-    # The claim underneath the whole design: `ask` is a function of the index, so
-    # spreading a study over several machines does not change **which**
-    # configurations get tried. If it did, a distributed run and a local one
-    # would be two different searches and neither would mean anything.
+    # `ask` is a function of the index, so spreading it tries the same points.
     store, _ = searched
 
     tried = [str(one["point"]) for one in trials(store, space, study=STUDY)]
@@ -117,9 +99,7 @@ def test_the_record_says_which_machine_ran_which(searched):
 
 
 def test_something_it_tried_actually_learnt_to_tell_spam_from_ham(searched):
-    # Thirteen per cent of these messages are spam, so "always ham" is already
-    # right 87% of the time and its loss sits around 0.39. A configuration that
-    # gets well under that found something in the words.
+    # 13% spam, so "always ham" already scores ~0.39 and under that is real.
     _, took = searched
 
     best = min(
@@ -130,8 +110,7 @@ def test_something_it_tried_actually_learnt_to_tell_spam_from_ham(searched):
 
 
 def test_the_configurations_are_not_all_the_same_one(searched):
-    # A sampler that returns the same point every time would pass every test
-    # above. Eight trials, eight configurations, spread over the space.
+    # A sampler returning one point every time would pass everything above.
     store, _ = searched
 
     tried = [str(one["point"]) for one in trials(store, space, study=STUDY)]
@@ -140,8 +119,7 @@ def test_the_configurations_are_not_all_the_same_one(searched):
 
 
 def test_what_was_given_up_on_stopped_early_and_what_was_not_ran_to_the_end(searched):
-    # A pruner stops nothing: it answers, and the loop stops calling `step`. So
-    # the evidence it worked is the shape of the curves, not a flag.
+    # A pruner answers and the loop stops, so the evidence is the curves.
     _, took = searched
     every = [one for machine in took for one in machine]
 
@@ -154,8 +132,7 @@ def test_what_was_given_up_on_stopped_early_and_what_was_not_ran_to_the_end(sear
 
 
 def test_a_trial_that_was_given_up_on_is_not_a_configuration_that_scored_badly(searched):
-    # Its score is real and it is **not** comparable: measured after fewer
-    # epochs. What a sampler learns from is what ran to the end.
+    # Real and not comparable: a sampler learns from what ran to the end.
     store, _ = searched
 
     ran_out = [one for one in trials(store, space, study=STUDY) if one["state"] == DONE]
@@ -164,9 +141,7 @@ def test_a_trial_that_was_given_up_on_is_not_a_configuration_that_scored_badly(s
 
 
 def test_the_preprocessing_ran_where_there_is_no_torch_at_all(in_container, searched):
-    # Which is the point of cutting the graph rather than sending the whole thing
-    # to the big machine. `worker-a` is 193 MB and could not import torch if it
-    # wanted to, and it is where every one of these messages was tokenised.
+    # `worker-a` is 193 MB with no torch, and it tokenised every message.
     said = in_container(
         "worker-a",
         "python",
@@ -178,9 +153,7 @@ def test_the_preprocessing_ran_where_there_is_no_torch_at_all(in_container, sear
 
 
 def test_and_the_embedding_was_trained_on_the_machine_that_has_it(searched):
-    # `embed` is a `Split`: it runs on the worker with torch and is trained
-    # there, so its weights never came home. The loss coming down at all is the
-    # proof the gradient reached it — nothing else could have moved it.
+    # Its weights never came home, so the loss coming down proves the gradient did.
     _, took = searched
     every = [one["reports"] for machine in took for one in machine]
 

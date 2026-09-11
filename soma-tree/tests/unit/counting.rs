@@ -1,9 +1,7 @@
 //! A store that keeps count of what it was asked to do.
 //!
-//! Here because two of this crate's promises are about **what is not read**: a
-//! name is resolved and never scanned for, and a version's trials come back in
-//! one walk. Neither can be asserted by looking at the answer — a correct
-//! answer arrived at expensively looks exactly like a cheap one.
+//! Two promises here are about what is **not** read, and a correct answer arrived
+//! at expensively looks exactly like a cheap one.
 
 use somatize_store::{Bound, Digest, Local, Meta, Store, StoreError};
 use std::sync::atomic::{AtomicUsize, Ordering};

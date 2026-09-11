@@ -1,5 +1,4 @@
-//! Fake nodes shared by the other modules. None declares what kind it is:
-//! what tells them apart is what they answer.
+//! Fake nodes shared by the other modules.
 
 use somatize_core::{
     Cargo, Checked, Ctx, Device, Fact, Graph, Keeper, KeeperError, Kept, Key, Keys, Node,
@@ -24,7 +23,6 @@ impl Node for Add {
     }
 }
 
-/// Always fails.
 /// Produces something that only exists in the process it ran in.
 pub struct Opaquely;
 
@@ -34,8 +32,7 @@ impl Node for Opaquely {
     }
 }
 
-/// Takes whatever it is handed and answers a number: the step that reads one of
-/// those where it was made.
+/// Takes anything and answers a number.
 pub struct Anything;
 
 impl Node for Anything {
@@ -44,6 +41,7 @@ impl Node for Anything {
     }
 }
 
+/// Always fails.
 pub struct Fail;
 
 impl Node for Fail {
@@ -52,8 +50,7 @@ impl Node for Fail {
     }
 }
 
-/// The mean of whatever arrives along its edges. An aggregator is exactly this:
-/// a node that reads a map. There is no new type behind it.
+/// The mean of whatever arrives: an aggregator is just a node that reads a map.
 pub struct Mean;
 
 impl Node for Mean {
@@ -150,14 +147,11 @@ impl MeetingPoint {
     }
 }
 
-/// Does not finish until `how_many` have arrived — how two branches are shown
-/// to run at the same time without sleeping a millisecond. The deadline turns a
-/// hang into a named error.
+/// Waits for `how_many` to arrive: two branches shown concurrent without sleeping.
 pub struct Rendezvous {
     pub point: Arc<MeetingPoint>,
     pub how_many: usize,
-    /// With a message, fails with it **after** arriving at the meeting. Used to
-    /// make two branches genuinely fail at the same time.
+    /// With a message, fails with it after arriving, so two branches fail at once.
     pub fails: Option<&'static str>,
 }
 
@@ -209,8 +203,7 @@ impl Ledger {
         Arc::new(Self::default())
     }
 
-    /// The device that reached it in the `Ctx`, or `None` if none did. Panics
-    /// if the node never got to execute, which is a different thing.
+    /// The device that reached it, or `None`. Panics if it never executed.
     pub fn of(&self, who: &str) -> Option<Device> {
         self.0
             .lock()
@@ -222,8 +215,7 @@ impl Ledger {
     }
 }
 
-/// Notes where it was told to run and returns its input untouched: everything a
-/// core node can do with a device is see it.
+/// Notes where it was told to run: all a core node can do with a device is see it.
 pub struct Ubiquitous(pub &'static str, pub Arc<Ledger>);
 
 impl Node for Ubiquitous {
@@ -237,9 +229,7 @@ impl Node for Ubiquitous {
     }
 }
 
-/// Executes the slice **right here**, noting what it was sent. What this
-/// exercises is the core's seam — what gets sent, what comes back, where it is
-/// merged — so a double that never leaves its seat will do.
+/// Executes the slice right here, noting what it was sent.
 pub struct Mirror {
     /// What reached it on each trip, in order.
     pub trips: Mutex<Vec<Trip>>,
@@ -252,8 +242,7 @@ pub struct Trip {
     pub input: Value,
     pub known: Vec<(NodeId, Value)>,
     pub keys: Vec<(NodeId, Keys)>,
-    /// The slice as a real worker would be handed it: only this plan's nodes,
-    /// and `detached`, since a host has already done its deciding.
+    /// As a real worker gets it: this plan's nodes only, and detached.
     pub slice: Graph<Checked>,
 }
 
@@ -289,10 +278,7 @@ impl Transport for Mirror {
             slice: slice.clone(),
         });
 
-        // What a real worker does: the engine over there is told and what it
-        // says is handed straight back, or the far half of the live view would
-        // be untestable without a process. It executes the **slice**, exactly
-        // what crossed, and not the graph it was cut from.
+        // It executes the slice, exactly what crossed, not the graph it came from.
         let mut over_there = somatize_core::Executor::new(&slice);
         if let Some(seen) = seen {
             over_there = over_there.watching(seen);
@@ -304,8 +290,7 @@ impl Transport for Mirror {
                 cargo.known.to_vec(),
                 cargo.keys.to_vec(),
             )
-            // A real one cannot carry back what only exists over there, and
-            // a double that answers more than a wire can hides the case.
+            // A double that answers more than a wire can would hide the case.
             .map(Outcome::travelling)
             .map_err(|e| TransportError::new(e.to_string()))
     }
@@ -325,11 +310,8 @@ impl Transport for Cable {
     }
 }
 
-/// Maps over the items it is handed and writes down which ones it was asked for.
-///
-/// The double the item cache needs: what has to be observable is not what it
-/// answers but **which items it was made to look at**, because the whole claim
-/// is that the ones already kept are not looked at again.
+/// Maps over its items, writing down which ones it was asked for — the claim
+/// being that the ones already kept are never looked at again.
 pub struct EachOne(pub Arc<Journal>);
 
 impl Node for EachOne {
@@ -352,8 +334,7 @@ impl Node for EachOne {
     }
 }
 
-/// One that answers with the wrong number of items, which nobody can make sense
-/// of.
+/// Answers with the wrong number of items.
 pub struct Miscounts;
 
 impl Node for Miscounts {
@@ -362,16 +343,11 @@ impl Node for Miscounts {
     }
 }
 
-/// Hashes by writing the recipe down, and keeps what it is given in a map. No
-/// `sha256` on purpose: a key that spells its recipe out gives two different
-/// keys for two recipes **and** a failed assertion you can read.
+/// Hashes by spelling the recipe out, so a failed assertion is readable.
 #[derive(Default)]
 pub struct Notebook {
     kept: Mutex<Vec<(Key, Kept)>>,
-    /// How many times it was asked to weigh a value by content. Counted here
-    /// because it is the one cost a cache cannot argue away — the input is the
-    /// only part of a name that has to be looked at — so paying it twice for
-    /// one run is the regression a timing has to catch and no assertion did.
+    /// Weighings by content: paying it twice in one run is a real regression.
     weighed: Mutex<usize>,
 }
 
@@ -419,9 +395,7 @@ impl Keeper for Notebook {
     }
 
     fn combine(&self, parts: &[&str]) -> Key {
-        // Length-prefixed: run together, `["ab", "c"]` and `["a", "bc"]` would
-        // be one string, and two recipes under one name is the failure a cache
-        // must not have.
+        // Length-prefixed, or `["ab", "c"]` and `["a", "bc"]` would be one string.
         Key::new(
             parts
                 .iter()
@@ -458,8 +432,7 @@ impl Keeper for Notebook {
     }
 }
 
-/// Keeps every fact it is told, in order. What is checked is not what the engine
-/// returned but what it said while it was working.
+/// Keeps every fact it is told, in order: what the engine said while working.
 #[derive(Default)]
 pub struct Told(Mutex<Vec<Fact>>);
 
@@ -468,16 +441,14 @@ impl Told {
         Self::default()
     }
 
-    /// Everything it was told, in the order it arrived — which for a wave is not
-    /// the order things happened in, and no test here may assume otherwise.
+    /// In arrival order, which for a wave is not the order things happened.
     pub fn all(&self) -> Vec<Fact> {
         self.0.lock().expect("nobody poisons this mutex").clone()
     }
 
-    /// The names of what it was told, which is what most of these assert on.
+    /// The names of what it was told.
     pub fn kinds(&self) -> Vec<String> {
-        // Owned: a `Fact::Said` carries a kind that came off a wire, so
-        // `flattened` borrows from the fact and there is nothing static here.
+        // Owned: `flattened` borrows from a fact whose kind came off a wire.
         self.all()
             .iter()
             .map(|fact| fact.flattened().0.to_string())
@@ -505,13 +476,8 @@ impl Watcher for Told {
     }
 }
 
-// The DSL over the doubles, which is how a user writes a graph: one line, and
-// `>>` and `|` work on the bare types.
-//
-// What each one declares is what tells it apart from another of its class, not
-// what it happens to hold: the journals, ledgers and meeting points are shared
-// fixtures every copy points at, and a node that counts has no business putting
-// its count in a key.
+// Each declares what tells it apart from another of its class, never the shared
+// journals and ledgers every copy points at.
 somatize_core::somatize!(
     Add(0),
     Witness(0),

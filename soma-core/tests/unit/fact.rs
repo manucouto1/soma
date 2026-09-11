@@ -26,8 +26,7 @@ fn a_node_that_ran_says_which_one_how_long_and_where() {
 
 #[test]
 fn a_node_nobody_placed_says_nothing_about_a_device() {
-    // Absent and not `"none"`: the record is read by whoever draws it, and a
-    // string that looks like a device is worse than no column at all.
+    // Absent, not `"none"`: a string that looks like a device is worse than no column.
     let (_, said) = said(&Fact::Ran {
         node: NodeId::from("clean"),
         began: Duration::ZERO,
@@ -40,8 +39,7 @@ fn a_node_nobody_placed_says_nothing_about_a_device() {
 
 #[test]
 fn a_duration_is_whole_microseconds_and_not_a_float() {
-    // Text somebody reads with `cat` and something else parses, and neither
-    // should have to decide how many decimals were written.
+    // Read with `cat` and parsed by something else: neither picks the decimals.
     let (_, said) = said(&Fact::Finished {
         took: Duration::from_nanos(1_500),
     });
@@ -51,8 +49,7 @@ fn a_duration_is_whole_microseconds_and_not_a_float() {
 
 #[test]
 fn what_happened_elsewhere_comes_out_as_a_host_field_and_not_as_a_tree() {
-    // The nesting exists so that nothing which travelled has to be rewritten;
-    // it is not meant to reach the record, where a reader wants columns.
+    // Nesting is so nothing that travelled is rewritten; a record wants columns.
     let there = Fact::Elsewhere {
         host: Host::new("worker1"),
         saw: Box::new(Fact::Ran {
@@ -72,8 +69,7 @@ fn what_happened_elsewhere_comes_out_as_a_host_field_and_not_as_a_tree() {
 
 #[test]
 fn a_fact_that_crossed_two_machines_keeps_the_route_in_order() {
-    // A slice that carries on to a third host. The nearest host is written last,
-    // which is the order somebody reading the route wants.
+    // A third host: the nearest is written last, which is how a route reads.
     let twice = Fact::Elsewhere {
         host: Host::new("first"),
         saw: Box::new(Fact::Elsewhere {
@@ -97,8 +93,7 @@ fn a_fact_that_crossed_two_machines_keeps_the_route_in_order() {
 
 #[test]
 fn the_two_that_end_a_run_say_so_and_the_others_do_not() {
-    // Asked by whoever writes records, so a writer never has to know the
-    // vocabulary: one record ends where one of these arrives.
+    // Asked by whoever writes records: one record ends where one of these arrives.
     assert!(
         Fact::Finished {
             took: Duration::ZERO

@@ -12,9 +12,7 @@ fn said(machine: &Machine) -> (String, std::collections::HashMap<String, String>
 
 #[test]
 fn a_reading_crosses_as_a_flat_fact_and_not_as_a_variant_of_its_own() {
-    // The core does not learn what a load average is, the same way it never
-    // learned what a loss is. What crosses is `(kind, pairs)` inside
-    // `Fact::Said`, which is the shape everything is written down as anyway.
+    // The core never learns what a load average is: `(kind, pairs)` inside `Fact::Said`.
     let one = Machine {
         up: Duration::from_micros(1234),
         busy: Some(0.25),
@@ -40,10 +38,8 @@ fn a_reading_crosses_as_a_flat_fact_and_not_as_a_variant_of_its_own() {
 
 #[test]
 fn a_machine_is_filed_under_what_it_calls_itself() {
-    // `w1` is the client's word for it and there is no client on the idle
-    // path — so a reading written to a store has to be filed under something
-    // the worker can know on its own. Whoever reads joins the two by seeing
-    // the same `id` on a reading that did come down a wire.
+    // `w1` is the client's word and there is no client when idle, so a reading is
+    // filed under what the worker knows; a reader joins the two by the same `id`.
     use somatize_fabric_wire::filed;
 
     assert_eq!(filed("box-7"), "machine/box-7");
@@ -56,8 +52,7 @@ fn a_machine_is_filed_under_what_it_calls_itself() {
 
 #[test]
 fn two_workers_on_one_box_are_two_machines() {
-    // Filing under the hostname alone would have the second quietly
-    // overwriting the first, and a fleet of two would read as a fleet of one.
+    // Under the hostname alone, a fleet of two would read as a fleet of one.
     let one = Machine::here(Duration::ZERO, 0).id;
 
     assert!(one.ends_with(&format!("-{}", std::process::id())), "{one}");
@@ -65,8 +60,7 @@ fn two_workers_on_one_box_are_two_machines() {
 
 #[test]
 fn what_nobody_measured_is_absent_and_not_zero() {
-    // The rule `Seen` spends its docstring on, kept here too: a kernel that
-    // does not say what its load is has not said its load is nothing.
+    // A kernel that does not say its load has not said its load is nothing.
     let (_, pairs) = said(&Machine {
         up: Duration::from_micros(5),
         served: 1,
@@ -81,8 +75,7 @@ fn what_nobody_measured_is_absent_and_not_zero() {
 
 #[test]
 fn a_reading_of_this_machine_says_how_long_it_has_been_up_wherever_it_runs() {
-    // Uptime and how much it has served need no kernel, so they are there on
-    // any platform; the rest is `/proc` and says nothing where there is none.
+    // Uptime and served need no kernel; the rest is `/proc` and is silent without it.
     let one = Machine::here(Duration::from_secs(7), 42);
 
     assert_eq!(one.up, Duration::from_secs(7));
@@ -100,9 +93,8 @@ fn a_reading_of_this_machine_says_how_long_it_has_been_up_wherever_it_runs() {
 
 #[test]
 fn nothing_in_it_is_a_judgement() {
-    // No bound, no flag, no word for bad. Whether 0.9 busy is trouble is an
-    // opinion at a threshold, and those live in `health/` against a record that
-    // has already been written.
+    // No bound and no word for bad: whether 0.9 is trouble is an opinion, and those
+    // live in `health/` against a record already written.
     let (_, pairs) = said(&Machine {
         up: Duration::from_secs(1),
         busy: Some(9.0),
@@ -133,9 +125,7 @@ fn a_reading_written_down_comes_back_the_same_reading() {
 
     let (_, pairs) = said.said().flattened();
 
-    // Not `assert_eq!` on the whole of it: `said` writes four decimals, so the
-    // fifth is gone on purpose and a round trip that demanded it back would be
-    // asking the format to be something it deliberately is not.
+    // `said` writes four decimals, so demanding the fifth back asks for another format.
     let back = Machine::read(&pairs);
     assert_eq!(back.up, said.up);
     assert_eq!(back.cores, said.cores);
@@ -155,9 +145,7 @@ fn a_reading_written_down_comes_back_the_same_reading() {
 
 #[test]
 fn what_nobody_measured_reads_back_as_nobody_measured() {
-    // The rule the other half writes by, from this side: a kernel with no
-    // `/proc` is not a machine that is idle, and a reader has to be able to
-    // tell the two apart.
+    // A kernel with no `/proc` is not a machine that is idle, and a reader must tell.
     let bare = Machine {
         up: Duration::from_secs(60),
         served: 3,
@@ -179,9 +167,7 @@ fn what_nobody_measured_reads_back_as_nobody_measured() {
 
 #[test]
 fn a_field_this_version_cannot_read_costs_that_field_and_not_the_reading() {
-    // What another version would have written. Refusing all of it would throw
-    // away the uptime for the sake of the load average, and the uptime is the
-    // half that says whether the machine is even there.
+    // Refusing all of it would lose the uptime, the half that says the machine is there.
     let pairs = vec![
         ("up_us".to_string(), "60000000".to_string()),
         ("served".to_string(), "7".to_string()),
@@ -202,8 +188,7 @@ fn a_field_this_version_cannot_read_costs_that_field_and_not_the_reading() {
 
 #[test]
 fn a_reading_from_a_version_that_says_more_than_this_one_is_still_a_reading() {
-    // The forward half of the same promise: the day `said` grows a field, a
-    // binary that predates it goes on reading everything it knew about.
+    // The day `said` grows a field, an older binary reads everything it knew about.
     let pairs = vec![
         ("up_us".to_string(), "1000000".to_string()),
         ("served".to_string(), "1".to_string()),

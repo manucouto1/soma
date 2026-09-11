@@ -1,11 +1,7 @@
-"""The client against a worker that **has the project**.
+"""The client against a worker that has the project.
 
-Not one line of code goes over the wire: what goes is the classes' names, the
-version expected of each, and each node's state. The worker supplies the code
-from its clone.
-
-With `--lucky-expected` it does not fail even though the worker warns that its
-version is another: it serves to check that it executes just the same and says so.
+No code goes over the wire: names, expected versions and state, with the worker
+supplying the code. `--lucky-expected` runs anyway when the versions differ.
 """
 
 import os

@@ -1,19 +1,7 @@
 //! The binary, against a real repository, with a real interpreter.
 //!
-//! Everything else in `tests/` checks a piece with the rest held still. This
-//! checks the one thing none of those can: that `git`, a worktree, a Python
-//! subprocess, `somatize.foreseen` and the store all still agree once they are
-//! in the same room.
-//!
-//! The repository comes from `tests/an-investigation.sh --only-build`, the
-//! **same fixture the example uses**: one definition, two consumers, so the
-//! example cannot rot without this going red.
-//!
-//! It skips rather than fails without an interpreter. Building a graph needs a
-//! Python that can import `somatize`, which is a `maturin develop` away and
-//! not something a checkout has; `SOMA_TREE_PYTHON` names one, and without it
-//! the workspace's own `.venv` is tried. A test that failed here would be
-//! reporting on somebody's environment and calling it a bug in the tool.
+//! The one thing the other tests cannot check: that git, a worktree, Python and
+//! the store still agree in one room. It skips without an interpreter.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,12 +26,9 @@ fn imports_somatize(python: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// A base with `n` branches of two commits off it, an hour apart, which is the
-/// shape an investigation has: one idea, several variants tried from it.
-///
-/// Hours apart on purpose. Commits made in the same second send `rev-list`
-/// back to the order it traverses refs — their **names** — so a fixture built
-/// in one instant would lay branches out alphabetically and look chronological.
+/// A base with `n` branches of two commits, an hour apart — commits in the same
+/// second send `rev-list` back to traversing refs by name, which would lay
+/// branches out alphabetically and look chronological.
 fn a_fan_of(n: usize, python: &Path) -> tempfile::TempDir {
     let at = an_investigation(python);
     let git = |args: &[&str]| {
@@ -56,8 +41,7 @@ fn a_fan_of(n: usize, python: &Path) -> tempfile::TempDir {
         assert!(said.status.success(), "git {args:?}: {said:?}");
         String::from_utf8_lossy(&said.stdout).trim().to_string()
     };
-    // Only a commit is stamped. Handing a date to `checkout` is a date git
-    // has nothing to do with, and it says so.
+    // Only a commit is stamped; `checkout` has nothing to do with a date.
     let commit = |said: &str, when: u64| {
         let done = Command::new("git")
             .arg("-C")
@@ -106,17 +90,8 @@ fn an_investigation(python: &Path) -> tempfile::TempDir {
     at
 }
 
-/// The interpreter, the repository the tests read, and the one store they
-/// remember in — laid down once for the whole binary.
-///
-/// Once and not per test, and what that buys is not the git. A probe is keyed
-/// on the commit and on nothing else, so copies of one repository ask Python
-/// **once between them** instead of once each: twenty-six tests probing the
-/// same four commits is what had this suite holding seventy-three interpreters
-/// with torch in them at a time, which is twenty-six gigabytes.
-///
-/// Finding the interpreter belongs here too, for the same reason — it is asked
-/// by importing `somatize` in one, and that was another launch per test.
+/// The interpreter, the repository and the one store, laid down once: per-test,
+/// twenty-six tests probing four commits held twenty-six gigabytes of torch.
 struct Laid {
     python: PathBuf,
     repo: tempfile::TempDir,
@@ -133,22 +108,14 @@ static LAID: std::sync::LazyLock<Option<Laid>> = std::sync::LazyLock::new(|| {
     })
 });
 
-/// The fan of branches, wanted by three tests, laid down once for the same
-/// reason the investigation is: what is expensive is not building it, it is
-/// probing it. The network spread across files is not here, and that is the
-/// line — those tests ask the probe directly and never open a store, so there
-/// is nothing between them to share.
+/// The fan of branches, laid down once: what is expensive is probing, not building.
 static FANNED: std::sync::LazyLock<Option<tempfile::TempDir>> = std::sync::LazyLock::new(|| {
     let laid = LAID.as_ref()?;
     Some(warmed(a_fan_of(3, &laid.python)))
 });
 
-/// A repository whose every commit has been probed into the shared store.
-///
-/// Before anybody fans out, which is the whole point: cargo starts twenty
-/// tests at once, so without this twenty of them find the store cold together
-/// and all probe the same commits before any has written an answer. There is
-/// no "after the first test" unless somebody makes one.
+/// Every commit probed before anybody fans out: cargo starts twenty tests at once,
+/// so without this twenty find the store cold and all probe the same commits.
 fn warmed(repo: tempfile::TempDir) -> tempfile::TempDir {
     warm(repo.path());
     repo
@@ -163,8 +130,7 @@ fn warm(repo: &Path) {
     );
 }
 
-/// The investigation, warmed on the way out and not on the way in: warming
-/// asks `LAID` where the store is, and a `LazyLock` cannot be asked that from
+/// Warmed on the way out: a `LazyLock` cannot be asked where the store is from
 /// inside its own initialiser.
 fn the_investigation() -> &'static Path {
     static WARM: std::sync::LazyLock<()> =
@@ -177,17 +143,9 @@ fn the_fan() -> &'static Path {
     FANNED.as_ref().expect("an interpreter").path()
 }
 
-/// That repository again, in a directory of this test's own.
-///
-/// A copy and not one checkout everybody shares: a test lays out git worktrees
-/// and writes verdicts, and both of those are the repository's. The copy keeps
-/// the commits — git objects are named by their content — which is the half
-/// that has to survive for the shared store to hit.
-///
-/// And it keeps the journals apart without being asked: `tree` falls back to
-/// the repository's own directory name, so two copies are two investigations
-/// sharing one store without seeing each other, which is what that field is
-/// documented to be for.
+/// That repository in a directory of its own: a test lays out worktrees and writes
+/// verdicts, both the repository's. The commits survive — git objects are named by
+/// content — which is the half the shared store needs to hit.
 fn a_copy_of(master: &Path) -> tempfile::TempDir {
     let at = tempfile::tempdir().expect("a temporary directory");
     let said = Command::new("cp")
@@ -200,13 +158,9 @@ fn a_copy_of(master: &Path) -> tempfile::TempDir {
     at
 }
 
-/// What this copy calls its investigation.
-///
-/// The fixture pins `tree` in its config, so the fall back to the directory's
-/// own name never happens and every copy would write into one journal. Said
-/// with `--tree` and not by rewriting the file: an edit there leaves every
-/// copy with a modified working tree, and `go` refuses to move one of those —
-/// correctly, which is how this was found.
+/// What this copy calls its investigation, said with `--tree` and not by rewriting
+/// the config: an edit there leaves a modified working tree, and `go` refuses to
+/// move one of those — which is how this was found.
 fn calls(at: &Path) -> String {
     at.file_name()
         .expect("a temporary directory has a name")
@@ -247,13 +201,8 @@ fn somatize_tree(at: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&said.stdout).into_owned()
 }
 
-/// The same, remembering where nobody else can see.
-///
-/// For the tests that are about **probing itself** rather than about what the
-/// tool says. Both of them assert on what a first look costs — that asking
-/// twice lays out no second worktree, and that the first one is taken away —
-/// and against a store another test has already warmed there is no first look
-/// to assert about, so they would pass without proving anything.
+/// The same, remembering where nobody else can see: the two tests about probing
+/// assert what a first look costs, and a warmed store has no first look.
 fn somatize_tree_alone(at: &Path, args: &[&str]) -> String {
     let said = asking(at, &at.join("cache"), args);
     assert!(
@@ -282,8 +231,7 @@ macro_rules! given {
         let $at = a_copy_of(the_investigation());
         let $at = $at.path();
     };
-    // For the three that run the interpreter themselves, to ask it what an
-    // edit does before `somatize-tree` is anywhere near it.
+    // For the three that ask the interpreter directly, before the binary is near it.
     ($python:ident, $running:ident) => {
         let Some(laid) = LAID.as_ref() else {
             eprintln!("no interpreter that imports somatize: skipped");
@@ -293,8 +241,7 @@ macro_rules! given {
         let $running = ();
         let _ = $running;
     };
-    // For the tests that copy a shape of their own and never run the
-    // interpreter themselves.
+    // For the tests that copy their own shape and never run the interpreter.
     () => {
         if LAID.as_ref().is_none() {
             eprintln!("no interpreter that imports somatize: skipped");
@@ -323,8 +270,8 @@ fn a_constructor_argument_moves_the_name_so_the_cache_misses() {
 
 #[test]
 fn the_body_of_a_forward_moves_no_name_and_the_cache_will_hit() {
-    // The finding the whole tool exists for. soma answers this edit with a
-    // line on stderr during a run; here it is said before paying for one.
+    // The finding the tool exists for: soma says it on stderr during a run, this says
+    // it before paying for one.
     given!(at);
 
     let said = somatize_tree(at, &["diff", "HEAD~2", "HEAD~1"]);
@@ -351,8 +298,7 @@ fn what_reads_a_stale_answer_is_suspect_even_though_nobody_edited_it() {
 
 #[test]
 fn retraining_is_another_trial_and_not_another_variant() {
-    // The steer this was built around: weights are associated with a version
-    // rather than being one.
+    // Weights are associated with a version rather than being one.
     given!(at);
 
     let said = somatize_tree(at, &["diff", "HEAD~1", "HEAD"]);
@@ -384,9 +330,7 @@ fn a_walk_says_where_each_step_edited() {
 
 #[test]
 fn a_walk_reaches_one_commit_past_its_range() {
-    // `A..B` does not include `A`, so the oldest commit shown would have
-    // nothing under it to be compared against. Three commits shown, three
-    // steps, exactly as `git log -p` reaches past a range too.
+    // `A..B` excludes `A`, so the oldest shown would have nothing to compare against.
     given!(at);
 
     let said = somatize_tree(at, &["log", "HEAD~3..HEAD"]);
@@ -409,10 +353,8 @@ fn a_verdict_is_written_down_and_shows_up_in_the_walk() {
 
 #[test]
 fn changing_your_mind_does_not_erase_what_you_thought_before() {
-    // The reason the journal is append-only. An `invalid` that turned out to be
-    // a misread split is the most instructive thing in an investigation — and
-    // being able to take it back is the reason `sound` exists at all: without
-    // it a mistaken `invalid` would leave a whole subtree suspect for good.
+    // Why the journal is append-only: without `sound`, a mistaken `invalid` would
+    // leave a whole subtree suspect for good.
     given!(at);
     somatize_tree(
         at,
@@ -453,10 +395,7 @@ fn a_note_does_not_count_as_changing_your_mind() {
 
 #[test]
 fn doubt_reaches_a_commit_that_did_not_exist_when_it_was_cast() {
-    // The one that justifies deriving this rather than storing it. The verdict
-    // is written about **one** commit; that its descendants are suspect is
-    // worked out from git when somebody asks, so a commit made afterwards is
-    // marked the moment it exists and nobody goes back to write anything.
+    // Why it is derived: a commit made afterwards is marked the moment it exists.
     given!(at);
     somatize_tree(
         at,
@@ -485,8 +424,7 @@ fn having_looked_and_found_nothing_does_not_put_numbers_in_doubt() {
 
 #[test]
 fn a_word_that_went_to_layer_2_says_where_it_went() {
-    // Whoever writes it has the old habit. What they need to know is not that
-    // they were wrong but where what they meant to say is said now.
+    // What they need is not that they were wrong but where it is said now.
     given!(at);
     let said = soma_tree_refusing(at, &["verdict", "dead-end", "HEAD~2", "-m", "no way"]);
 
@@ -496,9 +434,8 @@ fn a_word_that_went_to_layer_2_says_where_it_went() {
 
 #[test]
 fn asking_twice_gives_the_same_answer_and_touches_no_worktree() {
-    // A snapshot is a pure function of a commit, so the second walk is a scan
-    // of the store. If these two ever disagree, the cache is keyed on too
-    // little — which is exactly the mistake this tool reports about caches.
+    // The second walk is a scan: disagreeing means the cache is keyed on too little,
+    // which is exactly the mistake this tool reports about caches.
     given!(at);
 
     let once = somatize_tree_alone(at, &["log", "HEAD~3..HEAD"]);
@@ -509,8 +446,7 @@ fn asking_twice_gives_the_same_answer_and_touches_no_worktree() {
 
 #[test]
 fn no_worktree_is_left_behind() {
-    // Not tidiness: git keeps a record of a worktree in the repository, and the
-    // next `worktree add` on the same commit refuses.
+    // Git records a worktree in the repository and the next `add` on it refuses.
     given!(at);
     somatize_tree_alone(at, &["log", "HEAD~3..HEAD"]);
 
@@ -548,10 +484,8 @@ fn a_revspec_that_names_nothing_is_said_out_loud() {
 
 #[test]
 fn a_walk_with_nothing_typed_works_on_a_repository_of_any_length() {
-    // What somebody hit: the default was a range asking for ten commits, and a
-    // range reaching past the root is an unknown-revision error rather than a
-    // short answer. A default nobody typed has to work on the repository they
-    // have.
+    // A default of ten commits reaching past the root is an unknown-revision error:
+    // a default nobody typed has to work on the repository they have.
     given!(at);
 
     let said = somatize_tree(at, &["log"]);
@@ -562,8 +496,7 @@ fn a_walk_with_nothing_typed_works_on_a_repository_of_any_length() {
 
 #[test]
 fn a_range_somebody_did_type_is_still_taken_at_their_word() {
-    // The other half: being told the range names nothing is more use than four
-    // commits they did not ask for.
+    // Being told the range names nothing beats four commits nobody asked for.
     given!(at);
 
     let said = Command::new(env!("CARGO_BIN_EXE_somatize-tree"))
@@ -578,8 +511,7 @@ fn a_range_somebody_did_type_is_still_taken_at_their_word() {
 
 #[test]
 fn every_branch_is_walked_and_not_only_the_one_checked_out() {
-    // `rev-list HEAD` follows ancestry, and a sibling is not an ancestor: a
-    // walk from one tip cannot see the other variants at all.
+    // A sibling is not an ancestor: a walk from one tip sees no other variant.
     given!();
     let at = a_copy_of(the_fan());
     let at = at.path();
@@ -593,8 +525,7 @@ fn every_branch_is_walked_and_not_only_the_one_checked_out() {
 
 #[test]
 fn a_step_comes_from_a_parent_and_not_from_the_line_above_it() {
-    // With three branches interleaved in a walk, adjacent entries are three
-    // different lines of exploration. A step that paired them would answer
+    // Adjacent entries are three lines of exploration: pairing them would answer
     // confidently about an edit nobody made.
     given!();
     let at = a_copy_of(the_fan());
@@ -604,10 +535,8 @@ fn a_step_comes_from_a_parent_and_not_from_the_line_above_it() {
         serde_json::from_str(&somatize_tree(at, &["log", "--json"])).expect("json");
     let steps = walk["steps"].as_array().expect("steps");
 
-    // Somebody has three steps going out of them, and that somebody is where
-    // the branches were cut. Which commit it is does not matter; that the fan
-    // exists at all is the whole assertion, and a walk that paired adjacent
-    // entries would have every commit with exactly one.
+    // Where the branches were cut has three steps out; a walk pairing adjacent
+    // entries would give every commit exactly one.
     let mut out: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for step in steps {
         *out.entry(step["from"].as_str().expect("a hash"))
@@ -623,9 +552,8 @@ fn a_step_comes_from_a_parent_and_not_from_the_line_above_it() {
 
 #[test]
 fn doubt_goes_down_a_branch_and_not_across_to_its_siblings() {
-    // The bug this is here for: doubt was worked out by asking git for the
-    // ancestry path to **a** tip, and with three branches that tip is usually
-    // on somebody else's — so a verdict cast on one variant reached nothing.
+    // Doubt was worked out against *a* tip, usually on somebody else's branch, so a
+    // verdict cast on one variant reached nothing.
     given!();
     let at = a_copy_of(the_fan());
     let at = at.path();
@@ -660,8 +588,7 @@ fn doubt_goes_down_a_branch_and_not_across_to_its_siblings() {
 
 #[test]
 fn an_edit_that_does_not_parse_is_caught_before_anything_else_runs() {
-    // The cheapest question, and the one that has to come first: importing a
-    // module to find out it has a typo in it costs an interpreter and a torch.
+    // The cheapest question first: importing to find a typo costs an interpreter and a torch.
     given!(python, running);
     let at = a_copy_of(the_investigation());
 
@@ -681,9 +608,7 @@ fn an_edit_that_does_not_parse_is_caught_before_anything_else_runs() {
 
 #[test]
 fn the_graph_still_building_is_its_own_question() {
-    // What a linter cannot see: rename a class and `build()` goes on calling
-    // the old name. It parses, it lints clean, and it is a commit nobody can
-    // run — which is exactly the kind of variant this exists to stop.
+    // What a linter cannot see: it parses, lints clean, and nobody can run it.
     given!(python, running);
     let at = a_copy_of(the_investigation());
     let file = at.path().join("experiments/encoder.py");
@@ -716,9 +641,8 @@ fn the_graph_still_building_is_its_own_question() {
 
 #[test]
 fn running_on_real_data_says_so_rather_than_inventing_some() {
-    // With no store there is nothing kept to hand the node. A green light from
-    // a fabricated value would be worse than no light: it would say an edit was
-    // safe on data that never existed.
+    // A green light from a fabricated value would say an edit was safe on data that
+    // never existed.
     given!(python, running);
     let at = a_copy_of(the_investigation());
 
@@ -743,10 +667,8 @@ fn running_on_real_data_says_so_rather_than_inventing_some() {
 
 #[test]
 fn a_version_with_no_trials_says_where_they_are_written() {
-    // The message whoever looks at this for the first time takes away. *0
-    // trials* would leave them believing they are written from here, and they
-    // are not: soma writes them from the machine running the study, under
-    // this name.
+    // *0 trials* would read as "written from here"; soma writes them from the machine
+    // running the study, under this name.
     given!(at);
 
     let said = somatize_tree(at, &["trials", "HEAD"]);
@@ -758,8 +680,7 @@ fn a_version_with_no_trials_says_where_they_are_written() {
 
 #[test]
 fn the_name_of_a_versions_study_comes_from_the_commit() {
-    // The whole coupling with soma is this name, and whoever is going to run
-    // the study has to be able to copy it from here.
+    // The whole coupling with soma is this name, and it has to be copyable from here.
     given!(at);
     let commit = String::from_utf8_lossy(
         &Command::new("git")
@@ -779,8 +700,7 @@ fn the_name_of_a_versions_study_comes_from_the_commit() {
 
 #[test]
 fn a_goal_that_says_no_direction_is_refused_rather_than_ignored() {
-    // A typo in `goal` would stop saying which was best with nothing saying
-    // why, and that is worse than not starting at all.
+    // A typo in `goal` would stop saying which was best and not say why.
     given!(at);
     std::fs::write(
         at.join("soma-tree.toml"),
@@ -794,13 +714,12 @@ fn a_goal_that_says_no_direction_is_refused_rather_than_ignored() {
     assert!(said.contains("max"), "{said}");
 }
 
-/// Abandons a commit's line, writing the decision the way the view would: an
-/// attempt citing it, and a decision with that attempt as its scope.
+/// Abandons a commit's line the way the view writes it: an attempt citing it, and
+/// a decision scoped to that attempt.
 fn abandoned(at: &Path, commit: &str) {
     let kept = somatize_store::Local::at(at.join("store")).expect("a store");
-    // The same name the binary is given, and not the config's: writing under
-    // another one leaves the moves where nobody reads them, with no error,
-    // which is the worst way for this to be wrong.
+    // The binary's name and not the config's: another one leaves the moves unread,
+    // with no error.
     let moves = somatize_tree::moves::Moves::of(calls(at), &kept);
     let a = moves
         .add(somatize_tree::moves::Writing {
@@ -838,9 +757,7 @@ fn an_abandoned_line_folds_and_says_how_many_it_hides() {
 
     let said = somatize_tree(at, &["log", "--store", &store(at), "HEAD~3..HEAD"]);
 
-    // Not as a row of its own. Named in the step that came out of it, and said
-    // to be pruned: a hash pointing at a row that is not drawn would be a dead
-    // end for whoever reads.
+    // Named in the step it came out of: a hash pointing at an undrawn row is a dead end.
     assert!(
         !said.contains(&format!("{}  ", &commit[..12])),
         "folded: {said}"
@@ -849,17 +766,14 @@ fn an_abandoned_line_folds_and_says_how_many_it_hides() {
         said.contains("(pruned)"),
         "and said, not left dangling: {said}"
     );
-    // And never in silence: hiding by keeping quiet is the mistake this exists
-    // not to make, so the missing row is counted out loud.
+    // Never in silence: the missing row is counted out loud.
     assert!(said.contains("pruned lines"), "{said}");
     assert!(said.contains("--all-lines"), "{said}");
 }
 
 #[test]
 fn nothing_is_deleted_by_pruning() {
-    // Pruning is not drawing. A line that did not work is the most reusable
-    // thing an investigation produces, and the only thing that stops it being
-    // discovered again.
+    // A line that did not work is the most reusable thing an investigation produces.
     given!(at);
     let commit = revision(at, "HEAD~2");
     abandoned(at, &commit);
@@ -878,9 +792,7 @@ fn nothing_is_deleted_by_pruning() {
 
 #[test]
 fn whoever_processes_the_answer_gets_all_of_it() {
-    // Folding is for readability, and a program does not miss a row. Hiding a
-    // commit from whoever is going to process the JSON would really hide it,
-    // which is the opposite of what pruning does.
+    // Folding is for readability: hiding it from the JSON would really hide it.
     given!(at);
     let commit = revision(at, "HEAD~2");
     abandoned(at, &commit);
@@ -899,9 +811,8 @@ fn whoever_processes_the_answer_gets_all_of_it() {
 
 #[test]
 fn a_commit_judged_wrong_does_not_fold_even_on_an_abandoned_line() {
-    // The one that matters most. An `invalid` casts doubt on the measurement
-    // the decision to abandon leaned on: hiding it would hide the very reason
-    // to look at it again.
+    // An `invalid` doubts the measurement the decision leaned on: hiding it hides
+    // the very reason to look again.
     given!(at);
     let commit = revision(at, "HEAD~2");
     abandoned(at, &commit);
@@ -943,10 +854,8 @@ fn store(at: &Path) -> String {
 
 #[test]
 fn a_repository_with_nothing_to_build_reads_the_same() {
-    // A finished paper, work from before soma: it has a history, a journal and
-    // reasoning worth reading, and no graph to probe. Requiring `build` to read
-    // them tied layer 2 to layer 1 in the wrong place — by the configuration
-    // and not by the facts.
+    // Work from before soma has reasoning worth reading and no graph to probe;
+    // requiring `build` tied layer 2 to layer 1 by configuration, not by facts.
     given!(at);
     std::fs::write(at.join("soma-tree.toml"), "tree = \"terminada\"\n").expect("the config");
 
@@ -960,10 +869,8 @@ fn a_repository_with_nothing_to_build_reads_the_same() {
         said.matches("\n").count() > 3,
         "the stops are still there: {said}"
     );
-    // And the half that is missing says so, rather than being handed back as a
-    // clean bill. `restless` counts steps and a walk with no probe has none,
-    // so what stood here was the reassuring sentence — said about work nobody
-    // had looked at.
+    // The missing half says so: `restless` counts steps and a walk with no probe has
+    // none, so the reassuring sentence was said about work nobody had looked at.
     assert!(
         said.contains("Nothing here was compared"),
         "and no step is called comparable when none was taken: {said}",
@@ -988,9 +895,8 @@ fn and_what_does_need_a_probe_says_that_it_is_missing() {
     );
 }
 
-/// A network written across three modules and assembled in an `__init__`,
-/// which is the case the example's fixture does not have: there everything
-/// fits in one file, and `code` and `reaches` say the same thing.
+/// A network across three modules assembled in an `__init__`, which the example's
+/// fixture does not have: there `code` and `reaches` say the same thing.
 fn spread_across_files() -> tempfile::TempDir {
     let at = tempfile::tempdir().expect("a temporary directory");
     let net = at.path().join("experiments");
@@ -1036,10 +942,8 @@ fn probed_reaches(python: &Path, at: &Path) -> serde_json::Value {
 
 #[test]
 fn a_node_says_every_file_its_network_is_written_across() {
-    // What was missing. A node **is** its class, so `inspect.getsourcefile`
-    // knows one of the three files and the panel showed that one; the other
-    // two were nowhere in the answer, and had been inside the fingerprint from
-    // the first day.
+    // A node *is* its class, so `getsourcefile` knows one of three files and the
+    // other two were nowhere in the answer, though inside the fingerprint all along.
     given!(python, running);
     let at = spread_across_files();
 
@@ -1064,10 +968,8 @@ fn a_node_says_every_file_its_network_is_written_across() {
 
 #[test]
 fn each_file_says_which_definitions_of_it_the_node_reaches() {
-    // A file usually holds four classes and the node reaches one. The whole
-    // file is shown — it is what gets edited — and which class arrived is said,
-    // because otherwise the box says *this node depends on this file* and keeps
-    // quiet about the half that matters.
+    // The whole file is shown because it is what gets edited, and which class arrived
+    // is said, or the box keeps quiet about the half that matters.
     given!(python, running);
     let at = spread_across_files();
 
@@ -1093,9 +995,8 @@ fn each_file_says_which_definitions_of_it_the_node_reaches() {
 
 #[test]
 fn a_file_that_stops_being_reached_leaves_the_answer() {
-    // Not a second idea of what depends on what: it is the closure the
-    // fingerprint already walked. So it stops naming a file exactly when it
-    // stops being in the version, and not one edit later.
+    // The closure the fingerprint already walked, so it stops naming a file exactly
+    // when it stops being in the version.
     given!(python, running);
     let at = spread_across_files();
     let head = at.path().join("experiments/head.py");
@@ -1121,8 +1022,7 @@ fn a_file_that_stops_being_reached_leaves_the_answer() {
 
 #[test]
 fn a_move_is_written_from_the_terminal_and_found_again_by_its_name() {
-    // The gap the original left: the reasoning could only be written from the
-    // browser, so seeding a tree meant a script against HTTP.
+    // The gap the original left: reasoning could only be written from the browser.
     given!(at);
 
     somatize_tree(at, &["ask", "capacity", "-m", "does more capacity help?"]);
@@ -1148,8 +1048,7 @@ fn a_move_is_written_from_the_terminal_and_found_again_by_its_name() {
 
 #[test]
 fn a_commit_nobody_wrote_a_reason_for_says_that_rather_than_nothing() {
-    // Not the same as there being no reason, and the difference is the whole
-    // point of asking.
+    // Not the same as there being no reason, which is the point of asking.
     given!(at);
 
     let said = somatize_tree(at, &["here", "HEAD"]);
@@ -1213,10 +1112,8 @@ fn going_to_a_move_lands_on_the_commit_it_ran_on_a_branch_of_its_own() {
 
 #[test]
 fn going_twice_refuses_rather_than_joining_a_line_somebody_is_on() {
-    // A commit is a version that has already been measured, so arriving is
-    // arriving to make the next variant. The refusal is in every language,
-    // because it asks git whether the ref resolves rather than reading a
-    // message git writes in the caller's own.
+    // Arriving is arriving to make the next variant. The refusal asks git whether the
+    // ref resolves rather than reading a message in the caller's language.
     given!(at);
     somatize_tree(
         at,
@@ -1267,11 +1164,9 @@ fn two_moves_cannot_answer_to_one_name_from_the_terminal_either() {
 
 #[test]
 fn a_parent_nobody_knows_writes_nothing_and_leaves_the_name_free() {
-    // Hanging used to happen after the write, so a mistyped `--under` claimed
-    // the name, stored a move rooted nowhere, and refused — and the command
-    // that had just refused could not be typed again with the parent spelled
-    // right. The two halves of the damage are asserted separately: nothing was
-    // kept, and the name is still there to be used.
+    // Hanging after the write let a mistyped `--under` claim the name, store a move
+    // rooted nowhere and refuse — leaving the command untypeable. Two assertions:
+    // nothing was kept, and the name is still free.
     given!(at);
     somatize_tree(at, &["ask", "capacity", "-m", "does more capacity help?"]);
 
@@ -1314,8 +1209,7 @@ fn a_parent_nobody_knows_writes_nothing_and_leaves_the_name_free() {
 
 #[test]
 fn what_was_just_written_down_can_be_read_from_the_same_place() {
-    // The gap that seeding a real investigation found first: nine verbs that
-    // write and no way to see the result without citing a commit.
+    // Nine verbs that write and no way to see the result without citing a commit.
     given!(at);
 
     somatize_tree(at, &["ask", "capacity", "-m", "does more capacity help?"]);
@@ -1340,8 +1234,7 @@ fn what_was_just_written_down_can_be_read_from_the_same_place() {
         lines[1].starts_with("  wider · hypothesis · open"),
         "{said}"
     );
-    // A move nobody hung anywhere is work waiting for a place, not a move that
-    // hides, so it is a root of its own rather than missing.
+    // Work waiting for a place is a root of its own, not something missing.
     assert!(
         lines
             .iter()
@@ -1386,17 +1279,14 @@ fn an_outline_folds_what_somebody_abandoned_and_says_how_many_and_why() {
     );
     assert!(!folded.contains("drop-4x"), "{folded}");
 
-    // And nothing was deleted: a line that did not work is the most reusable
-    // thing an investigation produces.
+    // Nothing is deleted: a line that did not work is the most reusable thing here.
     let all = somatize_tree(at, &["moves", "--all-lines"]);
     assert!(all.contains("drop-4x"), "{all}");
 }
 
 #[test]
 fn a_reasoning_reads_the_same_from_the_terminal_and_as_data() {
-    // One answer read two ways. A second copy of this derivation in whoever
-    // draws it would be a view that quietly disagreed about what an
-    // investigation contains.
+    // A second copy of this derivation in the drawer would quietly disagree.
     given!(at);
     somatize_tree(at, &["ask", "capacity", "-m", "does more capacity help?"]);
 
@@ -1410,9 +1300,8 @@ fn a_reasoning_reads_the_same_from_the_terminal_and_as_data() {
 
 #[test]
 fn going_back_restores_both_halves_of_what_ran() {
-    // A commit says what the code was and not what was run with it: the same
-    // one under two configurations is two experiments, so landing on it
-    // without the invocation is landing on half of it.
+    // A commit says what the code was, not what ran: landing on it without the
+    // invocation is landing on half of it.
     given!(at);
     let ran = "sha256:0000";
     somatize_tree(
@@ -1432,15 +1321,13 @@ fn going_back_restores_both_halves_of_what_ran() {
     let said = somatize_tree(at, &["go", "decorr-0.1"]);
 
     assert!(said.contains("ran with"), "{said}");
-    // Named even when this store does not hold it, because a blank there reads
-    // as an attempt that carried no configuration.
+    // Named even when this store lacks it: a blank reads as carrying no configuration.
     assert!(said.contains(ran), "{said}");
 }
 
 #[test]
 fn an_invocation_is_kept_from_the_terminal_and_cited_by_what_it_names() {
-    // Without this the other half of a version could only be put in a store
-    // from Python, and `tried --ran` asked for a digest with nowhere to get one.
+    // Without this, `tried --ran` asked for a digest with nowhere to get one.
     given!(at);
 
     let file = at.join("invocation.txt");
@@ -1469,8 +1356,7 @@ fn an_invocation_is_kept_from_the_terminal_and_cited_by_what_it_names() {
 
 #[test]
 fn show_says_what_a_commit_was_for_and_not_only_what_was_written_about_it() {
-    // The two disagreed: `here` listed the attempts citing a commit while
-    // `show` said nobody had said anything about it.
+    // They disagreed: `here` listed attempts citing a commit, `show` said nobody had.
     given!(at);
     somatize_tree(
         at,

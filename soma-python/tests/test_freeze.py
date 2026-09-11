@@ -1,11 +1,8 @@
-"""Settling a node, which is the only part of all this that torch has to do.
+"""Settling a node, the only part of this that torch has to do.
 
-The core **declares** that a settled node's state does not change, and reasons
-over it; here it is made true. Two things at once, and they are the same thing
-seen twice: the gradient stops, and the weights get a digest that goes into the
-key. Without the first, a value read back from a store is a leaf and the net
-above it stops training in silence; without the second, two checkpoints of the
-same class share a name, which is the one kind of cache hit that is a bug.
+The core declares that a settled node does not change; here it is made true.
+The gradient stops, or a restored value is a leaf and the net above it quietly
+stops training; and the weights get a digest, or two checkpoints share a name.
 """
 
 import pytest
@@ -40,8 +37,7 @@ class Layer(Node):
 
 
 class Label(Node):
-    """No weights and no state: not every node has any, and it does not stop
-    being a node."""
+    """No weights and no state, which does not stop it being a node."""
 
     def forward(self, x, ctx):
         return x
@@ -62,8 +58,7 @@ def test_freezing_turns_the_gradient_off():
 
 
 def test_declaring_it_is_not_obeying_it():
-    # The division the whole design rests on: the core says it, torch does it.
-    # Until somebody obeys, the weights still ask for a gradient.
+    # The core says it and torch does it: until then the weights ask anyway.
     layer = Layer(IN, MID)
     g = Graph.somatize(layer.named("encoder").frozen())
 
@@ -94,8 +89,7 @@ def test_other_weights_are_another_state():
 
 
 def test_the_same_weights_are_the_same_state():
-    # It has to hold across processes and across machines, or a shared store is
-    # not shared: the digest is of the tensors, not of a `torch.save`.
+    # The digest is of the tensors and not of a `torch.save`, so it crosses.
     layer = Layer(IN, MID)
     first = Graph.somatize(layer.named("encoder").frozen())
     second = Graph.somatize(layer.named("encoder").frozen())
@@ -113,8 +107,7 @@ def test_a_node_with_no_state_has_no_digest_and_is_still_settled():
 
 
 def test_training_obeys_whatever_was_declared():
-    # `Trainer` calls it, so a `.frozen()` in the expression is true before the
-    # first step and not after somebody notices the loss going flat.
+    # `Trainer` calls it, so `.frozen()` is true before the first step.
     encoder, head = Layer(IN, MID), Layer(MID, CLASSES)
     g = Graph.somatize(encoder.named("encoder").frozen() >> head.named("head"))
     Trainer(
@@ -128,8 +121,7 @@ def test_training_obeys_whatever_was_declared():
 
 
 def test_the_optimizer_still_points_at_the_same_weights():
-    # Settling does not replace a tensor, it flips a flag on it: whoever was
-    # already holding the parameter is holding the same object afterwards.
+    # It flips a flag and does not replace the tensor.
     encoder = Layer(IN, MID)
     g = Graph.somatize(encoder.named("encoder").frozen() >> Layer(MID, CLASSES).named("head"))
     before = [id(p) for p in parameters(g)]
@@ -145,9 +137,7 @@ def test_a_tensor_goes_to_bytes_and_comes_back():
 
 
 def test_it_comes_back_on_the_cpu():
-    # A store is shared between machines; one that only reads back where it was
-    # written is not shared at all. Whoever receives it moves it, which is what
-    # a placed node already does with its input.
+    # A store that only reads back where it was written is not shared.
     assert load(dump(torch.randn(2, 2))).device.type == "cpu"
 
 
@@ -171,8 +161,7 @@ def test_a_settled_encoder_is_kept_and_read_back(tmp_path):
 
 
 def test_changing_the_head_does_not_recompute_the_embedding(tmp_path):
-    # The labchain case with real tensors: the head changes twenty times in an
-    # afternoon and the encoder runs once.
+    # The head changes twenty times an afternoon and the encoder runs once.
     encoder = Layer(IN, MID)
     x = batch()
 
@@ -188,9 +177,7 @@ def test_changing_the_head_does_not_recompute_the_embedding(tmp_path):
 
 
 def test_what_comes_back_is_a_leaf(tmp_path):
-    # Said out loud because it will look like a bug the first time somebody sees
-    # it: no gradient flows through a cached prefix. What is restored has no
-    # history — it is why the prefix has to be settled in the first place.
+    # No gradient flows through a cached prefix: what is restored has no history.
     encoder = Layer(IN, MID)
     g = Graph.somatize(encoder.named("encoder").frozen().cached())
     freeze(g)
@@ -204,9 +191,7 @@ def test_what_comes_back_is_a_leaf(tmp_path):
 
 
 def test_a_node_that_only_answers_parameters_is_settled_too(tmp_path):
-    # Two ducks, because the project's own nodes use both. If `freeze` only knew
-    # `state_dict`, a node like this would be told to settle by the check before
-    # a run and have nothing to settle with.
+    # Two ducks, or a node with only `parameters` is told to settle and cannot.
     class OnlyParameters(Node):
         def __init__(self):
             self.lin = nn.Linear(IN, MID)
@@ -221,6 +206,5 @@ def test_a_node_that_only_answers_parameters_is_settled_too(tmp_path):
     freeze(g)
 
     assert g.frozen()["encoder"].startswith("sha256:")
-    # And the check before a run lets it through, which is the half that would
-    # have been a dead end.
+    # And the check before a run lets it through.
     g.forward(Opaque(batch()), store=str(tmp_path))

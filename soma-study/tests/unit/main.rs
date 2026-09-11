@@ -1,7 +1,6 @@
-//! The unit test binary. One `mod` per module of `src/`, mirroring its shape.
+//! The unit test binary, one `mod` per module of `src/`.
 //!
-//! The tests live outside `src/` on purpose: they are another crate, so they
-//! only see the public API and cannot lean on anything private to pass.
+//! Outside `src/` on purpose: another crate, so it leans on nothing private.
 
 mod goal;
 mod invariants;

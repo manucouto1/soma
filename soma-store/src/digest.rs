@@ -3,17 +3,14 @@
 use sha2::{Digest as _, Sha256};
 use std::fmt;
 
-/// The identity of some bytes, written as `sha256:` and hex.
-///
-/// The prefix is not decoration: it is what allows another algorithm the day one
-/// is needed without every stored name becoming ambiguous.
+/// The identity of some bytes, as `sha256:` and hex. The prefix allows another
+/// algorithm the day one is needed.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub struct Digest(String);
 
-/// A digest is text that says the same thing in every process, which is what a
-/// declaration needs — it is the hash of the content and nothing else.
+/// Text that says the same thing in every process, which a declaration needs.
 impl somatize_core::Declare for Digest {
     fn declared(&self) -> String {
         self.0.clone()
@@ -28,8 +25,7 @@ impl Digest {
         Self(format!("sha256:{:x}", hasher.finalize()))
     }
 
-    /// A digest someone else computed — the id of an artifact, a key read back
-    /// from a record.
+    /// A digest someone else computed: an artifact's id, a key read from a record.
     pub fn parse(text: impl Into<String>) -> Self {
         Self(text.into())
     }
@@ -39,11 +35,8 @@ impl Digest {
         &self.0
     }
 
-    /// How it is split into a directory and a file, so no directory ends up with
-    /// a million entries. The directory comes from the **hash** and not the whole
-    /// string — every digest starts `sha256:`, and they would all land in one
-    /// `sh/`. Public because a directory and a bucket lay bytes out the same way,
-    /// which is what lets one be copied into the other.
+    /// How it splits into a directory and a file. From the **hash**, not the whole
+    /// string, or every digest lands in `sh/`. Public: a bucket lays it out the same.
     pub fn path(&self) -> (String, String) {
         let hash = flatten(self.0.rsplit(':').next().unwrap_or(&self.0));
         let head = hash.get(..2).unwrap_or(hash.as_str()).to_string();

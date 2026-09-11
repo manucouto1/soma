@@ -1,13 +1,8 @@
 """What a training run exports, and putting several of them together.
 
-Level 3, where N training runs are **a Python list**. Nothing in here is a node
-and nothing in here is a graph: a federated round has no dependencies to declare,
-so it is a `for`, and the arithmetic that averages the weights is a function.
-
-The one that says any of this is worth doing is the last one in the file: three
-clients that each only ever see one corner of the input space, and an average
-that reads all of it better than any of them does. Everything above it is what
-has to be true for that to mean anything.
+Level 3: nothing here is a node or a graph, because a federated round has no
+dependencies to declare. The one that says it is worth doing is last — three
+clients on one corner each, and an average that beats all of them on the union.
 """
 
 import sys
@@ -93,9 +88,7 @@ def test_it_is_the_weights_node_by_node():
 
 
 def test_a_node_that_says_what_its_weights_are_called_is_asked_by_name():
-    # The same two ducks the rest of the project asks by, and it has to be the
-    # same two: a node that can be told to settle and cannot be exported would be
-    # a node this asks two different questions about its state.
+    # The same two ducks the rest of the project asks by, and it has to be.
     g = Graph.somatize(Named(IN, CLASSES).named("named"))
 
     assert sorted(trainer(g).export()["named"]) == ["bias", "weight"]
@@ -108,8 +101,7 @@ def test_a_node_with_no_weights_is_simply_not_in_there():
 
 
 def test_what_comes_out_is_a_snapshot_and_not_a_view():
-    # The whole point of exporting one: the next step must not move it under
-    # whoever is holding it.
+    # The next step must not move it under whoever is holding it.
     g = net()
     t = trainer(g)
     before = t.export()
@@ -132,8 +124,7 @@ def test_it_goes_back_in_where_it_came_from():
 
 
 def test_the_optimizer_state_is_not_in_it():
-    # Momentum is this client's, and averaging it is not what averaging weights
-    # means. Said by there being nowhere for it to be.
+    # Momentum is this client's, and averaging it is not averaging weights.
     g = net()
     exported = trainer(g).export()
 
@@ -159,8 +150,7 @@ def test_loading_a_weight_of_the_wrong_shape_is_refused_with_both():
 
 
 def test_a_refusal_leaves_the_net_as_it_was_rather_than_half_loaded():
-    # Nothing is copied in until all of it checks out, which is what makes a
-    # refusal something you can carry on from.
+    # Nothing is copied until all of it checks out, so a refusal is survivable.
     g = net()
     t = trainer(g)
     before = t.export()
@@ -172,9 +162,7 @@ def test_a_refusal_leaves_the_net_as_it_was_rather_than_half_loaded():
 
 
 def test_what_is_trained_where_it_runs_cannot_be_exported_from_here():
-    # The one that would have been silent: those weights are on the other
-    # machine and the copy here is the one that was sent, so exporting it would
-    # hand back a net that never learnt anything.
+    # The copy here is the one that was sent, so exporting it hands back nothing.
     body = Layer(IN, MID)
     g = Graph.somatize(
         body.named("body").at("w1") >> Layer(MID, CLASSES).named("head")
@@ -189,8 +177,7 @@ def test_what_is_trained_where_it_runs_cannot_be_exported_from_here():
 
 
 def test_but_one_trained_here_is_exported_like_any_other():
-    # `trains` on its own is not the problem — running elsewhere is. A trainer
-    # standing beside a node in this process holds this graph's own node.
+    # `trains` is not the problem; running elsewhere is.
     g = net()
     trains = {"body": Split(torch.optim.SGD, lr=0.1)}
     t = trainer(g, trains=trains)
@@ -228,8 +215,7 @@ def test_sizes_are_what_it_weighs_by_and_ten_times_the_data_pulls_ten_times():
 
 
 def test_what_is_not_a_number_you_can_halve_is_not_halved():
-    # A `num_batches_tracked` is a count, and the mean of two counts is not a
-    # count. Every implementation of this does it and none says so out loud.
+    # The mean of two `num_batches_tracked` counts is not a count.
     counted = torch.tensor(7)
     one = {"n": {"seen": counted, "w": torch.ones(2)}}
     other = {"n": {"seen": torch.tensor(11), "w": torch.zeros(2)}}
@@ -270,22 +256,14 @@ def test_one_size_per_training_run_and_not_a_number_of_them():
 
 
 def rule():
-    """The one thing every client is trying to learn, and none of them owns.
-
-    A fixed teacher, so the task is **the same** everywhere and what differs is
-    only where each client's inputs come from. With one class per client instead,
-    cross-entropy simply pushes its own logit up for ever: each of them diverges
-    on its own, and the average of three diverged nets is not a lesson about
-    federated learning, it is a lesson about learning rates. Measured on the way
-    here: a loss of 2.7e8 against 4.5 for the client that stayed home.
-    """
+    """A fixed teacher, so only where the inputs come from differs. One class per
+    client instead makes each diverge: measured, a loss of 2.7e8 against 4.5."""
     torch.manual_seed(1234)
     return torch.randn(IN, CLASSES)
 
 
 def shard(which, n=64):
-    """One client's slice of the world: the same rule, seen from one corner of
-    the input space and never from the others."""
+    """One client's corner of the input space, never the others."""
     torch.manual_seed(100 + which)
     corner = torch.zeros(IN)
     corner[which % IN] = 2.5
@@ -306,10 +284,7 @@ def loss_on(g, data):
 
 
 def test_three_clients_that_each_see_a_corner_average_into_one_that_sees_it_all():
-    # The use case, and the control that makes it mean something: a client
-    # trained alone on its own corner learns the rule as it looks from there and
-    # no better. What the rounds have to show is the average beating it **on the
-    # union** — which is the whole claim of federated learning, and it is a `for`.
+    # A client alone learns its corner, so the average has to beat it on the union.
     rounds, epochs, lr = 12, 3, 0.1
     clients = [trainer(net(seed=0), lr=lr) for _ in range(CLASSES)]
     alone = trainer(net(seed=0), lr=lr)
@@ -320,8 +295,7 @@ def test_three_clients_that_each_see_a_corner_average_into_one_that_sees_it_all(
         average = fedavg([client.export() for client in clients])
         for client in clients:
             client.load(average)
-        # The same amount of training, on one corner: what tells the average
-        # apart from having simply taken more steps.
+        # The same amount of training, so it is not just more steps.
         alone.fit([shard(0)], epochs=epochs)
 
     together = loss_on(clients[0].graph, everything())
@@ -331,8 +305,7 @@ def test_three_clients_that_each_see_a_corner_average_into_one_that_sees_it_all(
 
 
 def test_and_the_round_leaves_every_client_at_the_same_weights():
-    # What `load` is for: after a round they are one model, not three that
-    # happen to be close.
+    # After a round they are one model, not three that happen to be close.
     clients = [trainer(net(seed=0), lr=0.3) for _ in range(CLASSES)]
     for which, client in enumerate(clients):
         client.fit([shard(which)])

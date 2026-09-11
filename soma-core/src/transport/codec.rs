@@ -1,43 +1,22 @@
 //! Who writes down what only exists in one process, so it can be kept or sent.
 //!
-//! A hole of the core, and it took a third tenant to see it: it was written next
-//! to the wire when that was its only consumer, but a `Store` asks an opaque
-//! value the same question a socket does, and `data/` asks it a third time for
-//! Arrow IPC. What decides where a hole lives is what it serves.
-//!
-//! It does not move the frontier, it moves what falls on which side.
-//! [`Value::travels`] stays true — what comes out of `packed` **does** travel,
-//! being maps and bytes. The frontier goes from *the variant* to *the variant
-//! nobody registered a codec for*.
-//!
-//! The same pair sits at both ends in mirror image: the client packs the input
-//! and unpacks what came back, the worker unpacks the input and packs what it
-//! produced. Packing happens **before** a message is built, so `Answer`'s
-//! refusal is untouched and still guards.
-//!
-//! Failing is not symmetric. Going out, a value nobody can write down is an
-//! error: somebody over there is waiting. Coming back it is left behind and
-//! named if anybody reads it. And unlike a [`Keeper`](crate::Keeper) a codec
-//! that fails **does** stop the run — a cache recomputes, a wire has nothing to
-//! fall back on.
+//! It moves the frontier from *the opaque variant* to *the variant nobody
+//! registered a codec for*. Packing happens before a message is built, so the
+//! wire's own refusal still guards; and unlike a cache, a codec that fails does
+//! stop the run.
 
 use crate::{NodeId, Value};
 use std::fmt;
 use std::sync::Arc;
 
-/// The reserved key that says a map is not a map.
-///
-/// Here and not in an implementor: this shape is what makes two codecs the same
-/// codec, and two copies of it would drift the day one changed.
+/// The reserved key that says a map is not a map. Here, so two codecs agree.
 const PACKED: &str = "__soma_opaque__";
 
 /// Where the bytes are, next to it.
 const BYTES: &str = "bytes";
 
-/// Something written down: what kind it was, and the bytes it became. The
-/// `kind` is named after the **type or the format** and never after the run —
-/// `torch.Tensor`, `arrow.RecordBatch` — since it is also how the far end knows
-/// who to ask to read it back.
+/// Something written down. `kind` names the type or format — `torch.Tensor` —
+/// since it is how the far end knows who reads it back.
 pub fn written_down(kind: impl Into<String>, bytes: Vec<u8>) -> Value {
     Value::map(vec![
         (PACKED.to_string(), Value::text(kind.into())),
@@ -58,8 +37,7 @@ pub fn as_written(value: &Value) -> Option<(&str, &[u8])> {
     }
 }
 
-/// Whether there is anything written down in there at all, at any depth. Asked
-/// before the walk, so the ordinary value costs one look.
+/// Whether anything in there was written down, at any depth.
 pub fn anything_written(value: &Value) -> bool {
     if as_written(value).is_some() {
         return true;
@@ -73,9 +51,7 @@ pub fn anything_written(value: &Value) -> bool {
 
 /// Writes down what cannot leave a process, and reads it back.
 pub trait Codec: Send + Sync {
-    /// This value in a shape that can leave the process, at any depth. Whatever
-    /// carries nothing opaque comes back as it was: this is asked of every value
-    /// that crosses.
+    /// This in a shape that can leave the process. Anything plain comes back as it was.
     fn packed(&self, value: &Value) -> Result<Value, CodecError>;
 
     /// And the live one back, on the side that will use it.

@@ -1,22 +1,15 @@
-//! The engine's [`Keeper`], filled in by a [`Store`]: an algorithm to hash with
-//! and somewhere for bytes to live, the two things the core cannot have.
+//! The engine's [`Keeper`], filled in by a [`Store`]: an algorithm to hash with and
+//! somewhere for bytes to live.
 //!
 //! ```text
 //! key(root) = sha256( the input, in bytes )
 //! key(node) = sha256( identity | declaration | state | salt | the keys above )
 //! ```
 //!
-//! The pieces are **framed by their length** before being hashed: run together,
-//! `["ab", "c"]` and `["a", "bc"]` would be one string, and two recipes under
-//! one name is the failure a cache must not have.
-//!
-//! A cached value is bound under `value:<key>` and an artifact under
-//! `artifact:<kind>:<id>`, so one directory holds both without an id that reads
-//! like a key being mistaken for one.
-//!
-//! The bytes are written with MessagePack, the same way the wire writes them,
-//! and those few lines are duplicated on purpose: a wire's two ends are the same
-//! binary, and a store outlives every binary that wrote into it.
+//! The pieces are **framed by their length**: run together, `["ab", "c"]` and
+//! `["a", "bc"]` would be one string, and two recipes under one name is the
+//! failure a cache must not have. Values go under `value:<key>`, artifacts under
+//! `artifact:<kind>:<id>`.
 
 use crate::{Digest, Meta, Store, StoreError};
 use somatize_core::{Keeper, KeeperError, Kept, Key, Value};
@@ -51,10 +44,7 @@ impl Keeper for Cache<'_> {
         key(Digest::of(&recipe))
     }
 
-    /// One scan and **no fetches**, which is the whole reason the engine asks
-    /// this instead of reading: what it wants to know is whether it can skip
-    /// the node underneath, and the bytes of the answer are somebody else's
-    /// business — often nobody's.
+    /// One scan and no fetches: what it wants to know is whether it can skip the node.
     fn present(&self, keys: &[&Key]) -> Result<Vec<bool>, KeeperError> {
         let names: Vec<String> = keys.iter().map(|key| name_of(key)).collect();
         let asked: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -72,9 +62,7 @@ impl Keeper for Cache<'_> {
         let asked: Vec<&str> = names.iter().map(String::as_str).collect();
         let bound = self.store.resolve_many(&asked).map_err(failed)?;
 
-        // Two round trips and not two per key: the names first, then the bytes
-        // of every one that answered. It is the whole reason both questions are
-        // batched in the trait.
+        // Two round trips, not two per key: the names first, then what answered.
         let wanted: Vec<&Digest> = bound.iter().flatten().map(|bound| &bound.digest).collect();
         let mut bytes = self.store.get_many(&wanted).map_err(failed)?.into_iter();
 
@@ -82,9 +70,7 @@ impl Keeper for Cache<'_> {
             .into_iter()
             .map(|bound| {
                 let Some(bound) = bound else { return Ok(None) };
-                // A name that answers and bytes that are gone is a miss, not a
-                // failure: a store can be swept, and what it says it has is a
-                // record, not a promise.
+                // A name with no bytes is a miss: a store can be swept.
                 let Some(Some(bytes)) = bytes.next() else {
                     return Ok(None);
                 };
@@ -114,11 +100,8 @@ fn key(digest: Digest) -> Key {
     Key::new(digest.to_string())
 }
 
-/// Where a value is bound, which is not where an artifact is.
-///
-/// Public: a key is what a recipe is called and this is where its value lives,
-/// and every reader carrying its own `format!` of the difference is two places
-/// saying one thing.
+/// Where a value is bound, which is not where an artifact is. Public, or every
+/// reader carries its own `format!` of the difference.
 pub fn name_of(key: &Key) -> String {
     format!("value:{key}")
 }
@@ -136,8 +119,7 @@ pub fn bytes_of(value: &Value) -> Result<Vec<u8>, KeeperError> {
         .map_err(|e| KeeperError::new(format!("that value could not be written down: {e}")))
 }
 
-/// And back. **Nothing may be left over**: leftovers are as suspicious as
-/// missing bytes, and no format checks that for you.
+/// And back; leftovers are as suspicious as missing bytes.
 pub fn value_of(bytes: &[u8]) -> Result<Value, KeeperError> {
     let mut rest = bytes;
     let value: Value = rmp_serde::from_read(&mut rest)

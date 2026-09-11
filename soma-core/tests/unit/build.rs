@@ -80,8 +80,7 @@ fn two_nodes_of_a_class_get_two_derived_names() {
 
 #[test]
 fn a_name_that_was_asked_for_is_never_renumbered() {
-    // The same collision as above, and the opposite answer, because this one
-    // was written down by somebody.
+    // The same collision, opposite answer: this one was written by somebody.
     let err = (node("a", Add(1.0)) >> node("a", Add(2.0)))
         .checked()
         .unwrap_err();
@@ -90,8 +89,7 @@ fn a_name_that_was_asked_for_is_never_renumbered() {
 
 #[test]
 fn naming_a_derived_node_makes_its_name_asked_for() {
-    // `.named()` is how a derived name becomes a given one, so from here on it
-    // refuses to renumber like any other.
+    // `.named()` turns a derived name into a given one.
     let err = (Add(1.0).named("a") >> Add(2.0).named("a"))
         .checked()
         .unwrap_err();
@@ -108,9 +106,7 @@ fn a_repeated_id_is_caught_at_materialization() {
 
 #[test]
 fn a_checked_graph_goes_back_into_an_expression_and_is_checked_again() {
-    // What the typestate promises: `Checked` is not a passport. Fusing can
-    // collide two asked-for names, so a graph that passed goes back in as a
-    // draft and has to answer again — and the answer can be no.
+    // `Checked` is not a passport: fusing can collide two asked-for names.
     let head = (node("a", Add(1.0)) >> node("b", Add(10.0)))
         .checked()
         .unwrap();
@@ -182,8 +178,7 @@ fn the_dsl_diamond_comes_out_exactly_as_written() {
 
 #[test]
 fn the_parentheses_of_a_long_branch_survive_the_graph() {
-    // `a >> (b >> b2 >> b3 | c >> c2) >> d`, the case that forces a wave branch
-    // to be a whole plan and not a lone step.
+    // `a >> (b >> b2 >> b3 | c >> c2) >> d`: a wave branch is a whole plan.
     assert_eq!(
         plan_of!(
             node("a", Add(1.0))
@@ -208,8 +203,7 @@ fn the_parentheses_of_a_long_branch_survive_the_graph() {
 
 #[test]
 fn two_open_branches_followed_by_two_more() {
-    // `(a >> a2 | b) >> (c | d)`: the counterexample that rules out cutting at a
-    // "barrier node". The `a >> a2` branch has to come out in one piece.
+    // `(a >> a2 | b) >> (c | d)`: rules out cutting at a "barrier node".
     assert_eq!(
         plan_of!(
             ((node("a", Add(1.0)) >> node("a2", Add(1.0))) | node("b", Add(1.0)))
@@ -227,8 +221,7 @@ fn two_open_branches_followed_by_two_more() {
 
 #[test]
 fn a_wave_inside_a_branch_of_another_wave() {
-    // `a >> ((b >> (c | d) >> e) | f) >> g`: the tree nests as deep as the
-    // parentheses do.
+    // `a >> ((b >> (c | d) >> e) | f) >> g`: nests as deep as the parentheses.
     assert_eq!(
         plan_of!(
             node("a", Add(1.0))
@@ -302,8 +295,7 @@ fn a_branch_that_opens_and_closes_inside_itself() {
 
 #[test]
 fn every_node_is_named_after_what_implements_it() {
-    // The last place that knows the type: one line later there is only an
-    // `Arc<dyn Node>`, and the name is half of what a key is made of.
+    // The last place that knows the type: one line later it is an `Arc<dyn Node>`.
     let g = (node("a", Add(1.0)) >> node("b", Mean)).checked().unwrap();
 
     let name_of = |id: &str| {
@@ -320,8 +312,7 @@ fn every_node_is_named_after_what_implements_it() {
 
 #[test]
 fn a_whole_piece_settles_at_once_and_that_does_not_keep_anything() {
-    // Independent, like the device and the host: settled without being worth
-    // keeping, and the other way round is what `cacheable` refuses.
+    // Independent: settled without being kept, and `cacheable` refuses the reverse.
     let g = ((node("a", Add(1.0)) >> node("b", Add(1.0))).frozen() >> node("c", Add(1.0)))
         .checked()
         .unwrap();
@@ -348,8 +339,7 @@ fn a_whole_piece_is_kept_at_once_and_that_settles_nothing() {
 
 #[test]
 fn what_is_declared_and_what_it_is_worth_are_two_questions() {
-    // Declaring a cache does not make it honest: `cacheable` answers that, and
-    // it is the graph's own question now that there is no second table.
+    // Declaring a cache does not make it honest; `cacheable` answers that.
     let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).cached())
         .checked()
         .unwrap();

@@ -1,5 +1,4 @@
-//! What a node's output is called. Thin on purpose: the core carries a key, it
-//! does not compute one, and it stays exactly the text it was given.
+//! What a node's output is called. Thin: the core carries a key, never computes one.
 
 use somatize_core::Key;
 use std::collections::HashMap;
@@ -19,8 +18,7 @@ fn two_recipes_that_hash_the_same_are_the_same_key() {
 
 #[test]
 fn it_can_be_looked_things_up_by() {
-    // The engine keeps a table of them beside what each node produced, so it has
-    // to be a map key and not only comparable.
+    // The engine tables them by key, so comparable is not enough.
     let mut kept = HashMap::new();
     kept.insert(Key::new("sha256:abc"), 1);
     assert_eq!(kept.get(&Key::new("sha256:abc")), Some(&1));

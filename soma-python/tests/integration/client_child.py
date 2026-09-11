@@ -1,11 +1,7 @@
 """The client, starting the workers itself as child processes.
 
-It is for testing and **not** for the use case: as long as the client starts the
-process, there is no independent worker worth the name. That is what
-`client_connects.py` is for.
-
-What it does show well is the shape of the plan and that distributing does not
-change the result, neither of which needs a standing worker to be checked.
+For testing and not the use case — a worker the client starts is no independent
+worker — but it shows the plan's shape and that distributing changes no result.
 """
 
 import os

@@ -22,8 +22,7 @@ fn a_frame_written_down_and_read_back_is_the_same_frame() {
 
 #[test]
 fn and_what_it_became_can_leave_the_process() {
-    // The whole point of a codec: before, the value could not cross; after, it
-    // is maps and bytes, and `travels` says so without being asked to relax.
+    // Before, it could not cross; after, `travels` says so without being relaxed.
     let written = Ipc.packed(&Frame::new(batch()).value()).unwrap();
 
     assert!(written.travels());
@@ -65,8 +64,7 @@ fn an_opaque_that_is_not_a_frame_says_so() {
 
 #[test]
 fn and_somebody_elses_kind_is_left_exactly_as_it_arrived() {
-    // A tensor written down by the Python side, passing through a process that
-    // only knows frames. Not ours to read, and not ours to lose.
+    // Written by the Python side: not ours to read, and not ours to lose.
     let theirs = somatize_core::written_down("torch.Tensor", vec![1, 2, 3]);
 
     assert_eq!(Ipc.unpacked(&theirs).unwrap(), theirs);
@@ -74,9 +72,7 @@ fn and_somebody_elses_kind_is_left_exactly_as_it_arrived() {
 
 #[test]
 fn a_kept_frame_means_the_dataset_is_not_opened_again() {
-    // The other way of not opening it, and the one that works when something
-    // downstream **did** have to run: the frame itself is keepable, so the
-    // source is the node that hits. The second pass never asks for the parquet.
+    // The frame is keepable, so the source hits and the second pass never asks parquet.
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Counting::over(Local::at(where_.path()).unwrap()));
     let dataset = holding(store.as_ref(), "data/numbers", &numbers(1000, 100));

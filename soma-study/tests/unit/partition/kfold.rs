@@ -20,8 +20,7 @@ fn k_folds_are_a_partition_of_the_samples() {
 
 #[test]
 fn what_does_not_divide_is_spread_one_at_a_time() {
-    // 10 over 3 is 4-3-3 and not 4-4-2: folds that differ by more than one are
-    // not comparable, which is the whole reason for cutting this way.
+    // 10 over 3 is 4-3-3: folds differing by more than one are not comparable.
     let folds = KFold {
         k: 3,
         shuffle: None,
@@ -65,8 +64,7 @@ fn the_seed_decides_who_and_not_the_order_they_are_listed_in() {
 
 #[test]
 fn the_same_seed_gives_the_same_cut_and_a_different_one_does_not() {
-    // It is what makes a fold reproducible from the record of a run, on any
-    // machine: the generator is ours precisely so the answer does not move.
+    // The generator is ours precisely so a fold is reproducible on any machine.
     let cut = |seed| {
         KFold {
             k: 4,

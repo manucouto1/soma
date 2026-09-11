@@ -26,8 +26,7 @@ fn the_median_is_percentile_fifty_and_not_a_scheme_of_its_own() {
 
 #[test]
 fn what_is_behind_the_bar_goes_and_what_is_not_stays() {
-    // Four others at 1, 2, 3, 4: the median is 2.5, interpolated between the
-    // middle two rather than picked from them.
+    // Others at 1, 2, 3, 4: the median is 2.5, interpolated and not picked.
     assert_eq!(
         median(0, 1).verdict(&[5.0], &four()),
         Verdict::Prune(Reason::Worse { than: 2.5, at: 0 })
@@ -64,8 +63,7 @@ fn startup_stops_the_first_trial_to_finish_becoming_the_bar() {
 
 #[test]
 fn only_the_trials_that_got_this_far_have_a_say() {
-    // Three stopped at report 0; one reached report 1. At report 1 there is a
-    // single opinion, and with `startup: 2` that is not enough.
+    // At report 1 there is one opinion, and `startup: 2` is not enough.
     let others = vec![vec![1.0], vec![2.0], vec![3.0], vec![1.0, 1.0]];
 
     assert_eq!(
@@ -77,8 +75,7 @@ fn only_the_trials_that_got_this_far_have_a_say() {
 
 #[test]
 fn it_compares_the_best_so_far_and_not_the_latest() {
-    // A run that already touched a good number has shown it can, and one bad
-    // epoch is noise. Comparing the latest value would prune this.
+    // One bad epoch is noise; comparing the latest value would prune this.
     let others = vec![vec![5.0, 5.0], vec![5.0, 5.0], vec![5.0, 5.0]];
 
     assert_eq!(
@@ -104,8 +101,7 @@ fn maximizing_is_the_same_thing_read_from_the_other_end() {
 
 #[test]
 fn a_smaller_percentile_prunes_more_because_p_is_what_is_kept() {
-    // The way round that is easy to get backwards, and optuna's: `p` is the
-    // share that survives. Others at 1, 2, 3, 4.
+    // Easy to get backwards, and optuna's: `p` is the share that survives.
     let with = |p| Percentile {
         p,
         goal: Goal::Minimize,
@@ -124,8 +120,7 @@ fn a_smaller_percentile_prunes_more_because_p_is_what_is_kept() {
 
 #[test]
 fn what_diverged_goes_even_inside_the_warmup() {
-    // A NaN loss does not recover, and the epochs spent finding that out are
-    // the cheapest a pruner can save.
+    // A NaN does not recover: the cheapest epochs a pruner can save.
     assert_eq!(
         median(10, 100).verdict(&[f64::NAN], &[]),
         Verdict::Prune(Reason::NotANumber { at: 0 })

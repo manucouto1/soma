@@ -1,15 +1,8 @@
 """Sending a slice of the graph to another process, from Python.
 
-Two halves tested apart: **declaring** that a node runs away — which is `.at()`
-and `place_at`, and starts no process — and **executing** it there, which does
-stand up a real worker.
-
-About the `register_pickle_by_value` below: cloudpickle serializes **by
-reference** classes coming from an importable module, and **by value** those
-defined in `__main__` or in an interactive session. That is correct and not a
-whim: a notebook works without touching anything, and a class living in an
-installed package has no business travelling. A test module is neither of those
-things — it is importable, but not from the worker — so it has to be said.
+Declaring that a node runs away starts no process; executing it stands up a
+real worker. `register_pickle_by_value` below is because cloudpickle sends an
+importable module by reference, and a test module is not importable over there.
 """
 
 import os
@@ -42,12 +35,7 @@ class WhereIRan(Node):
 
 
 class HowManyTimes(Node):
-    """How many times **this object** has been called.
-
-    It is what makes the `have`/`want` observable from here: if the second run
-    resent the artifact, the worker would unpack a new object and the count
-    would start over.
-    """
+    """How many times this object was called: a resent artifact restarts the count."""
 
     def __init__(self):
         self.times = 0
@@ -89,12 +77,7 @@ class WhatAmIGiven(Node):
 
 
 class CountsATensor(Node):
-    """Says in a tensor how many times it was really asked.
-
-    A hit is invisible from outside unless somebody counts, and it has to be a
-    **tensor** for this to be about anything: a number is kept by a worker with
-    no codecs in front of its store just as well.
-    """
+    """Says in a tensor how many times it was asked; a number needs no codec to be kept."""
 
     def __init__(self):
         import torch
@@ -113,12 +96,8 @@ class CountsATensor(Node):
 
 
 class Chatterbox(Node):
-    """Prints to `stdout`, which is where the wire runs.
-
-    With `flush=True` on purpose: without it, Python keeps what is printed in
-    its buffer and releases it on process exit — once the answer has already
-    travelled — so the test would pass just the same with the redirection
-    removed. Verified.
+    """Prints to `stdout` with `flush=True`: buffered, it releases on exit — after the
+    answer travelled — and the test passes with the redirection removed. Verified.
     """
 
     def forward(self, x, ctx):
@@ -137,18 +116,10 @@ class WhichDevice(Node):
 
 
 def generic(host="w1", **how):
-    """A broker that knows where an empty worker is, one that gets sent **the
-    code**.
+    """A broker that knows where an empty worker is, one that gets sent the code.
 
-    A broker and not a worker, because that is where the wire now lives: two
-    runs that have to reach the same process share **this**, not a `Worker`.
-
-    `mode="network"` explicitly: the classes in this file exist in no worker's
-    clone, so the `project` strategy — the default — could not resolve them. It
-    is exactly the case `network` is for.
-
-    And with no nodes: the graph sends them at run time, since it is the one
-    that knows which go to each host.
+    `mode="network"` explicitly: these classes are in no worker's clone, so the
+    default `project` strategy could not resolve them.
     """
     return Broker.embedded({host: Worker.generic(mode="network", **how)})
 
@@ -169,9 +140,7 @@ def test_with_hosts_the_innermost_one_wins_too():
 
 
 def test_an_inner_device_does_not_stop_the_outer_host_from_arriving():
-    # The counterexample that forced `.on` and `.at` to look at different
-    # fields. With a single one, `a` would have ended up without a host for
-    # having asked for a GPU.
+    # With one field, `a` would lose its host for having asked for a GPU.
     g = Graph.somatize((Add(1).named("a").on("meta") >> Add(2).named("b")).at("w1"))
 
     assert g.hosts() == {"a": "w1", "b": "w1"}
@@ -240,8 +209,7 @@ def test_the_same_graph_undistributed_runs_here():
 
 
 def test_what_is_produced_here_reaches_the_worker_and_what_is_there_comes_back():
-    # The real seam: `a` runs here, `b` there and reads from `a`, `c` here again
-    # and reads from `b`.
+    # `a` here, `b` there reading from `a`, `c` here again reading from `b`.
     a, b, c = Add(1), Add(10), Add(100)
     g = Graph.somatize(a.named("a") >> b.named("b").at("w1") >> c.named("c"))
     w = generic()
@@ -281,9 +249,7 @@ def test_two_workers_are_two_processes():
 
 
 def test_the_artifact_is_sent_only_once():
-    # `HowManyTimes` counts calls on **its** object. If the second `forward`
-    # resent the artifact, the worker would unpack a new one and the count would
-    # go back to 1.
+    # A resent artifact would be unpacked anew and the count would go back to 1.
     how_many = HowManyTimes()
     g = Graph.somatize(how_many.named("how_many").at("w1"))
     w = generic()
@@ -292,8 +258,7 @@ def test_the_artifact_is_sent_only_once():
 
 
 def test_the_placement_travels_with_the_slice():
-    # What `placement.rs` promised back in CU10, now crossing two seams:
-    # Python → Rust → the wire → Rust → Python.
+    # Crossing two seams: Python → Rust → the wire → Rust → Python.
     q = WhichDevice()
     g = Graph.somatize(q.named("q").at("w1").on("meta"))
     w = generic()
@@ -302,8 +267,7 @@ def test_the_placement_travels_with_the_slice():
 
 
 def test_a_print_in_a_node_does_not_break_the_wire():
-    # The protocol's messages go over the worker's `stdout`. The generic worker
-    # redirects Python's `sys.stdout` to `stderr` for exactly this.
+    # Messages go over `stdout`, so the worker redirects Python's to `stderr`.
     chatterbox = Chatterbox()
     g = Graph.somatize(chatterbox.named("chatterbox").at("w1"))
     w = generic()
@@ -339,9 +303,7 @@ def test_a_failure_over_there_comes_back_with_the_host_and_the_reason():
 
 
 def test_an_opaque_nobody_can_write_down_does_not_leave_this_process():
-    """The frontier did not disappear when a codec appeared, it moved: from "an
-    opaque" to "an opaque nobody registered a codec for", which is the more
-    precise of the two. An `object()` is on the far side of it forever."""
+    """The frontier moved from "an opaque" to "an opaque nobody registered a codec for"."""
     opaquely, add = Opaquely(), Add(1)
     g = Graph.somatize(opaquely.named("opaquely") >> add.named("a").at("w1"))
     w = generic()
@@ -364,9 +326,7 @@ def test_and_it_says_which_type_it_was_and_how_to_say_so():
 
 
 def test_an_opaque_produced_over_there_that_nobody_can_write_down_stays_there():
-    """It is the slice's own value, so somebody here is waiting for it: refusing
-    is the honest answer, and it comes back with the codec's words rather than
-    the wire's."""
+    """Somebody here is waiting for it, so it refuses in the codec's words, not the wire's."""
     opaquely = Opaquely()
     g = Graph.somatize(opaquely.named("opaquely").at("w1"))
     w = generic()
@@ -383,8 +343,7 @@ def test_a_tensor_crosses_whole_and_is_the_same_tensor_over_there():
     g = Graph.somatize(doubles.named("doubles") >> shape.named("shape").at("w1"))
     w = generic()
 
-    # `shape` runs over there and answers about the object it was handed: a
-    # list of floats has no `shape`, so this only passes if a tensor arrived.
+    # A list of floats has no `shape`, so this passes only if a tensor arrived.
     out = g.forward(Opaque(torch.ones(3, 4)), broker=w)
 
     assert out == [3.0, 4.0], out
@@ -405,9 +364,7 @@ def test_a_tensor_produced_over_there_comes_back_a_tensor():
 
 
 def test_what_crosses_are_the_bytes_of_the_tensor_and_not_its_floats():
-    """The point of the whole thing, made observable: what a node is handed on
-    the other side is a tensor and not a list, so it is the same node here and
-    there — which is the entire argument of `.at()`."""
+    """The far side is handed a tensor and not a list, which is the whole argument of `.at()`."""
     torch = pytest.importorskip("torch")
     import somatize.torch  # noqa: F401
 
@@ -418,13 +375,11 @@ def test_what_crosses_are_the_bytes_of_the_tensor_and_not_its_floats():
 
 
 def test_a_runtime_the_worker_does_not_accept_is_rejected_on_connect():
-    # The original soma's scar, turned into a refusal with both versions in
-    # front of you. A client from another interpreter is faked.
+    # A refusal with both versions in front of you; the client is faked.
     a = Add(1)
     g = Graph.somatize(a.named("a").at("w1"))
     w = generic()
-    # Staged by hand and not through `Graph.forward`, which would put the right
-    # artifact on it.
+    # By hand, since `Graph.forward` would put the right artifact on it.
     w.provision(
         "w1",
         "pickle",
@@ -458,9 +413,7 @@ def test_a_kind_of_artifact_it_does_not_know_is_rejected_by_name():
 
 
 def test_a_worker_is_declared_with_an_address_or_a_command():
-    # What is left of the old constructor's checking now that a `Worker` carries
-    # no artifact: the artifact is packed by the graph and handed over by the
-    # broker, where all three parts are required by the signature itself.
+    # A `Worker` carries no artifact: the graph packs it and the broker hands it.
     with pytest.raises(ValueError, match="argv"):
         Worker(7)
     with pytest.raises(ValueError, match="at least a program"):
@@ -475,11 +428,7 @@ def test_a_broker_takes_a_dict_from_host_to_worker():
         g.forward(0, broker=Broker.embedded({"w1": "I am not a worker"}))
 
 
-#
-# The hole the first version of this had: cloudpickle serializes by
-# **reference** what comes from an importable module, so a node living in
-# `my_package/net.py` travels as a pointer to a module the worker does not have.
-# Both cases, side by side.
+# cloudpickle sends an importable module by reference, which the worker lacks.
 
 
 def test_a_node_from_a_module_the_worker_does_not_have_says_what_to_do():
@@ -508,8 +457,7 @@ def test_with_send_the_module_travels_inside_the_artifact():
 
 
 def test_send_does_not_leave_cloudpickles_global_registry_touched():
-    # `register_pickle_by_value` is global to the process: leaving it set would
-    # change how everything else is serialized in this interpreter from there on.
+    # `register_pickle_by_value` is process-global; leaving it set changes everything.
     import sample_net
 
     before = cloudpickle.dumps(sample_net.Greet)
@@ -519,10 +467,7 @@ def test_send_does_not_leave_cloudpickles_global_registry_touched():
 
 
 def test_the_artifact_does_not_depend_on_the_order_the_nodes_came_in():
-    # The id is the digest of these bytes and a dict pickles in insertion order,
-    # so the same nodes handed over in another order **were another artifact**.
-    # Reaching for a private here on purpose: what is being pinned is the bytes,
-    # and from outside the only symptom is a worker that quietly starts over.
+    # A dict pickles in insertion order: another order was another artifact.
     from somatize._remote import _pack
 
     one, other = Add(1), Add(2)
@@ -531,13 +476,10 @@ def test_the_artifact_does_not_depend_on_the_order_the_nodes_came_in():
 
 
 def test_two_graphs_over_the_same_nodes_are_one_artifact():
-    # Which is what lets a **second** graph — the transpose of the first, which
-    # is how a backward pass crosses a wire — reach a worker without provisioning
-    # it again and swapping the catalog it has live.
+    # What lets a transposed graph reach a worker without swapping its catalog.
     from somatize._remote import _pack
 
-    # The same two objects in both, which is what the real case does: the
-    # transpose is the forward graph with its edges the other way round.
+    # The same two objects in both, as a transpose is the same graph reversed.
     one, other = Add(1), Add(2)
     forward = Graph.somatize(one.named("n") >> other.named("m"))
     backward = Graph.somatize(other.named("m") >> one.named("n"))
@@ -550,8 +492,7 @@ def test_two_graphs_over_the_same_nodes_are_one_artifact():
 
 
 def test_provision_says_out_loud_what_forward_says_on_its_own():
-    # The same handover, so saying it first does not make the artifact travel
-    # twice: `HowManyTimes` would go back to 1 if it did.
+    # Saying it first must not make the artifact travel twice.
     how_many = HowManyTimes()
     g = Graph.somatize(how_many.named("how_many").at("w1"))
     w = generic()
@@ -561,9 +502,7 @@ def test_provision_says_out_loud_what_forward_says_on_its_own():
 
 
 def test_a_worker_that_gets_nothing_is_told_nothing():
-    # An artifact with no nodes in it is a catalog too, and offering it to a
-    # worker already serving one is refused. It is the case of a stage with
-    # nothing on that host, in the middle of a graph run in pieces.
+    # An empty artifact is a catalog too: a stage with nothing on that host.
     w = generic()
     Graph.somatize(Add(1).named("there").at("w1")).forward(0, broker=w)
 
@@ -572,10 +511,7 @@ def test_a_worker_that_gets_nothing_is_told_nothing():
 
 
 def test_a_graph_run_in_pieces_keeps_the_worker_it_had():
-    # Three stages over one live worker and two of them with nodes on it. Each
-    # provisions the **whole** graph, so the artifact is one: the objects over
-    # there survive from stage to stage and from pass to pass, which is what a
-    # backward pass against a live optimizer is going to need.
+    # Each stage provisions the whole graph, so the objects over there survive.
     from somatize._stage import stages
 
     how_many = HowManyTimes()
@@ -600,17 +536,15 @@ def test_a_graph_run_in_pieces_keeps_the_worker_it_had():
 
 
 def test_a_cached_tensor_is_kept_by_the_worker_too(tmp_path):
-    """CU13's hole, which only a codec could close: a worker keeps what is made
-    of numbers and, with nothing in front of its store, quietly keeps nothing
-    else — so the same `.cached()` node hit here and missed there for no reason
-    anybody could see."""
+    """CU13's hole: with nothing in front of its store a worker keeps only numbers, so
+    the same `.cached()` node hit here and missed there.
+    """
     torch = pytest.importorskip("torch")
     import somatize.torch
 
     counts = CountsATensor()
     g = Graph.somatize(counts.named("counts").frozen().cached().at("w1"))
-    # Declaring it is the graph's half; making it true is torch's, and without
-    # the digest of its weights two checkpoints would share one name.
+    # Without the digest of its weights, two checkpoints share one name.
     somatize.torch.freeze(g)
     w = Broker.embedded(
         {
@@ -628,22 +562,11 @@ def test_a_cached_tensor_is_kept_by_the_worker_too(tmp_path):
     assert torch.equal(second, torch.tensor([1.0])), "the worker ran it again"
 
 
-#
-# The rule is proved next door in `soma-fabric`, against a wire: two hosts at
-# one address share it, two with the same `argv` do not. What is proved here is
-# the half that lives on this side — that the grouping ends in **one artifact
-# holding both halves**. A worker has one catalog, and provisioning the same
-# process twice, once per host name, replaces what it had live and takes every
-# activation over there with it. That failure is silent, which is why it is
-# worth a test that does not need a machine.
+# A worker has one catalog, so provisioning it twice replaces what was live.
 
 
 class Recording(Broker):
-    """A broker that writes down what it was told to hand over.
-
-    A subclass and not a fake, so the grouping and the packing under test are
-    the real ones — only the last step, the handover, is watched.
-    """
+    """A broker that writes down what it handed over. A subclass, so only that is faked."""
 
     def provision(self, host, kind, ident, blob, runtime):
         self.told.append((host, ident))
@@ -656,8 +579,7 @@ def recording(workers):
 
 
 def two_nodes_apart():
-    """One node on `w1`, one on `w2` — whether those are one machine is what
-    each of these tests changes."""
+    """One node on `w1`, one on `w2`; whether those are one machine is what varies."""
     return Graph.somatize(Add(1).named("a").at("w1") >> Add(2).named("b").at("w2"))
 
 
@@ -686,8 +608,7 @@ def test_two_names_for_one_place_are_told_once_each_about_one_catalog():
 
 
 def test_while_two_addresses_are_two_catalogs_with_half_each():
-    # The contrast, without which the one above would also pass if the grouping
-    # collapsed everything into one.
+    # Without this, the one above passes even if grouping collapses everything.
     g = two_nodes_apart()
     apart = recording(
         {
@@ -702,9 +623,7 @@ def test_while_two_addresses_are_two_catalogs_with_half_each():
 
 
 def test_two_names_for_one_place_packed_differently_is_refused_by_name():
-    # There is no honest answer: one catalog cannot be both `network` and
-    # `project`, and picking either quietly would send the wrong one. So it says
-    # which two hosts, and what each of them asked for.
+    # One catalog cannot be both, so it names the two hosts and what each asked.
     g = two_nodes_apart()
     both_ways = Broker.embedded(
         {
@@ -720,9 +639,7 @@ def test_two_names_for_one_place_packed_differently_is_refused_by_name():
 
 
 def test_a_host_the_broker_never_heard_of_is_left_out_and_not_raised_over():
-    # Naming a host nobody listed is not this step's failure to report: the run
-    # either reaches that slice or it does not, and whichever happens says so
-    # with the slice in front of it.
+    # Not this step's failure to report: the run says so with the slice in hand.
     g = two_nodes_apart()
     half_known = recording({"w1": Worker.at("box:7000", mode="network")})
 

@@ -12,8 +12,7 @@ fn a_span_comes_back_from_the_value_it_went_out_as() {
 
 #[test]
 fn it_says_what_it_is_asking_for_by_name() {
-    // A map and not a pair of positions: a record shows what was asked for, and
-    // `[4096, 64]` needs the reader to remember which is which.
+    // A map, not a pair: `[4096, 64]` needs the reader to remember which is which.
     let value = Span::new(4096, 64).value();
 
     assert_eq!(value.get("at"), Some(&Value::number(4096.0)));

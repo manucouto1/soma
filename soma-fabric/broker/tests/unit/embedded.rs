@@ -1,8 +1,7 @@
 //! The broker that lives on a thread of this process.
 //!
-//! Two thirds of this file is about the thread rather than about the answers,
-//! and that is the right proportion: what it answers is four lines of `match`,
-//! while a thread that dies quietly is a client that waits forever.
+//! Mostly about the thread: what it answers is four lines of `match`, while a
+//! thread that dies quietly is a client that waits forever.
 
 use somatize_fabric_broker::{
     Ask, Embedded, Endpoint, Host, Identity, Needs, PROTOCOL, Path, Reply, SlotId, Unanswered,
@@ -58,8 +57,7 @@ fn a_host_it_knows_comes_back_with_its_path_and_no_expiry() {
 
 #[test]
 fn a_host_in_this_very_process_is_a_slot_and_not_a_trip() {
-    // Path 1, which is the `.at()` that never actually left home. Never
-    // inferred: it is here because somebody listed it here.
+    // Path 1, the `.at()` that never left home. Never inferred: somebody listed it.
     let broker = Embedded::open([(Host::new("here"), Path::InProcess { slot: SlotId(2) })]);
     assert_eq!(
         broker.ask(&reach("here")).unwrap(),
@@ -97,8 +95,7 @@ fn a_broker_with_nothing_listed_says_that_instead_of_listing_nothing() {
 
 #[test]
 fn what_it_knows_is_listed_in_a_fixed_order() {
-    // Two brokers built from the same hosts in opposite orders have to say the
-    // same sentence, or the same typo produces two different bug reports.
+    // Same hosts in opposite orders, same sentence, or one typo gives two bug reports.
     let one = Embedded::open([
         (Host::new("b"), at("2:1")),
         (Host::new("a"), at("1:1")),
@@ -140,8 +137,7 @@ fn letting_a_rendezvous_go_does_not_wait_for_anything() {
 
 #[test]
 fn asking_done_is_refused_rather_than_waited_on() {
-    // The whole point: a message with no answer, asked as though it had one, is
-    // the hang this type exists to not have.
+    // A message with no answer asked as if it had one is the hang this type avoids.
     let broker = Embedded::open([]);
     assert_eq!(
         broker.ask(&Ask::Done {
@@ -153,8 +149,7 @@ fn asking_done_is_refused_rather_than_waited_on() {
 
 #[test]
 fn a_desk_that_panics_is_reported_and_not_waited_on() {
-    // The failure worth testing, and the reason `served_by` is public. If this
-    // ever hangs instead of failing, it is the worst bug this crate can ship.
+    // Why `served_by` is public: hanging instead of failing is the worst bug here.
     let broker = Embedded::served_by(|_| panic!("this desk has fallen over"));
     assert_eq!(broker.ask(&Ask::hello()), Err(Unanswered::Gone));
 }
@@ -163,8 +158,7 @@ fn a_desk_that_panics_is_reported_and_not_waited_on() {
 fn a_desk_that_has_fallen_over_stays_fallen_over_instead_of_hanging() {
     let broker = Embedded::served_by(|_| panic!("down"));
     assert_eq!(broker.ask(&Ask::hello()), Err(Unanswered::Gone));
-    // And the second caller is told the same thing rather than blocking on a
-    // channel nobody is reading.
+    // The second caller is told too, not blocked on a channel nobody reads.
     assert_eq!(broker.ask(&reach("w1")), Err(Unanswered::Gone));
     assert_eq!(broker.done(&Host::new("w1")), Err(Unanswered::Gone));
 }
@@ -192,8 +186,7 @@ fn one_thread_for_the_broker_and_not_one_per_ask() {
 
 #[test]
 fn dropping_the_broker_ends_its_thread_rather_than_leaving_it_behind() {
-    // The desk is owned by the thread, so the desk still being alive is the
-    // thread still being alive. After the drop returns, it has been joined.
+    // The desk is the thread: after the drop returns, it has been joined.
     let alive = Arc::new(AtomicUsize::new(0));
     let held = Arc::clone(&alive);
     let broker = Embedded::served_by(move |_| {
@@ -213,9 +206,7 @@ fn dropping_the_broker_ends_its_thread_rather_than_leaving_it_behind() {
 
 #[test]
 fn two_threads_can_reach_one_broker_at_once() {
-    // `Transport` is `Sync`, so two branches of a wave call into this at the
-    // same time. One channel does not fit two conversations halfway through,
-    // and the lock queueing them is correct rather than a limitation.
+    // Two branches call in at once; one channel does not fit two conversations.
     let broker = Arc::new(Embedded::open([
         (Host::new("w1"), at("node3:7000")),
         (Host::new("w2"), at("node4:7000")),
@@ -237,8 +228,7 @@ fn two_threads_can_reach_one_broker_at_once() {
 
 #[test]
 fn bytes_that_are_not_a_message_are_refused_by_the_desk_and_not_fatal() {
-    // A desk that reads something it does not understand answers; it does not
-    // fall over. Proven from the outside: the broker still works afterwards.
+    // It answers rather than falling over: the broker still works afterwards.
     let broker = Embedded::open([(Host::new("w1"), at("node3:7000"))]);
     assert!(matches!(
         broker.ask(&reach("w1")).unwrap(),

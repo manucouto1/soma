@@ -1,8 +1,7 @@
 //! A store that is a directory.
 //!
-//! Everything here happens in a real one: what is being tested is precisely
-//! that two processes could share it, and that cannot be tested against a map
-//! in memory.
+//! In a real one: what is tested is that two processes could share it, which a
+//! map in memory cannot test.
 
 use crate::tempdir;
 use somatize_store::{Digest, Local, Meta, Store, StoreError};
@@ -32,8 +31,7 @@ fn what_was_never_put_is_not_there_and_is_not_an_error() {
 
 #[test]
 fn the_same_bytes_stored_twice_are_stored_once() {
-    // What content addressing is for. Observable from outside: the same digest,
-    // and putting it again does not fail.
+    // Content addressing, from outside: the same digest, and putting it again works.
     let (store, _where) = store();
 
     let once = store.put(b"the same").unwrap();
@@ -71,8 +69,7 @@ fn a_name_points_at_bytes_and_carries_what_was_said_about_it() {
 
 #[test]
 fn a_name_is_a_question_and_its_answer_can_be_refreshed() {
-    // What `.overwrite()` will do: the recipe is the same, what it produced is
-    // not, and the name has to end up pointing at the new one.
+    // The recipe is the same and what it produced is not: the name follows the new one.
     let (store, _where) = store();
     let old = store.put(b"before").unwrap();
     let new = store.put(b"after").unwrap();
@@ -90,8 +87,7 @@ fn a_name_is_a_question_and_its_answer_can_be_refreshed() {
 
 #[test]
 fn any_name_can_be_bound_however_it_is_written() {
-    // A cache key is hex, an artifact's id is whatever its producer chose, and
-    // no filesystem takes every string a caller can invent.
+    // An artifact's id is its producer's, and no filesystem takes every string.
     let (store, _where) = store();
     let digest = store.put(b"x").unwrap();
 
@@ -113,8 +109,7 @@ fn any_name_can_be_bound_however_it_is_written() {
 
 #[test]
 fn asking_for_many_answers_in_the_order_they_were_asked() {
-    // The shape an item-by-item cache needs: it asks thousands at once and reads
-    // the answers by position.
+    // What an item cache needs: thousands asked at once, answers read by position.
     let (store, _where) = store();
     let digest = store.put(b"x").unwrap();
     store.bind("second", &digest, Vec::new()).unwrap();
@@ -171,8 +166,7 @@ fn an_empty_store_has_nothing_bound_and_does_not_complain() {
 
 #[test]
 fn two_stores_on_the_same_directory_see_each_other() {
-    // The whole point of the format: a shared folder, no server, no lock. Two
-    // handles here stand for two processes.
+    // A shared folder, no server, no lock: two handles stand for two processes.
     let where_ = tempdir::Dir::new();
     let mine = Local::at(where_.path()).unwrap();
     let theirs = Local::at(where_.path()).unwrap();
@@ -189,8 +183,7 @@ fn two_stores_on_the_same_directory_see_each_other() {
 
 #[test]
 fn the_records_are_readable_with_cat() {
-    // A requirement before it was a format: what is stored has to be
-    // inspectable without this library.
+    // A requirement before a format: what is stored is inspectable without this library.
     let where_ = tempdir::Dir::new();
     let store = Local::at(where_.path()).unwrap();
     let digest = store.put(b"x").unwrap();
@@ -239,9 +232,7 @@ fn a_record_that_is_not_one_is_reported_as_such() {
 
 #[test]
 fn the_blobs_are_spread_out_and_not_piled_in_one_directory() {
-    // The digests all start with `sha256:`, so splitting the whole string would
-    // put every blob in the same `sh/` and the split would buy nothing. What
-    // names the directory is the hash.
+    // Splitting the whole string would put every blob in one `sh/`: the hash names it.
     let (store, where_) = store();
     for n in 0..32u8 {
         store.put(&[n]).unwrap();
@@ -261,8 +252,7 @@ fn the_blobs_are_spread_out_and_not_piled_in_one_directory() {
 
 #[test]
 fn a_blobs_file_still_says_which_algorithm_it_is() {
-    // Only the directory drops the `sha256:`; the file keeps the whole digest,
-    // so the same hex under two algorithms could never be one file.
+    // The file keeps the whole digest, so one hex under two algorithms is two files.
     let (store, where_) = store();
     let digest = store.put(b"hello").unwrap();
 
@@ -282,10 +272,8 @@ fn a_blobs_file_still_says_which_algorithm_it_is() {
 
 #[test]
 fn many_threads_writing_at_once_do_not_tread_on_each_other() {
-    // Every write lands somewhere else and is renamed into place, and two of
-    // them picking the same landing spot would give one the other's bytes. It
-    // exercises the property rather than forcing it: what makes it hold is that
-    // the spot comes from a counter, and a counter cannot be read twice.
+    // Two writes picking one landing spot would swap bytes; the spot comes from a
+    // counter, and a counter cannot be read twice.
     let (store, _where) = store();
     let payloads: Vec<Vec<u8>> = (0..32u8).map(|n| vec![n; 4096]).collect();
 
@@ -335,9 +323,7 @@ fn and_a_name_somebody_has_cannot() {
 
 #[test]
 fn what_bind_replaces_claim_refuses() {
-    // The two are next to each other on purpose and they are not the same
-    // question: a name whose answer can be refreshed, and a name that is a piece
-    // of work somebody took.
+    // Two questions: a name whose answer refreshes, and one that is work somebody took.
     let (store, _dir) = store();
     let first = store.put(b"one").unwrap();
     let second = store.put(b"other").unwrap();
@@ -367,9 +353,8 @@ fn a_claim_carries_what_was_said_beside_it_like_any_other_record() {
 
 #[test]
 fn eight_at_once_and_exactly_one_of_them_wins() {
-    // The whole point, and the only way to check it is to really race: eight
-    // threads on one name, and seven of them have to be told no. `resolve` and
-    // then `bind` passes every test above and loses this one.
+    // Really raced: eight threads on one name, seven told no. `resolve` then `bind`
+    // passes every test above and loses this one.
     let (store, dir) = store();
     let racers = 8;
     let start = std::sync::Barrier::new(racers);
@@ -403,8 +388,7 @@ fn eight_at_once_and_exactly_one_of_them_wins() {
 
 #[test]
 fn and_whoever_was_told_they_won_is_the_one_written_down() {
-    // Not enough that one wins: the record has to be **that** one's, or the
-    // winner does the work and somebody else's name is on it.
+    // Not enough that one wins: the winner does the work and must own the record.
     let (store, _dir) = store();
     let racers = 8;
     let start = std::sync::Barrier::new(racers);
@@ -441,9 +425,7 @@ fn and_whoever_was_told_they_won_is_the_one_written_down() {
 
 #[test]
 fn a_claim_leaves_nothing_behind_in_the_temporaries() {
-    // It writes the record somewhere else and links it into place, and the
-    // somewhere else has to go: a store that grows a file per claim is one that
-    // fills a network folder over a weekend.
+    // A store that grows a file per claim fills a network folder over a weekend.
     let (store, dir) = store();
     let mine = store.put(b"me").unwrap();
 

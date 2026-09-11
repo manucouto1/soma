@@ -1,9 +1,7 @@
-//! What the two sides say, put into bytes and taken out again.
+//! What the two sides say, in bytes and back.
 //!
-//! No broker in the way: if the round trip does not give back the same thing,
-//! you do not need one to find out. What needs testing here and nowhere else is
-//! the **greeting**, because it is the only message that has to survive meeting
-//! a binary that disagrees with this one.
+//! What needs testing here is the greeting: the one message that has to survive
+//! meeting a binary that disagrees with this one.
 
 use serde::Serialize;
 use somatize_fabric_broker::{Ask, Endpoint, Host, Identity, Needs, PROTOCOL, Path, Reply, SlotId};
@@ -71,8 +69,7 @@ fn a_host_keeps_its_name_across_the_wire() {
     }
 }
 
-/// What another version's client would put on the wire: the same first message
-/// with a number this binary has never heard of.
+/// Another version's greeting: the same message with an unknown number.
 #[derive(Serialize)]
 enum StrangersAsk {
     #[allow(dead_code)]
@@ -98,8 +95,7 @@ fn a_greeting_from_a_version_we_do_not_speak_is_still_readable() {
     })
     .unwrap();
 
-    // The whole point of the version being the first field of the first
-    // message: we can read enough of a stranger's greeting to say no properly.
+    // Why the version is the first field: enough of a stranger's greeting to say no.
     match Ask::from_bytes(&theirs).unwrap() {
         Ask::Hello { protocol, .. } => assert_eq!(protocol, 999),
         other => panic!("that was a Hello, not {other:?}"),
@@ -137,10 +133,8 @@ fn a_greeting_that_grew_a_field_cannot_be_read_which_is_why_it_must_not_grow() {
     })
     .unwrap();
 
-    // Positional encoding means a greeting with one more field in it is not a
-    // greeting any more, and the version cannot be got out of it to explain
-    // why. So `Hello` is the one message that may never gain a field: a new
-    // version adds messages, or changes the others, and leaves this one alone.
+    // Positional encoding means a greeting with one more field is not one, and the
+    // version cannot be read out to explain why — so `Hello` may never gain a field.
     assert!(
         Ask::from_bytes(&theirs).is_err(),
         "if this ever passes, version negotiation has stopped working and \
@@ -181,8 +175,7 @@ fn bytes_that_were_never_a_message_are_refused_and_say_so() {
 
 #[test]
 fn an_answer_is_not_a_question() {
-    // The two enums have variants at the same indices, so this is worth pinning:
-    // reading one as the other has to fail rather than quietly give variant 0.
+    // Same indices in both enums: reading one as the other must fail, not give variant 0.
     let welcome = Reply::Welcome { protocol: PROTOCOL }.to_bytes().unwrap();
     assert!(Ask::from_bytes(&welcome).is_err());
 }

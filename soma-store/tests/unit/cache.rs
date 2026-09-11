@@ -1,8 +1,7 @@
 //! The engine's keeper, against a store that is a real directory.
 //!
-//! What is checked here is what the core cannot check on its own, because the
-//! core cannot hash: that two recipes never share a name, that what goes in
-//! comes out the same, and that the failures are the ones with a name.
+//! What the core cannot check, because it cannot hash: that two recipes never
+//! share a name, and that the failures are the ones with a name.
 
 use crate::tempdir;
 use somatize_core::{Keeper, Key, Value};
@@ -21,8 +20,7 @@ fn value(x: f64) -> Value {
 
 #[test]
 fn the_pieces_of_a_recipe_cannot_run_into_each_other() {
-    // The one failure a cache must not have: two recipes under one name. Run
-    // together, both of these are the string `abc`.
+    // Two recipes under one name: run together, both of these are the string `abc`.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
 
@@ -31,8 +29,7 @@ fn the_pieces_of_a_recipe_cannot_run_into_each_other() {
 
 #[test]
 fn the_same_recipe_is_the_same_name_every_time() {
-    // And it has to hold across processes, which is why it is a hash of the
-    // recipe and not a counter.
+    // It holds across processes, which is why it is a hash and not a counter.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
 
@@ -54,8 +51,7 @@ fn only_a_root_is_named_by_its_content() {
 
 #[test]
 fn what_only_exists_in_this_process_has_no_name() {
-    // Not a failure: it means nothing under it can be named either, and the run
-    // goes on without a cache.
+    // Not a failure: nothing under it can be named, and the run goes on uncached.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
 
@@ -110,8 +106,7 @@ fn a_name_nobody_kept_is_a_miss_and_not_a_failure() {
 
 #[test]
 fn a_batch_answers_in_the_order_it_was_asked_holes_included() {
-    // The reason `recall` is batched from the first day: against a store on the
-    // far end of a network, one question per key is one round trip per key.
+    // Batched from day one: one question per key is one round trip per key.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
     let (first, third) = (
@@ -135,8 +130,7 @@ fn a_batch_answers_in_the_order_it_was_asked_holes_included() {
 
 #[test]
 fn keeping_the_same_name_again_replaces_what_it_points_at() {
-    // A name is the question and the answer can be refreshed, which is what
-    // `.overwrite()` will be doing.
+    // A name is the question and the answer can be refreshed.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
     let key = cache.combine(&["Encoder", "", ""]);
@@ -152,8 +146,7 @@ fn keeping_the_same_name_again_replaces_what_it_points_at() {
 
 #[test]
 fn what_cannot_leave_this_process_cannot_be_kept_and_says_so() {
-    // The frontier stays visible, and it moves in the next slice from "the
-    // variant" to "the variant with nobody to turn it into bytes".
+    // The frontier moves from "the variant" to "the variant with nobody to encode it".
     let (store, _where) = cache();
     let cache = Cache::over(&store);
     let key = cache.combine(&["Encoder", "", ""]);
@@ -169,8 +162,7 @@ fn what_cannot_leave_this_process_cannot_be_kept_and_says_so() {
 
 #[test]
 fn a_kept_value_can_be_found_by_looking_at_what_is_there() {
-    // A store you cannot explore is one nobody trusts. The record is JSON and
-    // says what it is, who produced it and when.
+    // A store you cannot explore is one nobody trusts: the record is JSON.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
     let key = cache.combine(&["Encoder", "", ""]);
@@ -198,8 +190,7 @@ fn a_kept_value_can_be_found_by_looking_at_what_is_there() {
 
 #[test]
 fn a_value_and_an_artifact_do_not_collide_in_the_same_directory() {
-    // Both live in one store on purpose. What keeps them apart is the namespace
-    // of the name, not two directories.
+    // One store: what keeps them apart is the namespace, not two directories.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
     let key = cache.combine(&["Encoder", "", ""]);
@@ -219,8 +210,7 @@ fn a_value_and_an_artifact_do_not_collide_in_the_same_directory() {
 
 #[test]
 fn the_same_bytes_under_two_names_are_stored_once() {
-    // The blobs are content-addressed underneath: two nodes that produce the
-    // same thing cost one copy of it.
+    // Content-addressed underneath: two nodes producing the same thing cost one copy.
     let (store, _where) = cache();
     let cache = Cache::over(&store);
 

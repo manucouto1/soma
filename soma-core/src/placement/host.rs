@@ -1,14 +1,7 @@
-//! Which process a node runs in.
+//! Which process a node runs in: a **name**, not an address, so the same graph
+//! runs on another cluster unedited and whoever executes decides what it means.
 //!
-//! A **name**, not an address, and that is the whole decision. A
-//! [`Placement`](crate::Placement) is data: if it carried
-//! `tcp://10.0.0.2:7000` inside, the same graph could no longer run on another
-//! cluster without editing it. With a name, whoever **executes** decides what
-//! `worker1` resolves to — the same boundary a `Transport` draws.
-//!
-//! And that is why it is not an enum, even though [`Device`](crate::Device) is.
-//! A device is a closed set we decide, and a typo has to fail at declaration
-//! time. Hosts are named by the user and there is no list to close.
+//! Not an enum, unlike [`Device`](crate::Device): there is no list to close.
 
 use std::fmt;
 

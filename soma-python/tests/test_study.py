@@ -1,12 +1,9 @@
 """N machines that never speak to each other, searching one space together.
 
-There is no server here, no port and no protocol: a folder they all mounted, and
-`claim`. A trial is a number, `ask` is a function of that number, so a machine
-that claims trial 7 works out where to look on its own — without replaying the
-first six and without asking anybody.
-
-The test that matters starts **real processes**, because two loops in one
-interpreter never race the way two Slurm tasks do.
+No server, no port: a folder they all mounted and `claim`. A trial is a number
+and `ask` is a function of it, so a machine that claims trial 7 derives it
+without replaying six. The test that matters starts real processes, because two
+loops in one interpreter never race the way two Slurm tasks do.
 """
 
 import subprocess
@@ -70,8 +67,7 @@ def ran(store, how, space, trial, me="m", state=DONE, score=None, reports=None,
 
 
 def test_a_trial_somebody_claimed_is_not_claimable_twice(store):
-    # The whole of how work is handed out: the loser simply goes to the next
-    # number. Nothing is sent anywhere, so nothing can be lost in flight.
+    # The loser goes to the next number, and nothing is sent anywhere.
     how, knobs = Sampler.sobol(seed=0), space()
     point = how.ask(knobs, 7, [])
 
@@ -88,8 +84,7 @@ def test_two_studies_sharing_a_directory_are_two_studies(store):
 
 
 def test_whatever_else_is_in_the_store_is_not_a_trial(store):
-    # A store holds a cache, an artifact, another run. The scan has to ask
-    # whether a name is one of ours, not assume it.
+    # A store holds caches and artifacts too, so the scan asks rather than assumes.
     how, knobs = Sampler.sobol(seed=0), space()
     store.bind("s/trial/not-a-number/0", store.put(b"x"))
     store.bind("s/trial/0", store.put(b"x"))
@@ -114,8 +109,7 @@ class Counting:
 
 
 def test_the_history_a_sampler_wants_comes_back_with_no_fetches_at_all(store):
-    # Why the configuration and the score live in the record and the curve does
-    # not. A hundred trials is one scan, not a hundred round trips.
+    # Configuration and score in the record: a hundred trials is one scan.
     how, knobs = Sampler.sobol(seed=0), space()
     for trial in range(5):
         ran(store, how, knobs, trial)
@@ -140,8 +134,7 @@ def test_and_the_curves_a_pruner_wants_are_what_costs_one_fetch_each(store):
 
 
 def test_a_machine_that_ran_none_of_them_rebuilds_the_whole_history(store):
-    # The point of writing the configuration down instead of keeping it: whoever
-    # reads the folder next did not have to be there.
+    # Written down, so whoever reads the folder next did not have to be there.
     how, knobs = Sampler.sobol(seed=0), space()
     mine = [ran(store, how, knobs, trial) for trial in range(6)]
 
@@ -152,8 +145,7 @@ def test_a_machine_that_ran_none_of_them_rebuilds_the_whole_history(store):
 
 
 def test_a_pruned_trial_is_not_a_configuration_that_scored_badly(store):
-    # Its score is real and it is **not** comparable: it was measured after
-    # fewer epochs. A sampler told otherwise learns something untrue.
+    # Real but not comparable: measured after fewer epochs.
     how, knobs = Sampler.sobol(seed=0), space()
     ran(store, how, knobs, 0, state=DONE)
     ran(store, how, knobs, 1, state=PRUNED, reports=[9.0])
@@ -163,8 +155,7 @@ def test_a_pruned_trial_is_not_a_configuration_that_scored_badly(store):
 
 
 def test_the_curve_is_watchable_while_it_is_still_being_drawn(store):
-    # Rewritten on every report, which is what makes a notebook on another
-    # machine able to draw a trial that has not finished.
+    # Rewritten on every report, so an unfinished trial can be drawn elsewhere.
     how, knobs = Sampler.sobol(seed=0), space()
     point = how.ask(knobs, 0, [])
     take(store, point, study="s", trial=0, me="m")
@@ -183,9 +174,7 @@ def test_the_curve_is_watchable_while_it_is_still_being_drawn(store):
 
 
 def test_a_retry_is_the_next_attempt_and_whoever_reads_keeps_the_higher(store):
-    # A trial whose machine died stays claimed for ever, because that is what a
-    # claim is. Rescuing it is a claim of the next attempt, not a write over the
-    # old one — which would be a race.
+    # Rescuing is a claim of the next attempt, never a write over the old one.
     how, knobs = Sampler.sobol(seed=0), space()
     point = how.ask(knobs, 0, [])
     take(store, point, study="s", trial=0, me="the one that died")
@@ -230,8 +219,7 @@ def done_at(trial, point, score, when=0):
 
 
 def test_a_trial_another_machine_is_holding_comes_back_with_no_score(store):
-    # Which is what says *running*. Nothing is made up: `ask` puts it in the pile
-    # to keep away from without letting it vote on how big the other pile is.
+    # Absent means running: kept away from without voting on the piles.
     how, knobs = Sampler.sobol(seed=0), space()
     ran, holding = how.ask(knobs, 0, []), how.ask(knobs, 1, [])
     folder = Folder(done_at(0, ran, 0.4), running_at(1, holding))
@@ -253,10 +241,7 @@ def test_it_costs_a_scan_and_no_fetches_like_the_history_does(store):
 
 
 def test_it_sends_a_guided_sampler_away_from_what_is_being_tried(store):
-    # The point of all of it, end to end: what comes off the folder reaches
-    # `ask` and moves it. Two promising regions and eight scored trials, which
-    # is where the quota tips — the Rust test of the same name says why that is
-    # the number that matters.
+    # Eight scored trials is where the quota tips; the Rust test says why.
     import math
 
     knobs = space()
@@ -296,8 +281,7 @@ def test_it_sends_a_guided_sampler_away_from_what_is_being_tried(store):
 
 
 def test_the_schemes_that_look_at_nothing_are_unmoved_by_it(store):
-    # Which is why handing it to every sampler is safe: four of the five ignore
-    # what they are given, so the loop does not have to know which it has.
+    # Four of the five ignore it, so the loop need not know which it has.
     knobs = space()
     told = [(knobs.read("lr=0.05,batch=64,opt=adam"), None)]
 
@@ -318,10 +302,7 @@ def test_a_trial_nobody_has_touched_for_a_while_stops_being_lied_about(store):
 
 
 def test_it_is_measured_against_the_others_and_not_against_this_clock(store):
-    # Two machines sharing a folder are two clocks, and on a cluster they
-    # disagree by minutes as a matter of course. Everything here was written long
-    # before now, and none of it is stale: what is compared is writers with
-    # writers.
+    # Two clocks disagree by minutes, so writers are compared with writers.
     how, knobs = Sampler.sobol(seed=0), space()
     folder = Folder(
         done_at(0, how.ask(knobs, 0, []), 0.4, when=1),
@@ -344,9 +325,7 @@ def test_abandoned_says_which_ones_stopped_and_decides_nothing(store):
 
 
 def test_and_a_study_where_everything_stopped_does_not_look_abandoned(store):
-    # The honest hole, written down: staleness is relative, so if nothing is
-    # writing there is nothing to be behind. It costs nothing — if nobody is
-    # writing, nobody is asking this either.
+    # Staleness is relative: with nothing writing there is nothing to be behind.
     how, knobs = Sampler.sobol(seed=0), space()
     folder = Folder(
         running_at(1, how.ask(knobs, 1, []), when=100),
@@ -370,8 +349,7 @@ sampler = Sampler.sobol(seed=0)
 
 mine = []
 for trial in range(how_many):
-    # Derived from the index and nothing else: this machine has not seen a
-    # single one of the trials the others are running.
+    # From the index alone: this machine has seen none of the others' trials.
     point = sampler.ask(space, trial, [])
     if not take(store, point, study="s", trial=trial, me=me):
         continue
@@ -403,8 +381,7 @@ def run_them(where, machines, how_many):
 
 
 def test_four_processes_over_one_folder_run_every_trial_exactly_once(tmp_path):
-    # The use case. Nobody is coordinating and nobody is being told anything:
-    # every machine walks the same numbers, and a claim settles who gets which.
+    # Every machine walks the same numbers and a claim settles who gets which.
     where = str(tmp_path / "shared")
     Store(where)
 
@@ -416,9 +393,7 @@ def test_four_processes_over_one_folder_run_every_trial_exactly_once(tmp_path):
 
 
 def test_and_what_they_searched_is_what_one_machine_alone_would_have(tmp_path):
-    # The claim underneath: `ask` is a function of the index, so spreading the
-    # study over four machines does not change **which** points get tried. If it
-    # did, a distributed run and a local one would be two different searches.
+    # `ask` is a function of the index, so four machines try the same points.
     where = str(tmp_path / "shared")
     store, knobs = Store(where), space()
 
@@ -431,9 +406,7 @@ def test_and_what_they_searched_is_what_one_machine_alone_would_have(tmp_path):
 
 
 def test_a_score_carries_the_direction_it_was_searched_in(store):
-    # The reason this is in the record and not only in the script: `0.0837` is
-    # a good score or a bad one and nothing in the number says which. Whoever
-    # reads the study without the loop that wrote it has only the record.
+    # Nothing in `0.0837` says whether it is good, and a reader has only the record.
     how, knobs = Sampler.sobol(seed=0), space()
     ran(store, how, knobs, 0, goal=MAX)
 
@@ -442,8 +415,7 @@ def test_a_score_carries_the_direction_it_was_searched_in(store):
 
 
 def test_a_trial_claimed_and_never_reported_still_says_which_way_it_looked(store):
-    # `take` writes it too. A machine that claimed a trial and died leaves a
-    # record, and that record is as readable as any other.
+    # `take` writes it too, so a machine that died leaves a readable record.
     how, knobs = Sampler.sobol(seed=0), space()
 
     take(store, how.ask(knobs, 0, []), study="s", trial=0, me="m", goal=MIN)
@@ -452,8 +424,7 @@ def test_a_trial_claimed_and_never_reported_still_says_which_way_it_looked(store
 
 
 def test_a_study_nobody_told_answers_none_rather_than_guessing_min(store):
-    # The whole point. A default here would be a guess written into the store
-    # that reads exactly like something somebody said.
+    # A default would be a guess that reads like something somebody said.
     how, knobs = Sampler.sobol(seed=0), space()
     ran(store, how, knobs, 0)
 
@@ -462,9 +433,7 @@ def test_a_study_nobody_told_answers_none_rather_than_guessing_min(store):
 
 
 def test_changing_your_mind_halfway_is_the_newest_record_and_not_a_vote(store):
-    # The direction is not a fact about a trial: it is what the person running
-    # the study currently means. So the newest one wins — and the old trials go
-    # on saying what they were actually run for, which is worth having.
+    # The newest wins, and old trials go on saying what they were run for.
     how, knobs = Sampler.sobol(seed=0), space()
     ran(store, how, knobs, 0, goal=MIN)
     ran(store, how, knobs, 1, goal=MAX)
@@ -474,8 +443,7 @@ def test_changing_your_mind_halfway_is_the_newest_record_and_not_a_vote(store):
 
 
 def test_a_typo_is_caught_where_it_was_typed(store):
-    # A study that wrote `minimize` into two thousand records is not a figure
-    # that draws badly, it is a directory to migrate.
+    # `minimize` in two thousand records is a directory to migrate, not a bad figure.
     how, knobs = Sampler.sobol(seed=0), space()
     point = how.ask(knobs, 0, [])
 

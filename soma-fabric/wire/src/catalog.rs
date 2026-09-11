@@ -1,9 +1,7 @@
 //! The store: which implementation belongs to each node.
 //!
-//! Here and not in the core because here is the one place that needs it: a
-//! worker holds implementations and no graph, and is handed a slice carrying
-//! everything about its nodes except what runs them. A graph declared beside
-//! its implementations has no use for this — its nodes carry their own.
+//! Here and not in the core because a worker is the one thing that holds
+//! implementations and no graph. A declared graph's nodes carry their own.
 
 use somatize_core::{Node, NodeId};
 use std::collections::HashMap;
@@ -31,8 +29,7 @@ impl Catalog {
         self.nodes.get(id)
     }
 
-    /// Gives every node it knows about what executes it, and answers which ones
-    /// it could not. A slice arrives with none.
+    /// Gives every node it knows what executes it, and answers which it could not.
     pub fn implementing(
         &self,
         graph: &mut somatize_core::Graph<somatize_core::Checked>,

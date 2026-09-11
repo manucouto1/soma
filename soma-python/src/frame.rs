@@ -10,16 +10,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 use somatize_data::Frame;
 
-/// The batch of columns a source answered with, as Python sees it.
-///
-/// Not a dataframe, because which dataframe is not ours to decide: what comes
-/// out of a source is Arrow, and `polars`, `pandas` and `pyarrow` all read it, so
-/// this hands over [`ipc`](PyFrame::ipc) and `somatize.data` turns it into
-/// whichever is installed. A crate that imported one would make it a dependency
-/// of a worker that only counts rows.
-///
-/// A frame reaching a node is one `Arc` clone; asking for `ipc` is where bytes
-/// get written, and that is the caller's decision to make once.
+/// The batch a source answered with. Not a dataframe — it hands over `ipc` and
+/// `somatize.data` picks, so a worker that counts rows imports none of them.
 #[pyclass(name = "Frame", module = "somatize._somatize", frozen)]
 pub struct PyFrame {
     pub(crate) inner: Frame,
@@ -56,10 +48,8 @@ impl PyFrame {
             .collect()
     }
 
-    /// One column, as a list of Python values. It exists next to
-    /// [`ipc`](PyFrame::ipc) because a worker whose whole image is 193 MB should
-    /// not have to install a dataframe library to read a column of text. The
-    /// types are the ones a `Value` already has; a missing value is `None`.
+    /// One column as Python values, so a 193 MB worker need not install a dataframe
+    /// library to read a column of text. A missing value is `None`.
     fn column(&self, py: Python<'_>, name: &str) -> PyResult<PyObject> {
         let batch = self.inner.batch();
         let at = batch.schema().index_of(name).map_err(|_| {
@@ -113,11 +103,7 @@ impl PyFrame {
     }
 }
 
-/// Every value of a column, appended in order, with nulls as `None`.
-///
-/// One function and not seven: what changes between an `Int64Array` and a
-/// `StringArray` is the type and the getter, and writing the loop once is what
-/// keeps them from drifting into seven slightly different loops.
+/// Every value of a column, in order. One function, or seven loops drift apart.
 fn each<'py, A, T>(
     column: &dyn Array,
     out: &Bound<'py, PyList>,

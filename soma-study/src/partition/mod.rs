@@ -11,31 +11,10 @@
 //! # Ok::<(), somatize_study::PartitionError>(())
 //! ```
 //!
-//! [`Partition`] is for the other case, which is the common one at this level:
-//! the scheme arrives from a Python call, a configuration file or the record of
-//! a trial. There, the type is not known when this compiles.
-//!
-//! # Why the family is an enum and each scheme a struct
-//!
-//! The dispatch is static either way — `Self::KFold(cut) => cut.folds(samples)`
-//! resolves to a concrete function with no vtable. What the enum adds is
-//! everything that happens at the edges:
-//!
-//! - **The name is structural, not a convention.** A cut is part of a cache key
-//!   (CU13), and with a trait the name would be supplied by the implementor:
-//!   two that collide, or one that changes between versions, gives the wrong
-//!   fold back **in silence**. Here it is derived, and there is a test that
-//!   two cuts which differ are written differently.
-//! - **It comes back from a record.** To deserialize you must name the type
-//!   when it compiles, and the type is inside the JSON. Without the enum that
-//!   is a `match` on strings — the same `match`, minus the compiler checking
-//!   it is complete — written once per consumer instead of once here.
-//! - **A new scheme stops compiling in three places, and they are listed.**
-//!   With a trait it compiles, and what you forgot is the registration.
-//!
-//! What is deliberately **not** here is an `Explicit { folds }` escape hatch for
-//! a scheme nobody has written yet: it costs three lines the day someone needs
-//! it, and the indices hash themselves.
+//! [`Partition`] is for when the scheme arrives from Python, a file or a record,
+//! so the type is not known when this compiles. An enum and not a trait because
+//! a cut's **name** is part of a cache key: supplied by an implementor, two that
+//! collide give the wrong fold back in silence.
 
 mod dealing;
 mod grouped;
@@ -53,9 +32,8 @@ pub use time_series::TimeSeries;
 use crate::Samples;
 use std::fmt;
 
-/// One cut: who trains and who is held out. Both sides in ascending order —
-/// shuffling decides **who** is in each fold, never the order they are listed
-/// in, so a fold reads the same whatever produced it.
+/// One cut: who trains and who is held out, both ascending, since shuffling
+/// decides who is in a fold and never the order they are listed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fold {
     /// The indices to train on.
@@ -88,12 +66,8 @@ pub enum Partition {
 }
 
 impl Partition {
-    /// The folds, in order — whichever scheme this is.
-    ///
-    /// Everything that cannot be honoured is an error **here**, before a single
-    /// index comes out: too few folds, more folds than samples, a class or a
-    /// group that cannot reach every fold. None of it is a warning, because a
-    /// silently degraded cut is a result you cannot tell from a good one.
+    /// The folds, in order. Anything that cannot be honoured is an error **here**
+    /// and never a warning: a degraded cut reads like a good one.
     pub fn folds(&self, samples: &Samples) -> Result<Vec<Fold>, PartitionError> {
         match self {
             Self::KFold(cut) => cut.folds(samples),
@@ -117,9 +91,7 @@ impl Partition {
 }
 
 impl fmt::Display for Partition {
-    /// As text, which is the form that goes into a cache key and into the record
-    /// of a trial. Written by the scheme itself, because the name belongs with
-    /// the thing it names.
+    /// As text, which is what goes in a cache key and a trial's record.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::KFold(cut) => cut.fmt(f),
@@ -131,8 +103,7 @@ impl fmt::Display for Partition {
     }
 }
 
-/// `name:k`, and the seed only when there is one. Shared by the two schemes
-/// that take one, so their text cannot drift apart.
+/// `name:k`, plus the seed when there is one, shared so the text cannot drift.
 pub(super) fn scheme(
     f: &mut fmt::Formatter<'_>,
     name: &str,
@@ -145,10 +116,8 @@ pub(super) fn scheme(
     }
 }
 
-/// Why the samples cannot be cut that way.
-///
-/// One type for the five schemes, and not one each: they are the ways a **cut**
-/// fails, and which scheme was asked for is already in the message.
+/// Why the samples cannot be cut that way. One type for the five schemes: they are
+/// the ways a **cut** fails, and which was asked for is already in the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartitionError {
     /// Fewer than two folds.

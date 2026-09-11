@@ -22,8 +22,7 @@ fn it_never_trains_on_its_own_future() {
 
 #[test]
 fn the_first_block_only_ever_trains_and_that_is_the_point() {
-    // There is nothing before it to learn from, so it is never held out.
-    // Asserted here so the day someone "fixes" it, the reason is on the record.
+    // Nothing before it to learn from. Asserted so a "fix" finds the reason.
     let folds = TimeSeries { k: 2, gap: 0 }.folds(&Samples::of(9)).unwrap();
 
     let held: Vec<usize> = folds.iter().flat_map(|f| f.test.clone()).collect();
@@ -33,8 +32,7 @@ fn the_first_block_only_ever_trains_and_that_is_the_point() {
 
 #[test]
 fn a_gap_drops_what_sits_between_the_two_sides() {
-    // Purged and embargoed cross-validation, which is a parameter and not a
-    // scheme of its own.
+    // Purged and embargoed cross-validation: a parameter, not a scheme of its own.
     let folds = TimeSeries { k: 2, gap: 2 }.folds(&Samples::of(9)).unwrap();
 
     assert_eq!(folds[0].train, vec![0]);
@@ -57,8 +55,7 @@ fn a_gap_that_eats_the_first_training_set_is_an_error() {
 
 #[test]
 fn one_split_is_meaningful_here_and_nowhere_else() {
-    // Unlike the rest: a single growing prefix is a plain holdout of the tail,
-    // whereas a single k-fold would hold out everything and train on nothing.
+    // A single growing prefix is a holdout of the tail; one k-fold would train on nothing.
     let folds = TimeSeries { k: 1, gap: 0 }.folds(&Samples::of(10)).unwrap();
 
     assert_eq!(folds.len(), 1);

@@ -1,9 +1,7 @@
 """Where the rows come from: a dataset in a store, read by spans.
 
-What is defended here is the half that only shows up from Python: that a source
-is **a node like any other** — the DSL reaches it, the cache reaches it, the next
-node is handed a frame — and that its version is in the key of everything
-computed from it, which is the one failure a cache must not have.
+The half that only shows up from Python: a source is a node like any other, and
+its version is in the key of everything computed from it.
 """
 
 import sys
@@ -102,9 +100,7 @@ def test_a_dataset_is_not_read_twice_for_the_same_span(store, where):
     )
     settle(g)
 
-    # The `Store` itself and not the path: a source needs one open anyway, and
-    # writing the same directory twice in two shapes is how a cache ends up on a
-    # disk while the data is in a bucket.
+    # The `Store` and not the path, or a cache lands on disk and the data in a bucket.
     assert g.forward({"at": 0, "take": 64}, store=store) == 64.0
     assert g.forward({"at": 0, "take": 64}, store=store) == 64.0
     assert counts.calls == 1
@@ -126,9 +122,7 @@ def test_and_another_span_of_it_is_another_question(store, where):
 
 
 def test_other_data_under_the_same_name_is_not_the_same_answer(store, where):
-    # The whole reason a source has to state a version: without it in the key,
-    # this second graph reads the first one's rows back out of the store and
-    # nothing anywhere says a word.
+    # Without a version in the key, the second graph reads the first one's rows.
     holding(store, "data/numbers", parquet(1000))
     first = Counts()
     g = Graph.somatize(
@@ -169,9 +163,7 @@ def test_the_version_is_what_the_store_already_knew(store):
 
 
 def test_rows_read_here_are_tokenized_over_there(store, where):
-    # The shape a cluster has: the dataset is where the client is, the work is
-    # somewhere else. A frame is an opaque like a tensor, so it crosses the same
-    # way — Arrow IPC in front of it, and the worker is handed rows.
+    # A frame is an opaque like a tensor: Arrow IPC in front, rows out.
     cloudpickle = pytest.importorskip("cloudpickle")
     cloudpickle.register_pickle_by_value(sys.modules[__name__])
     holding(store, "data/numbers", parquet(100))

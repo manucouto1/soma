@@ -1,13 +1,8 @@
-//! The seam with the rendezvous: finding out where a host is, from Python. Not
-//! one domain decision — what a host resolves to, which hosts are the same
-//! place, and when a wire is opened are all decided in the broker crate.
+//! The seam with the rendezvous: where a host is, from Python. No domain decisions.
 //!
-//! Deciding what to pack is Python's, since it is the half that knows what a
-//! `cloudpickle` is. But it must not decide *who shares a catalog*: a worker has
-//! one, and two names for one process provisioned separately keeps only the
-//! second half. So [`PyBroker::wire_token`] answers with opaque bytes that are
-//! equal exactly when two hosts are one wire, and Python groups by equality
-//! without ever learning what a path is.
+//! Deciding what to pack is Python's, but not *who shares a catalog*: `wire_token`
+//! answers opaque bytes equal exactly when two hosts are one wire, so Python groups
+//! by equality without learning what a path is.
 
 use crate::codec::Codecs;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -22,12 +17,7 @@ use std::sync::{Arc, Mutex};
 #[pyclass(name = "Broker", module = "somatize._somatize", frozen, subclass, dict)]
 pub struct PyBroker {
     session: Arc<Session>,
-    /// One handle per host, made the first time it is asked for and kept.
-    ///
-    /// Kept because two different callers need **the same one**: whoever
-    /// provisions stages an artifact on it before the run, and the executor
-    /// dispatches through it during. Two handles for one host would stage the
-    /// catalog on the one nobody uses.
+    /// One handle per host, kept: two would stage the catalog on the unused one.
     handles: Mutex<BTreeMap<Host, Arc<Reaching>>>,
     /// Only for the `repr`.
     listed: Vec<String>,
@@ -35,10 +25,8 @@ pub struct PyBroker {
 
 #[pymethods]
 impl PyBroker {
-    /// A broker inside this process, knowing where these hosts are. The values
-    /// are what the wire needs to get there: a `"host:port"` for a worker that is
-    /// standing, or an `argv` list for one to be started as a child. Nothing is
-    /// connected to here.
+    /// A broker in this process. The values are `"host:port"` for a standing worker or
+    /// an `argv` for one to start. Nothing is connected to here.
     #[new]
     #[pyo3(signature = (listing))]
     fn new(listing: &Bound<'_, PyDict>) -> PyResult<Self> {
@@ -60,9 +48,7 @@ impl PyBroker {
         })
     }
 
-    /// Bytes that are equal for two hosts that share a wire, so whoever decides
-    /// what to pack can group by them. **Asking is eager**, because what gets
-    /// packed depends on which hosts are the same place; connecting is not.
+    /// Bytes equal for two hosts that share a wire. Asking is eager, connecting is not.
     fn wire_token<'py>(&self, py: Python<'py>, host: &str) -> PyResult<Bound<'py, PyBytes>> {
         let token = self
             .session
@@ -82,9 +68,8 @@ impl PyBroker {
         blob: &[u8],
         runtime: &str,
     ) -> PyResult<()> {
-        // `blob` is borrowed and copied once, on purpose: taken as a `Vec<u8>`,
-        // PyO3 reads it out of the `bytes` one byte at a time — 10 MB/s
-        // measured, which on a 4 MB artifact is 400 ms, three times a step.
+        // Borrowed and copied once: as a `Vec<u8>`, PyO3 reads it a byte at a time —
+        // 10 MB/s measured, 400 ms on a 4 MB artifact.
         self.reaching(&Host::new(host))
             .offering(Artifact::new(kind, id, blob.to_vec()), runtime)
             .map_err(|why| PyValueError::new_err(why.message().to_string()))

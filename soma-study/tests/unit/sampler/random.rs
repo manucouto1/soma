@@ -28,9 +28,7 @@ fn lr(point: &Point) -> f64 {
 
 #[test]
 fn the_same_seed_and_index_give_the_same_point_however_it_is_asked_for() {
-    // The property that lets a machine which claimed trial 7 out of a shared
-    // folder derive it without replaying the first six — no coordinator, the
-    // same as CU15's federated round.
+    // Trial 7 derived without replaying six: no coordinator, as in CU15's round.
     let how = Random { seed: 42 };
     let space = space();
 
@@ -71,8 +69,7 @@ fn everything_it_draws_is_inside_the_knob() {
 
 #[test]
 fn a_logarithmic_knob_spreads_over_the_decades_and_not_over_the_line() {
-    // The whole reason `log` exists: drawn linearly, four fifths of `1e-5..1e-1`
-    // sits above 0.02 and a search never sees a small learning rate at all.
+    // Drawn linearly, four fifths of `1e-5..1e-1` sits above 0.02.
     let how = Random { seed: 3 };
     let space = space();
     let middle = (1e-5f64 * 1e-1).sqrt(); // 1e-3, the geometric midpoint

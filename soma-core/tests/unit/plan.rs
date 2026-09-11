@@ -1,8 +1,7 @@
 //! Compiling: from the structure to the decided shape.
 //!
-//! Half concrete shapes — which tree comes out of which graph — and half
-//! invariants that hold for any graph. The invariants are what would have caught
-//! the bug that killed `Plan::Parallel`, hence a battery and not one case.
+//! Half concrete shapes, half invariants — the invariants are what would have
+//! caught the bug that killed `Plan::Parallel`.
 
 use crate::doubles::Add;
 use somatize_core::{
@@ -28,11 +27,7 @@ fn with_filters(ids: &[&str]) -> Graph<Checked> {
     graph_with(ids, &[])
 }
 
-/// A graph of loose nodes, each sent to a host.
-///
-/// `distribute` reads one thing off a graph — where each node it is about was
-/// sent — so a graph of exactly these ids says exactly what the old bare map
-/// said, down to how it answers about an id it does not know: nowhere.
+/// A graph of loose nodes, each sent to a host, which is all `distribute` reads.
 fn placed(hosts: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for (id, host) in hosts {
@@ -78,8 +73,7 @@ fn every_step_carries_where_its_input_comes_from() {
 
 #[test]
 fn a_linear_chain_compiles_to_what_it_did_before_waves() {
-    // The regression that matters most: everything closed from CU2 to CU8 is a
-    // chain, and its plan has to come out identical, without a single wave.
+    // Everything from CU2 to CU8 is a chain: its plan must come out with no wave.
     let plan = plan_of(&["a", "b", "c", "d"], &[("a", "b"), ("b", "c"), ("c", "d")]);
     assert_eq!(
         plan,
@@ -144,8 +138,7 @@ fn closing_two_branches_is_one_node_reading_from_two() {
 
 #[test]
 fn a_diamond_executes_the_join_node_exactly_once() {
-    // The case that broke `Plan::Parallel`: its branches overlapped and `join`
-    // ended up in both. Connected components cannot, so it is emitted outside.
+    // What broke `Plan::Parallel`: overlapping branches put `join` in both.
     assert_eq!(
         plan_of(
             &["source", "left", "right", "join"],
@@ -169,8 +162,7 @@ fn a_diamond_executes_the_join_node_exactly_once() {
 
 #[test]
 fn a_branch_of_several_nodes_is_a_single_branch_of_the_wave() {
-    // `a >> (b >> b2 >> b3 | c >> c2) >> d`, which rules out grouping by
-    // topological level: `b2` does not wait on `c` and the branch fits a thread.
+    // Rules out grouping by topological level: `b2` does not wait on `c`.
     assert_eq!(
         plan_of(
             &["a", "b", "b2", "b3", "c", "c2", "d"],
@@ -201,9 +193,7 @@ fn a_branch_of_several_nodes_is_a_single_branch_of_the_wave() {
 
 #[test]
 fn the_series_cut_does_not_split_a_branch_down_the_middle() {
-    // `(a >> a2 | b) >> (c | d)`. No node everything passes through, so a
-    // "barrier node" would put `a` in a wave with `b` and leave `a2` loose. The
-    // series cut looks at both whole ends and recovers `a >> a2` in one piece.
+    // No node everything passes through, so a "barrier node" would leave `a2` loose.
     assert_eq!(
         plan_of(
             &["a", "a2", "b", "c", "d"],
@@ -227,8 +217,7 @@ fn the_series_cut_does_not_split_a_branch_down_the_middle() {
 
 #[test]
 fn two_consecutive_waves_do_not_merge_into_one() {
-    // `(a | b) >> (c | d)`: four nodes independent pairwise, but `c` and `d`
-    // depend on the first two. That is two waves, not one of four.
+    // Four independent pairwise, but `c` and `d` depend on the first two: two waves.
     assert_eq!(
         plan_of(
             &["a", "b", "c", "d"],
@@ -243,8 +232,7 @@ fn two_consecutive_waves_do_not_merge_into_one() {
 
 #[test]
 fn a_wave_can_carry_another_inside() {
-    // `a >> ((b >> (c | d) >> e) | f) >> g`: the long branch has its own fan.
-    // The tree nests as deep as the expression.
+    // The long branch has its own fan: the tree nests as deep as the expression.
     assert_eq!(
         plan_of(
             &["a", "b", "c", "d", "e", "f", "g"],
@@ -301,9 +289,7 @@ fn two_unrelated_graphs_are_two_branches_even_if_each_is_long() {
 
 #[test]
 fn the_n_has_no_tree_and_is_walked_in_sequence() {
-    // `a→c, a→d, b→d` is the minimal pattern that is not series-parallel
-    // (Valdes, Tarjan and Lawler, 1982): no cut and no components, so it is
-    // walked in a row. It cannot be written with the DSL.
+    // `a→c, a→d, b→d`, not series-parallel (Valdes, Tarjan and Lawler, 1982).
     assert_eq!(
         plan_of(&["a", "b", "c", "d"], &[("a", "c"), ("a", "d"), ("b", "d")]),
         Plan::Sequence(vec![
@@ -317,8 +303,7 @@ fn the_n_has_no_tree_and_is_walked_in_sequence() {
 
 #[test]
 fn an_n_does_not_spoil_the_parallelism_of_what_sits_beside_it() {
-    // The N hangs off its own roots and does not touch `other`, which is a
-    // separate component: the healthy part is still a branch of the wave.
+    // The N is its own component, so the healthy part is still a branch of the wave.
     let Plan::Wave(branches) = plan_of(
         &["a", "b", "c", "d", "other"],
         &[("a", "c"), ("a", "d"), ("b", "d")],
@@ -422,11 +407,9 @@ fn battery() -> Vec<Topology> {
     ]
 }
 
-/// The plan's steps, in the order they would execute. A wave's branches are
-/// flattened one after another: they are independent, so any interleaving does.
+/// The steps in execution order, a wave's branches flattened one after another.
 fn steps(plan: &Plan) -> Vec<(NodeId, Vec<NodeId>)> {
-    // The core walks its own plan now; this is here so the invariants below read
-    // as they did, and so a change to that walk is felt from outside the crate.
+    // Here so a change to the core's own walk is felt from outside the crate.
     plan.steps()
         .map(|step| (step.node.clone(), step.from.to_vec()))
         .collect()
@@ -434,8 +417,7 @@ fn steps(plan: &Plan) -> Vec<(NodeId, Vec<NodeId>)> {
 
 #[test]
 fn no_node_executes_twice_or_is_left_out() {
-    // The invariant `Plan::Parallel` broke: on a diamond it executed the join
-    // node twice because its branches overlapped.
+    // What `Plan::Parallel` broke: on a diamond it executed the join twice.
     for Topology { name, nodes, edges } in battery() {
         let g = graph_with(&nodes, &edges);
         let executed: Vec<NodeId> = steps(&compile(&g).unwrap())
@@ -459,8 +441,7 @@ fn no_node_executes_twice_or_is_left_out() {
 
 #[test]
 fn the_order_the_plan_dictates_respects_the_edges() {
-    // That a node does not execute before its predecessors is what makes its
-    // input exist by the time it goes looking for it.
+    // What makes a node's input exist by the time it goes looking for it.
     for Topology { name, nodes, edges } in battery() {
         let g = graph_with(&nodes, &edges);
         let order: Vec<NodeId> = steps(&compile(&g).unwrap())
@@ -496,8 +477,7 @@ fn every_step_declares_exactly_its_predecessors_in_the_graph() {
 
 #[test]
 fn the_branches_of_a_wave_share_no_node() {
-    // What makes merging what each branch produced unable to clobber anything,
-    // and it is free from the branches being connected components.
+    // Why merging branches clobbers nothing, free from them being components.
     fn check(plan: &Plan, name: &str) {
         match plan {
             Plan::Empty | Plan::Execute { .. } => {}
@@ -549,8 +529,7 @@ fn at(host: &str, inner: Plan) -> Plan {
 
 #[test]
 fn without_any_host_the_plan_comes_out_identical() {
-    // What separating `compile` from `distribute` buys: with nobody placing a
-    // host, the second step does not exist. Over the battery, not one case.
+    // What separating the two buys: with nobody placing, the second step does not exist.
     for Topology { name, nodes, edges } in battery() {
         let g = graph_with(&nodes, &edges);
         let plan = compile(&g).unwrap();
@@ -564,8 +543,7 @@ fn without_any_host_the_plan_comes_out_identical() {
 
 #[test]
 fn placing_devices_only_distributes_nothing_either() {
-    // The CU10 invariant is still alive: a device is inert as far as the
-    // traversal goes. Only a host moves anything.
+    // A device is inert for the traversal; only a host moves anything.
     let g = (node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0)).on(Device::Cpu))
         .checked()
         .unwrap();
@@ -596,8 +574,7 @@ fn a_whole_chain_on_one_host_is_a_single_trip() {
 
 #[test]
 fn a_consecutive_run_is_not_split_into_one_trip_per_node() {
-    // The one that catches the bug: `decompose` leaves sequences flat, so
-    // wrapping child by child would give three `Remote`s for one trip.
+    // `decompose` leaves sequences flat, so wrapping child by child gives three trips.
     assert_eq!(
         distributed(
             &["a", "b", "c", "d"],
@@ -671,8 +648,7 @@ fn each_branch_of_a_wave_travels_to_its_own_host() {
 
 #[test]
 fn a_whole_wave_on_one_host_travels_once_with_the_wave_inside() {
-    // The `Remote` goes on the outside and the `Wave` on the inside, not the
-    // other way round: the concurrency happens **there**, where the nodes are.
+    // `Remote` outside, `Wave` inside: the concurrency happens where the nodes are.
     assert_eq!(
         distributed(
             &["s", "l", "r"],
@@ -716,8 +692,7 @@ fn a_whole_long_branch_on_one_host_is_one_trip() {
 
 #[test]
 fn distributing_twice_gives_the_same_thing() {
-    // Idempotent, and over the whole battery with half a placement applied:
-    // going through twice cannot wrap twice.
+    // Idempotent over the whole battery: going through twice cannot wrap twice.
     for Topology { name, nodes, edges } in battery() {
         let hosts: Vec<(&str, &str)> = nodes
             .iter()
@@ -738,11 +713,7 @@ fn distributing_twice_gives_the_same_thing() {
 
 #[test]
 fn sending_away_a_node_this_plan_is_not_about_distributes_nothing() {
-    // This used to say that a bare map does not check its ids. There is no bare
-    // map any more — a host is a field of a node, so an id that names nothing
-    // cannot be given one — and what the test was protecting is the half that
-    // survives: `distribute` is about the nodes **this plan** names, and a host
-    // on any other is none of its business.
+    // `distribute` is about the nodes this plan names; a host on any other is not its business.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
     assert_eq!(distribute(&plan, &placed(&[("stranger", "w1")])), plan);
 }
@@ -767,8 +738,7 @@ fn the_same_plan_and_the_same_placement_always_distribute_the_same() {
 
 #[test]
 fn the_steps_come_out_in_the_order_they_were_declared() {
-    // Observable: it is the order a sequence runs in and the order a wave's
-    // branches were written. A walk that reversed it would pass every count.
+    // Observable: a walk that reversed it would pass every count.
     let plan = plan_of(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
 
     assert_eq!(
@@ -810,8 +780,7 @@ fn every_node_of_the_graph_is_a_step_of_its_plan_exactly_once() {
 
 #[test]
 fn the_steps_of_a_distributed_plan_are_the_same_steps() {
-    // What a plan **does** does not depend on where it does it, which is why
-    // this walk enters a `Remote` and the other one does not.
+    // What a plan does not depend on where, which is why this walk enters a `Remote`.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
     let spread = distribute(&plan, &placed(&[("b", "gpu")]));
 
@@ -830,8 +799,7 @@ fn nothing_to_do_walks_to_nothing() {
 
 #[test]
 fn destinations_stop_where_a_slice_already_says_where_it_goes() {
-    // The one line the two walks differ in, and what makes `distribute`
-    // idempotent: a plan that has already travelled is not opened up again.
+    // The one line the two walks differ in: a plan that travelled is not reopened.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
     let spread = distribute(&plan, &placed(&[("b", "gpu")]));
 
@@ -854,8 +822,7 @@ fn a_plan_that_has_not_travelled_has_a_destination_per_node() {
 
 #[test]
 fn a_device_is_not_a_destination_because_it_is_not_a_place_to_send_to() {
-    // `.on("cuda:0")` says where inside a machine, `.at("gpu")` says which
-    // machine. Only the second decides what travels.
+    // `.on()` is inside a machine, `.at()` is which machine: only the second travels.
     let plan = plan_of(&["a"], &[]);
     let mut only_a_device = graph_with(&["a"], &[]);
     only_a_device.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cuda(0));

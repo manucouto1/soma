@@ -1,16 +1,7 @@
 """Keeping what a node produced, so it is not produced again.
 
-The case this exists for is labchain's: an expensive, settled node — an encoder,
-an embedding — under a head that changes twenty times an afternoon. What is
-defended here:
-
-**A name is known before anything runs.** It is a hash of the *recipe*, not of
-the data: only the graph's input is hashed by content, and from there down they
-are hashes of hashes. So changing the head does not touch the name of what is
-underneath it.
-
-**What cannot be honoured is refused before the first node**, not discovered as
-a net that quietly stopped training.
+A name is known before anything runs: a hash of the recipe, not of the data. And
+what cannot be honoured is refused before the first node runs.
 """
 
 import pytest
@@ -59,8 +50,7 @@ def test_what_is_kept_is_not_computed_again(store):
 
 
 def test_a_different_input_is_a_different_name(store):
-    # The other half, and the reason the input is the one thing hashed by its
-    # content: a cache that answers the same for two inputs is a bug.
+    # Why the input is hashed by content: two inputs must not share an answer.
     encoder = Counts()
     g = Graph.somatize(encoder.named("encoder").frozen().cached())
 
@@ -70,8 +60,7 @@ def test_a_different_input_is_a_different_name(store):
 
 
 def test_without_a_store_nothing_is_kept(store):
-    # All of it hangs off `store=`: the same graph, run twice, with nowhere to
-    # keep anything.
+    # All of it hangs off `store=`: the same graph twice, with nowhere to keep.
     encoder = Counts()
     g = Graph.somatize(encoder.named("encoder").frozen().cached())
 
@@ -81,8 +70,7 @@ def test_without_a_store_nothing_is_kept(store):
 
 
 def test_changing_the_head_does_not_invalidate_the_embedding(store):
-    # **The labchain case**, which is what all of this is for. The encoder is
-    # the same object and the same declaration; what changes is what reads it.
+    # The case this is for: the same encoder, and only what reads it changes.
     encoder = Counts()
     first = Graph.somatize(encoder.named("encoder").frozen().cached() >> Add(1).named("head"))
     second = Graph.somatize(encoder.named("encoder").frozen().cached() >> Add(100).named("head"))
@@ -93,9 +81,7 @@ def test_changing_the_head_does_not_invalidate_the_embedding(store):
 
 
 def test_a_node_that_keeps_nothing_does_not_break_the_chain(store):
-    # `.cached()` is opt-in because keeping costs. A node without it still gets
-    # a name and still passes it on: otherwise declaring it node by node would
-    # be declaring it for the whole graph.
+    # A node without `.cached()` still gets a name and passes it on.
     encoder, head = Counts(), Counts()
     g = Graph.somatize(
         encoder.named("encoder").frozen() >> head.named("head").frozen().cached()
@@ -105,9 +91,7 @@ def test_a_node_that_keeps_nothing_does_not_break_the_chain(store):
     g.forward(7.0, store=store)
 
     assert head.calls == 1, "it was named out of a name nobody kept"
-    # And **not** twice, which is the other half: the head's answer was there
-    # the second time, so nothing read what the encoder makes and it was not
-    # run. Keeping nothing of it does not mean computing it for nothing.
+    # Nothing read the encoder the second time, so it did not run at all.
     assert encoder.calls == 1
 
 
@@ -131,9 +115,7 @@ def test_a_salt_is_another_name(store):
 
 
 def test_a_cache_over_something_that_can_still_change_is_refused(store):
-    # Freezing the node is not enough: what matters is that nothing **above** it
-    # can change. Two independent reasons give the same line — the restored
-    # value is a leaf, and a node that still trains never hits anyway.
+    # Freezing the node is not enough: nothing above it may change either.
     g = Graph.somatize(Add(1).named("encoder") >> Counts().named("head").frozen().cached())
 
     with pytest.raises(ValueError, match="encoder"):
@@ -159,16 +141,13 @@ def test_the_whole_prefix_settled_is_what_passes(store):
 
 
 def test_a_graph_that_declares_nothing_is_never_asked_anything():
-    # The other side of it: what the check costs is a walk of the graph, and it
-    # is only walked by whoever declared a cache. Everything that came before
-    # this slice pays nothing.
+    # The walk only happens for whoever declared a cache.
     g = Graph.somatize(Add(1).named("encoder") >> Counts().named("head"))
     assert g.forward(1.0) == 2.0
 
 
 def test_the_code_changing_says_so_and_uses_what_is_kept(store, capfd):
-    # A cosmetic refactor must not invalidate half a store in silence, so the
-    # fingerprint is **not** in the key. What it is, is compared on a hit.
+    # The fingerprint is not in the key, or a refactor invalidates half a store.
     kept = _first_version()
     Graph.somatize(kept.named("encoder").frozen().cached()).forward(7.0, store=store)
     capfd.readouterr()
@@ -206,18 +185,14 @@ def _second_version():
 
         def forward(self, x, ctx):
             self.calls += 1
-            # The same answer out of other code, which is exactly the case the
-            # warning is for.
+            # The same answer out of other code, which is what the warning is for.
             return x + 0.0
 
     return Twin()
 
 
 def test_an_opaque_nobody_can_write_down_is_said_and_not_fatal(store, capfd):
-    # A store that cannot take something is not a reason to lose an afternoon's
-    # run: it is said on `stderr` and the value is simply not kept. The name of
-    # the type is in the message, because that is what you have to register a
-    # codec for.
+    # Said on `stderr` and not kept, with the type named so a codec can be written.
     class Wraps(Node):
         def forward(self, x, ctx):
             return Opaque(object())
@@ -231,10 +206,7 @@ def test_an_opaque_nobody_can_write_down_is_said_and_not_fatal(store, capfd):
 
 
 def test_two_classes_of_the_same_name_are_the_same_identity(store):
-    # The known and narrow window of a false hit, written down so nobody
-    # discovers it by accident: the identity is the **class's name**. Two
-    # different classes called the same, with the same input, share a name — and
-    # the fingerprint is what says so out loud.
+    # Identity is the class name, so two classes called the same share one.
     assert Counts().__class__.__name__ != Encoder().__class__.__name__
     g = Graph.somatize(Counts().named("n").frozen().cached())
     assert g.forward(1.0, store=store) == 1.0
@@ -258,8 +230,7 @@ def test_settled_and_kept_are_two_questions():
 
 
 def test_the_innermost_salt_wins():
-    # The same rule as `.on()`, and here it is finally observable: what the
-    # outer `.cached()` hands out only reaches whoever was not told already.
+    # The outer `.cached()` only reaches whoever was not told already.
     g = Graph.somatize(
         (Counts().named("a").cached(salt="a100") >> Counts().named("b")).cached()
     )
@@ -298,26 +269,20 @@ class Stateful(Node):
 
 
 def test_declared_settled_and_never_settled_is_refused(store):
-    # **The one failure a cache must not have.** Without the digest of the
-    # weights the key does not depend on them, so two checkpoints of the same
-    # class share a name and the second run gets the first one's tensor back —
-    # no error, no warning, wrong numbers. The core cannot see it: `.frozen()`
-    # with no digest is what a tokenizer looks like too.
+    # Without the digest, two checkpoints share a name and nothing says so.
     g = Graph.somatize(Stateful(2.0).named("encoder").frozen().cached())
 
     with pytest.raises(ValueError) as raised:
         g.forward(3.0, store=store)
 
     said = str(raised.value)
-    # On what it says and not on the noun it uses: since a dataset is settled
-    # the same way, the message speaks of state rather than of checkpoints.
+    # On what it says: a dataset settles the same way, so it speaks of state.
     assert "encoder" in said and "under one name" in said
     assert "freeze" in said, said
 
 
 def test_it_is_asked_wherever_a_cache_is_declared(store):
-    # Store or no store: it is wrong today, not the day somebody adds a
-    # directory to the call.
+    # Wrong today, not the day somebody adds a directory to the call.
     g = Graph.somatize(Stateful(2.0).named("encoder").frozen().cached())
 
     with pytest.raises(ValueError, match="encoder"):
@@ -325,8 +290,7 @@ def test_it_is_asked_wherever_a_cache_is_declared(store):
 
 
 def test_settling_it_by_hand_is_enough(store):
-    # There is no torch in this file: what `somatize.torch.freeze` does is call
-    # this, and hashing weights is the only part of it that needs torch.
+    # No torch here: `somatize.torch.freeze` calls this, and only hashing needs it.
     first, second = Stateful(2.0), Stateful(5.0)
     a = Graph.somatize(first.named("encoder").frozen().cached())
     a.freeze("encoder", "sha256:the-weights-of-monday")
@@ -339,10 +303,7 @@ def test_settling_it_by_hand_is_enough(store):
 
 
 def test_two_checkpoints_settled_the_same_are_one_name(store):
-    # The other half: what the digest says is what the key believes. Both are
-    # built the same way and one is then moved — which is what a checkpoint
-    # loaded into a node looks like — so the only thing that could tell them
-    # apart is the digest, and the digest says they are one.
+    # What the digest says is what the key believes, however the state got there.
     first, second = Stateful(2.0), Stateful(2.0)
     second.weights = 5.0
     for node in (first, second):
@@ -354,10 +315,7 @@ def test_two_checkpoints_settled_the_same_are_one_name(store):
 
 
 def test_but_two_nodes_built_differently_are_two_names_whatever_was_said(store):
-    # And the half that used to be missing. Saying two states are one does not
-    # make two *declarations* one: `Stateful(2.0)` and `Stateful(5.0)` answer
-    # 6.0 and 15.0, and before what a node was built with was in its key the
-    # second one was handed the first one's answer in silence.
+    # Two states being one does not make `Stateful(2.0)` and `Stateful(5.0)` one.
     first, second = Stateful(2.0), Stateful(5.0)
     for node in (first, second):
         graph = Graph.somatize(node.named("e").frozen().cached())
@@ -368,8 +326,7 @@ def test_but_two_nodes_built_differently_are_two_names_whatever_was_said(store):
 
 
 def test_a_node_with_no_state_needs_nobody_to_settle_it(store):
-    # A tokenizer does not stop being settled for having nothing to hash, and
-    # asking it to be settled by hand would be asking for a digest of nothing.
+    # A tokenizer is settled even with nothing to hash.
     g = Graph.somatize(Counts().named("n").frozen().cached())
     assert g.forward(1.0, store=store) == 1.0
 
@@ -405,18 +362,14 @@ def test_a_node_that_maps_answers_one_for_each_item(store):
 
 
 def test_and_it_maps_with_no_store_at_all():
-    # `.mapped()` is a contract before it is an optimization: a list in, a list
-    # as long out. That stays true with nowhere to keep anything.
+    # A contract before an optimization: a list in, a list as long out.
     _, g = mapping()
 
     assert g.forward([4.0]) == [40.0]
 
 
 def test_a_new_item_among_old_ones_is_the_only_one_looked_at(store):
-    # **The whole reason this exists.** With one name per node, adding a document
-    # changes the name of the list and all of them miss; with one per item, the
-    # old ones are read back and the new one runs. And the answer comes out in
-    # the order it was asked for, not the order things were computed.
+    # One name per node misses all thousand; one per item and only the new runs.
     embeds, g = mapping()
 
     assert g.forward([1.0, 2.0, 3.0], store=store) == [10.0, 20.0, 30.0]
@@ -426,9 +379,7 @@ def test_a_new_item_among_old_ones_is_the_only_one_looked_at(store):
 
 
 def test_an_item_is_named_after_itself_and_not_after_where_it_sits(store):
-    # The same document in another list is the same item. Were a name built out
-    # of a position, this would miss on all four — which is the design this was
-    # chosen over.
+    # A name from a position would miss all four; from content it hits.
     embeds, g = mapping()
 
     g.forward([1.0, 2.0, 3.0, 4.0], store=store)
@@ -447,8 +398,7 @@ def test_the_second_run_of_the_same_list_looks_at_nothing(store):
 
 
 def test_what_reads_a_mapped_node_is_named_after_the_whole_list(store):
-    # A node downstream is not mapped: it reads the list, all of it, so its name
-    # depends on all of it. Change one item and it has to run again.
+    # A downstream node reads all of the list, so one changed item reruns it.
     embeds, counts = Embeds(), Counts()
     g = Graph.somatize(
         embeds.named("embed").frozen().mapped().cached()
@@ -481,8 +431,7 @@ def test_and_so_is_an_answer_with_the_wrong_number_of_items():
 
 
 def test_a_mapped_node_with_two_producers_is_refused_by_what_reaches_it():
-    # Two producers make its input a **map**, and "item i" stops meaning one
-    # thing. It is refused where it happens, with the node named.
+    # Two producers make the input a map, and "item i" stops meaning one thing.
     g = Graph.somatize(
         (Add(1).named("left") | Add(2).named("right"))
         >> Embeds().named("embed").mapped()

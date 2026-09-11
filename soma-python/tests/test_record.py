@@ -1,9 +1,8 @@
 """What happened, read back.
 
-A `Recorder` writes; these read. The tests that matter are about **what each
-call costs**, because that is the whole design: the summary is in the record and
-the detail is in the blob, so a progress view scans and only the per-node
-breakdown fetches.
+The tests that matter are about what each call costs: the summary is in the
+record and the detail in the blob, so a progress view scans and only the
+per-node breakdown fetches.
 """
 
 import sys
@@ -57,8 +56,7 @@ def test_a_store_says_which_runs_it_holds(g, store):
 
 
 def test_what_is_not_a_run_is_not_read_as_one(g, store):
-    # A store holds whatever anybody put in it — a cache, a study, artifacts —
-    # so belonging to a run is a question and not an assumption.
+    # A store holds caches and studies too, so belonging is asked, not assumed.
     store.bind("run/not-a-forward", store.put(b"x"))
     store.bind("spam/trial/0/0", store.put(b"y"))
     trained(g, store, steps=1)
@@ -99,9 +97,7 @@ def test_a_summarised_loss_is_read_with_one_scan(g, store):
 
 
 def test_and_without_summarising_it_is_still_read_and_says_it_cost_more(g, store):
-    # It does not refuse — the numbers are there. It says which of the two it
-    # did, because a reader that is quietly a thousand times slower is worse
-    # than one that says so.
+    # A reader quietly a thousand times slower is worse than one that says so.
     trained(g, store)
 
     assert curve_costs(store, run="tuesday") == "fetch"
@@ -118,8 +114,7 @@ def test_anything_a_fact_carries_can_be_a_curve(g, store):
 
 
 def test_the_facts_of_one_forward_are_what_was_seen_live(g, store):
-    # The same dicts a `watching=` callable was handed. One shape, so what you
-    # looked at live is what you read back.
+    # The same dicts a watcher was handed: live and read back are one shape.
     seen = []
     recorder = Recorder(store, run="tuesday")
     g.forward(0.0, watching=[recorder, seen.append])
@@ -151,8 +146,7 @@ def test_only_the_last_forwards_can_be_asked_for_because_each_costs_a_fetch(g, s
 
 
 def test_a_node_that_was_read_back_is_not_averaged_as_a_fast_one(tmp_path):
-    # A hit took no time at all. Averaging over it would say a cache makes a
-    # node fast rather than saying it did not happen.
+    # Averaging over a hit would say a cache makes a node fast.
     g = Graph.somatize(Add(1).named("a").frozen().cached())
     store, kept = Store(str(tmp_path / "runs")), str(tmp_path / "cache")
     recorder = Recorder(store, run="tuesday")
@@ -167,9 +161,7 @@ def test_a_node_that_was_read_back_is_not_averaged_as_a_fast_one(tmp_path):
 
 
 def test_a_run_says_what_each_machine_did(tmp_path):
-    # The record is written run -> forward -> node and *where* is an attribute
-    # of a fact. `fleet` inverts it, because *what is this machine doing* is a
-    # question nobody could ask of it.
+    # The record is written run → forward → node; `fleet` turns it the other way.
     from somatize import Broker, Worker
     from somatize.record import fleet
 
@@ -200,9 +192,7 @@ def test_a_run_says_what_each_machine_did(tmp_path):
 
 
 def test_and_what_it_was_waited_on_for(tmp_path):
-    # The column that only exists up here: the round trip minus what actually
-    # ran over there — the wire, the queue and the codec. Neither half of the
-    # subtraction belongs to a node, which is why no per-node view can say it.
+    # The round trip minus what ran over there: neither half belongs to a node.
     from somatize import Broker, Worker
     from somatize.record import fleet
 
@@ -225,9 +215,7 @@ def test_and_what_it_was_waited_on_for(tmp_path):
 
 
 def test_a_machine_nobody_sent_anything_to_is_not_in_it(tmp_path):
-    # There is no registry: a machine is in a fleet because it **did**
-    # something. Standing one up and never using it leaves nothing to say, and
-    # inventing a row for it would be inventing the coordinator CU15 removed.
+    # No registry: a machine is in a fleet because it did something.
     from somatize.record import fleet
 
     g = Graph.somatize(Add(1).named("a"))
@@ -262,9 +250,7 @@ def test_the_fleet_is_drawn_working_against_waited_on(tmp_path):
 
 
 def test_a_machine_says_what_only_it_can_say(tmp_path):
-    # Everything else about a worker can be worked out from what the client
-    # wrote down. How loaded it is cannot: nobody on this end can see it, and it
-    # is the half of *the health of the workers* that no scan answers.
+    # How loaded a machine is cannot be derived from what the client wrote.
     from somatize import Broker, Worker
     from somatize.record import fleet
 
@@ -289,9 +275,7 @@ def test_a_machine_says_what_only_it_can_say(tmp_path):
 
 
 def test_and_it_arrives_saying_which_host_without_anybody_attributing_it(tmp_path):
-    # The reason it cost no message: `Answer::Saw` already carries a `Fact`, the
-    # client already relays one to its watcher, and the engine already wraps
-    # whatever comes back in `Elsewhere`. A flat carrier rides all of that.
+    # `Answer::Saw` already carries a `Fact`, so a flat carrier rides for free.
     from somatize import Broker, Worker
 
     g = Graph.somatize(Add(1).named("a") >> Add(10).named("b").at("w1"))
@@ -312,9 +296,7 @@ def test_and_it_arrives_saying_which_host_without_anybody_attributing_it(tmp_pat
 
 
 def test_a_run_with_nobody_else_in_it_says_nothing_about_machines(tmp_path):
-    # This machine does not measure itself. It is the one you can look at with
-    # `top`, and inventing a reading for it would be the only row in the table
-    # nobody had to send.
+    # This machine does not measure itself: it is the one you can run `top` on.
     from somatize.record import fleet
 
     g = Graph.somatize(Add(1).named("a"))
@@ -346,9 +328,7 @@ def _standing(store, port, seconds="0.3"):
 
 
 def test_a_worker_nobody_is_using_still_says_it_is_there(tmp_path):
-    # The reason the clock exists. A worker only speaks down a wire when
-    # somebody gives it work, so the machine sitting idle — the one you most
-    # want to see in a fleet — would otherwise not be in the picture at all.
+    # A worker only speaks when given work, so an idle one needs the clock.
     from somatize.record import standing
 
     store = Store(str(tmp_path))
@@ -365,9 +345,7 @@ def test_a_worker_nobody_is_using_still_says_it_is_there(tmp_path):
 
 
 def test_and_the_name_the_graph_gave_it_is_joined_on(tmp_path):
-    # A worker does not know it is `w1`, so it files under what it calls itself.
-    # The two names are only ever in the same row on a reading that came down a
-    # wire — where the client attributed it — and that is the join.
+    # A worker files under what it calls itself; a wired reading is the join.
     from somatize import Broker, Worker
     from somatize.record import fleet
 
@@ -390,8 +368,7 @@ def test_and_the_name_the_graph_gave_it_is_joined_on(tmp_path):
 
 
 def test_a_machine_that_wrote_and_was_never_asked_is_there_under_its_own_name(tmp_path):
-    # Which is the honest answer: there is a machine here writing, and the graph
-    # never gave it a name because it never placed anything on it.
+    # A machine writing that the graph never named, because it placed nothing.
     from somatize.record import fleet
 
     store = Store(str(tmp_path))
@@ -409,9 +386,7 @@ def test_a_machine_that_wrote_and_was_never_asked_is_there_under_its_own_name(tm
 
 
 def test_how_quiet_a_machine_is_is_measured_against_the_other_writers(tmp_path):
-    # CU18's rule, and it is not a preference: those are two clocks on two
-    # machines sharing a folder, and on a cluster they disagree by minutes as a
-    # matter of course. Comparing writers with writers makes the drift cancel.
+    # Two clocks on a shared folder: writer against writer makes drift cancel.
     from somatize.record import standing
 
     store = Store(str(tmp_path))

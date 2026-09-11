@@ -1,9 +1,7 @@
 //! A line of exploration, as data.
 //!
-//! What `log` prints and what a browser draws are the **same answer** read two
-//! ways, so it is worked out once and here. A second copy of this in a request
-//! handler would be a view that quietly disagreed with the terminal about what
-//! an investigation contains, which is the one thing neither can afford.
+//! What `log` prints and what a browser draws are one answer read two ways, so
+//! it is worked out once here rather than disagreeing in two places.
 
 use crate::findings::Findings;
 use crate::journal::{Journal, Verdict};
@@ -23,44 +21,25 @@ pub struct Stop {
     /// Twelve characters, which is what a person reads.
     pub short: String,
     pub subject: String,
-    /// Who it comes from. **The edges of the DAG**: a range flattens two
-    /// branches into an order, and drawing that order would be drawing a lie.
+    /// Who it comes from: the DAG's edges, since a range flattens two branches.
     pub parents: Vec<String>,
     /// Whether somebody found something wrong with this commit itself.
     pub verdict: Option<Verdict>,
-    /// What the reasoning decided about the line this commit is on, if
-    /// anything. **Derived** — from a decision's scope, down through the moves
-    /// it covers, out to the commits those cite — so abandoning a question's
-    /// line reaches an attempt hung under it tomorrow with nobody writing
-    /// anything down. It deliberately does not reach a fork off an abandoned
-    /// attempt: that is a sibling and starts clean, because trying something
-    /// else is the move you make *because* it was a dead end.
+    /// What the reasoning decided about this line, derived so it reaches what is
+    /// hung under it tomorrow. A fork off an abandoned attempt starts clean.
     pub decided: Option<Course>,
-    /// Whether something above it is [`Verdict::Invalid`]. Worked out from git
-    /// rather than stored, so a commit made after the verdict is marked the
-    /// moment it exists.
+    /// Whether something above it is [`Verdict::Invalid`], from git so a later
+    /// commit is marked the moment it exists.
     pub doubted: bool,
-    /// What was run with this version: how many trials and how they are going.
-    ///
-    /// A commit is the version and does not change; trials grow and are
-    /// **associated** with it, not versioned. From the same scan as everything
-    /// else, because soma put the state and the score in the record — counting
-    /// forty versions is one walk and only the curve is paid for apart.
+    /// What was run with this version. Trials are associated with a commit and
+    /// not versioned by it, and counting forty of them is one scan.
     pub trials: Tally,
-    /// Whether it folds when drawn: it is on a line somebody decided to
-    /// abandon or call superseded, and nobody found anything wrong with it.
-    ///
-    /// **Pruning is not drawing, never deleting.** The stop still comes back
-    /// whole; all this says is that a tree of forty variants does not read, and
-    /// whoever draws may fold this one. Computed here and not by whoever draws,
-    /// or the rule would live in two languages and the terminal and the view
-    /// would fold different things, both looking right.
+    /// Whether it folds when drawn — pruning is folding, never deleting, and the
+    /// rule lives here so the terminal and a view fold the same things.
     pub pruned: bool,
-    /// Whether it is only here so the one above it has something to be
-    /// compared against. A range says which commits to *show*.
+    /// Only here so the one above has something to be compared against.
     pub context: bool,
-    /// When it was made. Which of three variants was tried first is a question
-    /// about this and not about the order a walk arrived in.
+    /// When it was made, which is not the order a walk arrived in.
     pub when: u64,
 }
 
@@ -91,16 +70,8 @@ impl Walk {
     }
 }
 
-/// Whether a stop folds when a pruned line is drawn.
-///
-/// The whole rule in one place, because the terminal and the view both use it.
-///
-/// What somebody decided to abandon or call superseded folds. **What somebody
-/// judged wrong does not**: an `invalid` commit is what casts doubt on the
-/// measurement the decision leaned on, and hiding it would hide the very
-/// reason to look again — same for whatever inherits that doubt. A `sound`
-/// does fold: it says somebody looked and found nothing, so the decision
-/// stands.
+/// Whether a stop folds when a pruned line is drawn. What was abandoned folds;
+/// what somebody judged **wrong** does not, since that is the reason to look again.
 pub fn folds(decided: Option<Course>, judged: Option<Verdict>, doubted: bool) -> bool {
     if !matches!(decided, Some(Course::Abandon) | Some(Course::Superseded)) {
         return false;
@@ -108,23 +79,16 @@ pub fn folds(decided: Option<Course>, judged: Option<Verdict>, doubted: bool) ->
     !doubted && !matches!(judged, Some(Verdict::Invalid))
 }
 
-/// What it takes to read what is already known of an investigation: its name,
-/// where it is kept, and which way is better.
-///
-/// The three travel together because they come out of one `soma-tree.toml` and
-/// none means anything without the others: a store without the tree's name
-/// returns another investigation's records, and a score without the direction
-/// does not say whether it is good.
+/// What it takes to read an investigation: its name, its store, and which way is
+/// better. The three travel together, since none means anything without the rest.
 pub struct Remembered<'a> {
     pub tree: &'a str,
     pub kept: &'a dyn Store,
     pub goal: Option<Goal>,
 }
 
-/// Works out a line: what was probed, what each step did, and what was said.
-///
-/// `shown` is what a range named; `commits` is that plus the one underneath,
-/// which is probed and never drawn as a stop of its own.
+/// Works out a line. `commits` is `shown` plus the one underneath, probed and
+/// never drawn.
 pub fn walked(
     repo: &Path,
     known_as: Remembered<'_>,
@@ -134,10 +98,8 @@ pub fn walked(
     known: &HashMap<&str, Snapshot>,
 ) -> Result<Walk, Box<dyn std::error::Error>> {
     let Remembered { tree, kept, goal } = known_as;
-    // Probing is optional. A repository from before soma — a finished paper,
-    // work nobody runs any more — has a history, a journal, trials and a line
-    // of reasoning worth reading, and no graph to probe. Without a probe there
-    // are stops and no steps: what is missing is **what each edit did**.
+    // Probing is optional: a repository from before soma has no graph, and then
+    // there are stops and no steps.
     let probing = if known.is_empty() && !commits.is_empty() {
         None
     } else {
@@ -152,10 +114,8 @@ pub fn walked(
     let parents: HashMap<String, Vec<String>> =
         revision::parents_of(repo, commits).into_iter().collect();
 
-    // A step is an **edge**, so it is read off the parents. Pairing adjacent
-    // entries of a walk would, with three branches off one commit, compare
-    // three different lines of exploration with each other and answer
-    // confidently about an edit nobody made.
+    // A step is an edge, read off the parents: pairing adjacent entries of a walk
+    // would compare three branches with each other.
     let pairs: Vec<(String, String)> = commits
         .iter()
         .flat_map(|commit| {
@@ -172,11 +132,8 @@ pub fn walked(
         None => Vec::new(),
     };
 
-    // A verdict is written about **one** commit; that its descendants are
-    // suspect is worked out here. Walked over the parents already in hand
-    // rather than asked of git: an ancestry-path question needs a tip to walk
-    // **towards**, and with three branches the tip is usually on somebody
-    // else's, so a verdict cast on one variant would reach nothing.
+    // Descendants worked out over the parents in hand: an ancestry-path question
+    // needs a tip, and with three branches it is usually on another one.
     let journal = Journal::of(tree, kept);
     let verdicts = journal.verdicts()?;
     let mut doubted: HashSet<String> = HashSet::new();
@@ -198,9 +155,7 @@ pub fn walked(
         );
     }
 
-    // Not being able to read the reasoning is no reason not to draw the
-    // record — a tree with no decisions is what there is on day one — and the
-    // same goes for not being able to count what was run.
+    // A record draws without its reasoning: day one has no decisions.
     let decided = Moves::of(tree, kept).decided().unwrap_or_default();
     let mut counted = Trials::of(tree, kept)
         .towards(goal)

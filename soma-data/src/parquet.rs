@@ -8,8 +8,7 @@ use somatize_core::{Ctx, Node, NodeError, Value};
 use somatize_store::{Digest, Store};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
-// The crate and this module have the same name, which is right — one file per
-// type, and the type is `Parquet` — so every path to the crate says so.
+// The crate and the module share a name, so every path to the crate says so.
 use ::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 /// A parquet file kept in a store, answering spans of rows.
@@ -20,10 +19,8 @@ use ::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 /// memory.freeze("sms", Some(sms.version().to_string()));   // and it cost no bytes
 /// ```
 ///
-/// Declaring it resolves the name and stops there: a graph that names a dataset
-/// has not opened it. And it keeps the **digest**, not the name, so a dataset
-/// rebound mid-run does not change what that run is reading — resolving once is
-/// what makes the version true.
+/// It keeps the **digest**, not the name, so a dataset rebound mid-run does not
+/// change what that run is reading.
 pub struct Parquet {
     store: Arc<dyn Store>,
     name: String,
@@ -32,10 +29,7 @@ pub struct Parquet {
 }
 
 impl Parquet {
-    /// The parquet file bound under this name, or why there is none.
-    ///
-    /// One `resolve` and no bytes: what this costs is what makes stating a
-    /// version affordable at all.
+    /// The parquet file bound under this name. One `resolve` and no bytes.
     pub fn at(store: Arc<dyn Store>, name: impl Into<String>) -> Result<Self, ParquetError> {
         let name = name.into();
         let bound = store
@@ -50,21 +44,18 @@ impl Parquet {
         })
     }
 
-    /// What this dataset is, for the key of everything computed from it: the
-    /// digest of the content, which the store had already worked out. This is
-    /// what lets a source be settled without reading itself.
+    /// What this dataset is, for every key below it: the digest the store already had,
+    /// which is what lets a source be settled without reading itself.
     pub fn version(&self) -> &str {
         self.version.as_str()
     }
 
-    /// The name it was declared under, which is the graph's word and not the
-    /// data's.
+    /// The name it was declared under, which is the graph's word and not the data's.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The rows that span names. Short is not an error: the last span is
-    /// whatever is left, and one past the end is a frame with no rows.
+    /// The rows that span names. Short is not an error; past the end is no rows.
     pub fn read(&self, span: Span) -> Result<Frame, ParquetError> {
         let file = self.file()?;
         let builder = ParquetRecordBatchReaderBuilder::try_new(file.clone())
@@ -78,9 +69,7 @@ impl Parquet {
             .map_err(|e| self.unreadable(e))?
             .collect::<Result<_, ArrowError>>()
             .map_err(|e| self.unreadable(e))?;
-        // Concatenated rather than handed over one at a time: a span that
-        // crosses a row group comes back as two batches, and whoever asked for
-        // rows 4096..8192 asked for one frame.
+        // Concatenated: a span crossing a row group is two batches and one frame.
         let whole = concat_batches(&schema, read.iter()).map_err(|e| self.unreadable(e))?;
         Ok(Frame::new(whole))
     }
@@ -126,8 +115,7 @@ impl Node for Parquet {
 }
 
 impl fmt::Debug for Parquet {
-    /// Without the bytes, and without the store: what identifies it is the name
-    /// it was declared under and the content it settled on.
+    /// Without the bytes or the store: the name it was declared under and its content.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Parquet")
             .field("name", &self.name)

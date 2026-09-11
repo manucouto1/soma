@@ -27,8 +27,7 @@ fn every_class_keeps_its_share_in_every_fold() {
 
 #[test]
 fn a_class_that_cannot_reach_every_fold_is_an_error_and_not_a_warning() {
-    // sklearn warns and carries on, which leaves you with a result you cannot
-    // tell from a good one. Here the declaration is simply wrong.
+    // sklearn warns and carries on, leaving a result you cannot tell from a good one.
     let samples = Samples::of(10)
         .by_class(vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
         .unwrap();
@@ -61,8 +60,7 @@ fn without_the_classes_it_says_which_call_supplies_them() {
 
 #[test]
 fn it_is_what_the_plain_cut_is_not_when_the_classes_are_clumped() {
-    // The case stratifying exists for: cut plainly, the first fold is all of
-    // one class and has never seen the other.
+    // Cut plainly, the first fold is all of one class and has never seen the other.
     let strata = vec![0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
     let samples = Samples::of(12).by_class(strata.clone()).unwrap();
 

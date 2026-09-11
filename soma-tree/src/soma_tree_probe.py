@@ -1,15 +1,12 @@
 """Writes down what a graph is, at one commit, without running any of it.
 
-This runs *inside* a worktree, against whatever soma that checkout imports.
-It holds a graph; nothing else in `soma-tree` ever does. What it writes is the
-contract — the part meant to outlive this file being rewritten in another
-language — so a field is added here before it is read anywhere else.
+This runs inside a worktree against whatever soma that checkout imports, and it
+holds a graph; nothing else in `soma-tree` does. What it writes is the contract,
+so a field is added here before it is read anywhere else.
 
-What is decided here: nothing. `somatize.foreseen` owns the model, and the
-declaration went into the key with CU13, so this walks a checkout, builds the
-graph, and writes down what the model asks for. One thing is added that the
-model does not carry: the **environment**, which no commit pins — a checkout
-names its nodes identically against torch 2.3 and 2.6.
+Nothing is decided here — `somatize.foreseen` owns the model — except the
+**environment**, which no commit pins: identical code names its nodes the same
+against torch 2.3 and 2.6.
 """
 
 import argparse
@@ -26,51 +23,38 @@ import tempfile
 def fingerprint(implementation):
     """The digest of the code that implements it, or `None`.
 
-    soma computes this only for what is `.cached()`, because parsing an
-    AST is paid where it is used. Here every node is worth one: a node nobody
-    caches is still a node somebody edited.
+    soma computes it only for what is `.cached()`; here every node is worth
+    one, since a node nobody caches is still a node somebody edited.
     """
     from somatize import _fingerprint
 
     try:
         return _fingerprint.digest(type(implementation))
     except Exception:
-        # `CannotVersion` for anything with no source to read — a builtin, a
-        # class typed into a REPL. Not knowing is a fact, not a failure.
+        # No source to read is a fact and not a failure.
         return None
 
 
 def reaches(implementation):
     """The files a node is made of, and where the count stops.
 
-    A node **is** its class, which is why `written_where` shows just one: it is
-    what somebody clicking a node wants. But a network is often written across
-    four modules joined in an `__init__`, and `inspect.getsourcefile` knows
-    only one of the four.
+    `written_where` shows one class, but a network is often four modules joined
+    in an `__init__` and `inspect.getsourcefile` knows one of them.
 
-    They were computed already. soma's fingerprint walks the transitive
-    closure — the bases, the globals the code names, the classes it composes —
-    and until now threw it away and returned eight characters of sha256.
-    `_fingerprint.bill` is that same walk said out loud, so this is not a second
-    model of what depends on what: it is the first one, read.
+    Not a second model of what depends on what: soma's fingerprint already walks
+    that closure, and `_fingerprint.bill` is the same walk said out loud.
 
-    Two lists and not one, because they are two things: `files`, what can be
-    opened, grouped **by file** since a file usually holds four classes and
-    what gets edited is the file; and `stops`, where the walk deliberately
-    halts — an installed distribution, a whole module — which have no file, and
-    offering one into somebody's `site-packages` would say it does not stop
-    there.
-
-    No source in either: a file tree of forty commits with the content inside
-    is nearly all of the answer and none of it read.
+    Two lists: `files`, what can be opened, grouped by file since that is what
+    gets edited; and `stops`, where the walk halts, which have no file to offer.
+    No source in either — forty commits of content is nearly all of the answer
+    and none of it read.
     """
     from somatize import _fingerprint
 
     try:
         billed = _fingerprint.bill(type(implementation))
     except Exception:
-        # The same absence `fingerprint` says above: a class with no source to
-        # read has no walk to talk about.
+        # A class with no source to read has no walk to talk about.
         return None
 
     files, stops = {}, []
@@ -86,9 +70,7 @@ def reaches(implementation):
                     }
                 )
             continue
-        # Relative to the checkout, for the same reason as `written_where`: the
-        # absolute one is the temporary worktree this ran in, and says nothing
-        # to anybody half an hour later.
+        # Relative: the absolute one is a worktree gone half an hour later.
         where = os.path.relpath(one["file"], os.getcwd())
         files.setdefault(where, []).append(
             {"called": one["called"], "line": one["line"], "lines": one["lines"]}
@@ -103,19 +85,15 @@ def reaches(implementation):
     }
 
 
-#: Past this, a class is not something anybody reads in a panel — it is a file
-#: to open. The snapshot keeps a name and a line number instead.
+#: Past this a class is a file to open, so only a name and a line are kept.
 MOST = 8000
 
 
 def written_where(implementation):
     """The source of the class behind a node, and where it lives.
 
-    A node **is** its class, so this is the thing somebody actually wants when
-    they click one. It is the class and not the module: the file may hold four
-    of them and the other three are somebody else's business.
-
-    Read here because here is the only place the object exists — a snapshot is
+    The class and not the module: the file may hold four of them. Read here
+    because this is the only place the object exists — a snapshot is
     read back long after the process that made it is gone, and a checkout of
     that commit may no longer be on disk.
     """
@@ -125,14 +103,12 @@ def written_where(implementation):
         at = inspect.getsourcefile(type(implementation))
         source, line = inspect.getsourcelines(type(implementation))
     except (OSError, TypeError):
-        # A class defined in a cell or by `exec` has no source to read. Said as
-        # an absence, which is what `UNVERSIONED` says about the same class.
+        # A class from a cell or `exec` has no source: said as an absence.
         return None
 
     text = "".join(source)
     return {
-        # Relative to the checkout, because an absolute path is the temporary
-        # worktree this ran in and means nothing to anybody afterwards.
+        # Relative: an absolute path is a worktree that will not exist.
         "file": os.path.relpath(at, os.getcwd()) if at else None,
         "line": line,
         "source": text if len(text) <= MOST else None,
@@ -140,32 +116,24 @@ def written_where(implementation):
     }
 
 
-#: How far down inside a node to go. Two levels reach `router.gru` and stop
-#: there, which is where it stops saying anything: below that are torch's own
-#: pieces, and reading them as fourteen things makes a drawing nobody looks at
-#: twice. The same reason soma's figure does not open a block everybody knows.
+#: How far inside a node to go. Two reaches `router.gru` and stops, since below
+#: are torch's own pieces and fourteen boxes is a drawing nobody reads.
 DEEP = 2
 
 
 def parts_of(implementation, deep=DEEP):
     """What a node is made of, read without running anything.
 
-    `somatize.torch.architecture` answers this better — it sees even the
-    operations that are not modules, a residual connection among them — and to
-    do it **runs the graph** with a sample input. Nothing is ever run here, so
-    what can be read is what `__init__` built: the **declared** composition.
-    Printing a declaration is not observing it, which is what puts it in the
-    same category as everything else on this side.
+    `somatize.torch.architecture` answers better and **runs the graph** to do
+    it; nothing is run here, so this is what `__init__` built.
 
-    What comes out is what a node hides. `Pure` is a box with a router inside,
-    and that router is what the experiment is about; drawing the box and
-    keeping quiet about the inside draws the wrapper.
+    What comes out is what a node hides: `Pure` is a box with a router inside,
+    and drawing the box while keeping quiet about it draws the wrapper.
     """
     try:
         import torch
     except ImportError:
-        # A graph without torch has no modules inside to look at, and that is
-        # not a failure: it is another kind of graph.
+        # A graph without torch has no modules inside, which is not a failure.
         return []
 
     said = []
@@ -186,9 +154,7 @@ def parts_of(implementation, deep=DEEP):
             path = f"{prefix}{who}"
             kind = type(what)
             where = None
-            # Source only for what somebody on this side wrote. `GRU` and
-            # `Linear` are torch's, their source is hundreds of lines nobody
-            # will read here, and the name already says what is needed.
+            # Source only for what somebody here wrote: torch's name is enough.
             if not kind.__module__.startswith("torch."):
                 where = written_where(what)
             said.append(
@@ -208,16 +174,12 @@ def parts_of(implementation, deep=DEEP):
 def environment():
     """The versions this graph was actually built against.
 
-    Not the whole `pip list`: what `sys.modules` holds once `build()` has run,
-    which is what the graph reached for and nothing else. Installing something
-    unrelated does not move it.
+    Not the whole `pip list`: what `sys.modules` holds after `build()`, so
+    installing something unrelated does not move it.
 
-    This is the axis git does not cover. The probe imports the **checkout's**
-    code, but its dependencies come from the interpreter outside it, so two
-    commits with identical code name their nodes identically whether they ran
-    against torch 2.3 or 2.6. Recorded here, and deliberately **not** in the
-    key a snapshot is remembered under: that is what lets a probe from last
-    month and one from today disagree out loud rather than quietly.
+    The axis git does not cover — a checkout pins its code and not the
+    interpreter — and deliberately not in the key a snapshot is remembered
+    under, so an old probe and a new one disagree out loud.
     """
     import importlib.metadata as about
 
@@ -246,9 +208,8 @@ def built_by(where):
 def declares(where):
     """The function itself, before calling it.
 
-    Apart from `built_by` because **the function** is needed and not just the
-    graph: what declares the topology — the `>>` and the `|` — is in its body,
-    and it is the one part of a graph that cannot be read node by node.
+    Apart from `built_by` because the topology — the `>>` and the `|` — is in
+    its body, and that is the one part no class says.
     """
     module, _, name = where.partition(":")
     if not module or not name:
@@ -259,9 +220,8 @@ def declares(where):
 def declaring(where):
     """The code that declares the graph, with its file and its line.
 
-    A failure here is not a failure of the probe: a function defined in a cell,
-    or composed at runtime, has no source to read, which is the same absence
-    `UNVERSIONED` names a level below. It says so rather than breaking the rest.
+    A function from a cell has no source to read, which it says rather than
+    breaking the rest.
     """
     import inspect
 
@@ -281,14 +241,12 @@ def declaring(where):
 def architecture(graph):
     """The orthogonal facts of a graph, apart from what each node computes.
 
-    soma's notebook puts it in a table: `Graph` says **what** exists, the
-    catalog **who** executes it, the placement **where**, the plan **when** and
-    the memory **what is remembered** of each node. Confusing them is the easy
-    mistake, and a drawing that shows only the first leaves four out.
+    What each node computes is one axis; where it runs, what is kept and in
+    what order are others, and a drawing that shows only the first leaves them
+    out.
 
-    In separate keys and not merged into one field per node, for what that same
-    notebook says about the fill of its figure: three facts do not fit in one
-    colour, and inventing a precedence among them hides two of the three.
+    In separate keys and not merged per node: three facts do not fit in one
+    colour, and a precedence among them hides two of the three.
     """
     return {
         "identities": graph.identities(),
@@ -298,9 +256,8 @@ def architecture(graph):
         "frozen": sorted(graph.frozen()),
         "roots": sorted(graph.roots()),
         "leaves": sorted(graph.leaves()),
-        # The order they would run in, which is the *when* and not the *what
-        # feeds what*. For a series-parallel graph the two coincide; for one
-        # that is not, they stop coinciding, and that is where both are needed.
+        # The order they would run in, which is the *when*: it stops coinciding
+        # with *what feeds what* as soon as a graph is not series-parallel.
         "order": list(graph.topological_sort()),
     }
 
@@ -308,14 +265,11 @@ def architecture(graph):
 def seen(graph, store, given):
     """This graph, as data: soma's own snapshot plus what only we look at.
 
-    The names, shape, state, salt, fingerprints and the readable declarations
-    all come from `foreseen.snapshot`, which is the model's and not ours — if
-    what a name is made of changes again, it changes there and this keeps
-    working. What is added is `environment`, the axis git does not have.
+    Everything but `environment` comes from `foreseen.snapshot`, so if what a
+    name is made of changes again it changes there and this keeps working.
 
-    A fingerprint is written for **every** node first. soma computes them
-    only for what is `.cached()`, because parsing an AST is paid where it is
-    used; here a node nobody caches is still a node somebody edited.
+    A fingerprint is written for **every** node first: soma computes them only
+    for what is `.cached()`, and a node nobody caches is still one somebody edited.
     """
     from somatize import foreseen
 
@@ -340,8 +294,7 @@ def seen(graph, store, given):
         "reaches": reached,
         "architecture": architecture(graph),
         "mapped": sorted(graph.mapped_nodes()),
-        # Empty against a scratch directory, and honestly so: with no real
-        # store there is nothing kept to not have to compute.
+        # Empty against a scratch directory, and honestly so.
         "unneeded": sorted(foreseen.unneeded(graph, given, store=store)),
     }
 
@@ -349,22 +302,17 @@ def seen(graph, store, given):
 def compared(before, after):
     """What the edit did, as `{node: [finding, ...]}`.
 
-    `foreseen.changes` decides all of it — the declaration included, since it
-    went into the key. This used to fold the declaration into the fingerprint
-    so that `STALE` would reach it; doing that now would be a lie in the
-    loudest place there is, because a name that moved is a cache that **misses**
-    and nothing stale is served.
+    `foreseen.changes` decides all of it, the declaration included. Folding the
+    declaration into the fingerprint would now be a lie: a name that moved is a
+    cache that misses, and nothing stale is served.
 
-    What is still added is only the reading: the before and after of a
-    declaration, in the words somebody typed.
+    Only the reading is added: a declaration's before and after, as typed.
     """
     from somatize import foreseen
 
     found = foreseen.changes(before["snapshot"], after["snapshot"])
-    # Both sides or nothing. A node whose declaration cannot be written down is
-    # **absent** from `declared`, and that absence is not "it takes no
-    # arguments" — `shape` already said so, and saying it again here in words
-    # would be inventing an answer out of a silence.
+    # Both sides or nothing: an absent declaration is not "it takes no
+    # arguments", and saying so would invent an answer out of a silence.
     said = (before["snapshot"].get("declared", {}), after["snapshot"].get("declared", {}))
     moved = {
         node: [was, is_]
@@ -377,16 +325,12 @@ def compared(before, after):
 def checked(build, node, given, store):
     """Whether an edit survives four questions, from the cheapest to the dearest.
 
-    A fork is a commit, and a commit that does not import is a variant nobody
-    can measure. Each of these can only be asked once the one before passed, so
-    the first failure is the answer and the rest say why they were not run.
+    Each can only be asked once the one before passed, so the first failure is
+    the answer and the rest say why they were not run.
 
-    Three things come back, not one: a line per question for somebody to read,
-    **diagnostics** with a line and a column so an editor can underline them
-    where they happened, and everything the code **printed**. That last one is
-    not a nicety — the way anybody finds out what a `forward` is really doing is
-    to put a `print` in it, and a check that swallowed those would be asking
-    people to debug blind.
+    Three things come back: a line per question, **diagnostics** with a line and
+    column for an editor to underline, and everything the code **printed** —
+    swallowing that would ask people to debug a `forward` blind.
     """
     said, marks = [], []
     printed = io.StringIO()
@@ -416,9 +360,8 @@ def checked(build, node, given, store):
     said.append(lint)
     marks.extend(complaints)
 
-    # 3. The graph still builds. This is what catches the edit that renames a
-    #    class and leaves `build()` calling the old name — invisible to a
-    #    linter, and a commit nobody can run.
+    # 3. The graph still builds: catches a rename that left `build()` calling
+    #    the old name, which no linter sees.
     graph = None
     with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
         try:
@@ -456,16 +399,13 @@ def checked(build, node, given, store):
 def inside(why, only):
     """The line the traceback last passed through in the file being checked.
 
-    A traceback runs through soma, through the engine and through Python's
-    own machinery, and none of that is anybody's edit. Only a frame in the file
-    under the cursor can be underlined; with none, the message is still said in
-    the summary and simply has nowhere to point.
+    None of soma, the engine or Python's machinery is anybody's edit, so only a
+    frame in the file under the cursor can be underlined.
     """
     import traceback
 
-    # Only frames in that one file. Without the filter the last frame of any
-    # traceback wins, and the last frame is nearly always somebody else's
-    # library — which is how this first reported line 151 of a file with 25.
+    # Only frames in that file: without the filter somebody else's library wins,
+    # which is how this first reported line 151 of a file with 25.
     if only is None:
         return None
     line = None
@@ -487,10 +427,8 @@ def marked(line, message, whence):
 def beside_the_interpreter(name):
     """A tool installed into this environment, or on the path, or nowhere.
 
-    Beside the interpreter **first**: a probe runs under a project's own
-    `.venv/bin/python`, and `.venv/bin` is not on the `PATH` of a subprocess
-    somebody else spawned. Looking only at `PATH` finds the system's linter or
-    none at all, and both are the wrong answer about this project.
+    Beside the interpreter first: `.venv/bin` is not on a spawned subprocess's
+    `PATH`, and the system's linter is the wrong answer about this project.
     """
     import shutil
 
@@ -501,8 +439,8 @@ def beside_the_interpreter(name):
 def linted(at):
     """`ruff`, then `pyflakes`, then nothing — whatever is already here.
 
-    Never installed, only found: a check that reaches for the network to answer
-    fails on a machine without one and blames the code for it.
+    Never installed, only found: reaching for the network would fail on a
+    machine without one and blame the code for it.
     """
     import subprocess
 
@@ -553,9 +491,8 @@ def linted(at):
 def prettified(source):
     """`ruff format` over one class, or the same text back.
 
-    Refused rather than half-done when there is no formatter: handing back
-    something that looks formatted and is not is worse than a button that says
-    it cannot.
+    Refused rather than half-done: something that looks formatted and is not
+    is worse than a button saying it cannot.
     """
     import subprocess
 
@@ -573,11 +510,9 @@ def prettified(source):
 def ran(graph, node, given, store):
     """This node, alone, on what its predecessors actually left in the store.
 
-    Not invented data: the engine keeps every `.cached()` node's answer under
-    the name of its recipe, so the value the node **would** receive is already
-    on disk — if somebody ran the graph, with a store, on this input. When it is
-    not there this says so rather than making something up: a green light from a
-    fabricated tensor is worse than no light.
+    Not invented data: a `.cached()` predecessor's answer is already on disk
+    under its recipe's name. When it is not there this says so — a green light
+    from a fabricated tensor is worse than no light.
     """
     from somatize import Store, foreseen
 
@@ -604,8 +539,7 @@ def ran(graph, node, given, store):
             }
         values[one] = had
 
-    # The engine's own fan-in rule: one thing arrives as itself, several as a
-    # map keyed by whoever produced each.
+    # The engine's fan-in rule: several arrive as a map keyed by their producer.
     if not feeding:
         arriving = given
     elif len(feeding) == 1:
@@ -613,18 +547,14 @@ def ran(graph, node, given, store):
     else:
         arriving = values
 
-    # Called **directly**, and not through a graph of one, for the traceback.
-    # The engine catches what a node raises and raises its own in its place, so
-    # the frame somebody actually wrote is gone by the time it comes back — and
-    # a check that cannot point at the line is half a check. `Ctx()` is the
-    # honest stand-in: no device, which is exactly "wherever it lands".
+    # Called directly and not through a graph of one: the engine replaces what a
+    # node raises, and a check that cannot point at the line is half a check.
     from somatize import Ctx
 
     try:
         out = graph.implementation(node).forward(arriving, Ctx())
     except Exception as why:
-        # Resolved here, where the traceback still exists. An exception object
-        # does not survive a JSON dump.
+        # Resolved here: an exception does not survive a JSON dump.
         return {
             **what,
             "ok": False,
@@ -659,14 +589,11 @@ def main():
     parsing.add_argument("--input", default=None, help="a JSON file: the real input")
     said = parsing.parse_args()
 
-    # Comparing needs no checkout and no graph: two files and the model. Every
-    # consecutive pair in one call, because a walk of ten commits is nine
-    # comparisons and nine interpreters would be the slowest part of it.
+    # Comparing needs no checkout: every pair in one call, since nine
+    # interpreters would be the slowest part of a walk of ten.
     if said.compare:
-        # Snapshots by commit and the pairs to compare, rather than a list read
-        # two at a time. A step is an **edge**: with three branches off one
-        # commit, adjacent entries in a list are three different lines of
-        # exploration, and comparing them would answer about an edit nobody made.
+        # Pairs and not a list read two at a time: a step is an edge, and adjacent
+        # entries of three branches are three different lines.
         asked = json.loads(pathlib.Path(said.compare).read_text())
         taken = asked["snapshots"]
         json.dump(
@@ -677,12 +604,9 @@ def main():
     if not said.build:
         raise SystemExit("one of --build or --compare")
 
-    # Never a `.pyc`, and it is not tidiness. Python validates cached bytecode
-    # by mtime and size, and `git checkout` stamps mtime with *now*: two
-    # checkouts a second apart of a file that changed without changing length —
-    # `Classify(1.0)` to `Classify(2.0)` — leave the old bytecode looking
-    # valid. The probe would then read a graph nobody has committed. It also
-    # keeps a `__pycache__` out of somebody's worktree.
+    # Never a `.pyc`: Python validates bytecode by mtime and size, and `git
+    # checkout` stamps mtime with *now*, so two checkouts a second apart of a
+    # same-length edit leave the old bytecode looking valid.
     sys.dont_write_bytecode = True
     sys.path.insert(0, "")
 
@@ -699,20 +623,15 @@ def main():
 
     graph = built_by(said.build)
 
-    # The root is the one node named by **content**, so what is handed over
-    # here decides whether these are the real names. Without an input it hashes
-    # `Null`: the same sentinel on both sides of a comparison, so a difference
-    # under it is still attributable to the recipe — but no name matches one a
-    # run produced, and so nothing can be looked up in a store.
+    # The root is the one node named by content. Without an input it hashes
+    # `Null`: comparable on both sides, but matching nothing a run produced.
     given = None
     if said.input is not None:
         with open(said.input) as file:
             given = json.load(file)
 
-    # A store is needed to name anything at all — the core has no algorithm to
-    # hash with and takes one from the keeper. An empty directory names exactly
-    # what a real one would; what it cannot say is which of those names is
-    # already there, so `unneeded` comes back empty and honestly so.
+    # A store is needed to name anything: the core takes its hash from a keeper.
+    # An empty one names the same, it just cannot say which names are there.
     with tempfile.TemporaryDirectory() as scratch:
         about = seen(graph, said.store or scratch, given)
 

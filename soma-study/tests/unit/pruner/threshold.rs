@@ -60,8 +60,7 @@ fn with_no_bounds_at_all_it_still_stops_what_blew_up() {
 
 #[test]
 fn it_needs_no_other_trial_which_is_the_whole_point_of_it() {
-    // Where a diverged configuration costs the most is the very first trial,
-    // and there the other two schemes have nothing to compare against.
+    // The first trial costs most, and there the other two have nothing to compare.
     assert!(between(0.0, 1.0).verdict(&[50.0], &[]).is_prune());
 }
 

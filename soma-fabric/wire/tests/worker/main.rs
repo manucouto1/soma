@@ -11,15 +11,9 @@
 //! test-worker --listen … --empty     standing,    catalog sent
 //! ```
 //!
-//! With `--listen` it prints the address it ended up open on to `stdout`, which
-//! there really is free — the wire is the socket — so a test can ask for port
-//! `0` and find out which one it got. A binary and not an `example` because a
-//! test needs to know its path, and `CARGO_BIN_EXE_` only exists for binaries.
-//!
-//! It also works as a template for what a worker is, which is not much: build
-//! its catalog — or know how to interpret the one it is sent — and call `serve`.
-//! Its `Provision` uses no cloudpickle or anything like it and its artifact is
-//! plain text, `a=1,b=10`, on purpose: **the mechanism is not a Python one**.
+//! With `--listen` it asks for port `0` and prints what it got on `stdout`,
+//! free because the wire is the socket. A binary and not an `example`: only
+//! binaries get a `CARGO_BIN_EXE_`. Its artifact is plain text on purpose.
 
 use somatize_core::{Codec, CodecError};
 use somatize_core::{Ctx, Node, NodeError, Value};
@@ -72,11 +66,8 @@ impl Node for WhereIRan {
     }
 }
 
-/// Writes down the one thing it knows how to: a `u32` behind an opaque.
-///
-/// Deliberately trivial. What it shows is that the hole is a hole — whoever
-/// knows what an opaque carries fills it — and that **both ends have to
-/// agree**, which here they do by both being this.
+/// Writes down a `u32` behind an opaque. Trivial on purpose: what it shows is
+/// that the hole is a hole, and that both ends have to agree.
 struct U32s;
 
 /// What a written-down `u32` looks like once it is only maps and numbers.
@@ -123,8 +114,7 @@ impl Codec for U32s {
     }
 }
 
-/// An opaque carrying something the codec above cannot write down, so that the
-/// two halves of the answer can be told apart.
+/// An opaque the codec cannot write, so the two halves of the answer are separable.
 struct Unwritable;
 
 impl Node for Unwritable {
@@ -142,8 +132,7 @@ impl Node for Opaque {
     }
 }
 
-/// Reads whatever it is handed and says whether it was something that only
-/// exists in this process: the second step of a stretch on one host.
+/// Says whether what it got only exists in this process.
 struct Reads;
 
 impl Node for Reads {
@@ -176,9 +165,8 @@ impl Node for WhichDevice {
     }
 }
 
-/// Does not finish until other processes have arrived at the same meeting — a
-/// file each appends a byte to. The only way to show that two workers really do
-/// **overlap**, and it has to be across processes.
+/// Waits for other processes at a file each appends to: the only way to show two
+/// workers really overlap, and it has to be across processes.
 struct Rendezvous;
 
 impl Node for Rendezvous {
@@ -211,9 +199,7 @@ impl Node for Rendezvous {
     }
 }
 
-/// How many times it has been asked, in this process. What makes a cache hit
-/// **over there** observable from here: a second run that answers `1` did not
-/// run it.
+/// How many times it was asked here: a second run answering `1` did not run it.
 struct Counts(AtomicUsize);
 
 impl Node for Counts {
@@ -224,8 +210,7 @@ impl Node for Counts {
     }
 }
 
-/// How many times a catalog has been built here: what makes the `have`/`want`
-/// observable from outside.
+/// How many catalogs were built here, which is what makes `have`/`want` visible.
 struct Times(Arc<AtomicUsize>);
 
 impl Node for Times {
@@ -234,12 +219,8 @@ impl Node for Times {
     }
 }
 
-/// Takes its time, so that a test can tell a fact that arrived **while** the
-/// work was going from one that arrived with the answer.
-///
-/// Batched or live, the facts are the same facts in the same order; what
-/// differs is **when**, and the only way to measure that is something slow
-/// behind the first one.
+/// Slow, so a fact that arrived during the work is separable from one that came
+/// with the answer: same facts and order either way, what differs is when.
 struct Slow;
 
 impl Node for Slow {
@@ -249,8 +230,7 @@ impl Node for Slow {
     }
 }
 
-// `Counts` and `Times` hold tallies, which move while the graph runs; the rest
-// answer the same however they were built.
+// `Counts` and `Times` hold tallies, which move while the graph runs.
 somatize_core::somatize!(
     Add(0),
     Counts,
@@ -293,8 +273,7 @@ struct Adds {
 
 impl Provision for Adds {
     fn accepts(&self, runtime: &str, _kind: &str) -> Result<(), ProvisionError> {
-        // A real worker would compare interpreter versions; here it is enough
-        // that there is something to reject.
+        // A real one would compare interpreter versions; here, something to reject.
         match runtime.starts_with("rust") {
             true => Ok(()),
             false => Err(ProvisionError::Incompatible {
@@ -352,16 +331,14 @@ fn main() -> std::io::Result<()> {
         .cloned();
 
     if args.iter().any(|a| a == "--noisy") {
-        // What `frame`'s cap exists to catch: four ASCII characters on `stdout`
-        // read as a length of well over a gigabyte.
+        // What `frame`'s cap catches: four ASCII characters read as over a gigabyte.
         use std::io::Write;
         print!("hello, I am a stray print");
         let _ = std::io::stdout().flush();
     }
     let empty = empty();
     let catalog = catalog();
-    // A directory shared with whoever else is told to use it: that is where a
-    // second worker finds an artifact it was never sent.
+    // A shared directory: where a second worker finds an artifact it was never sent.
     let store = args
         .iter()
         .position(|a| a == "--store")
@@ -375,16 +352,12 @@ fn main() -> std::io::Result<()> {
     if let Some(store) = &store {
         serving = serving.store(store);
     }
-    // Keeping **values** is another question from keeping artifacts, and the
-    // same directory answers both: one so a catalog is not sent twice, the other
-    // so a node is not run twice.
+    // Values and artifacts are two questions, one directory: not sent twice, not run twice.
     let cache = store.as_ref().map(|store| Cache::over(store));
     if let (true, Some(cache)) = (args.iter().any(|a| a == "--keeper"), &cache) {
         serving = serving.keeping(cache);
     }
-    // The same codec as the client's, which is the whole requirement: two ends
-    // that do not agree on how something is written down do not understand each
-    // other, and say so.
+    // The same codec as the client's: two ends that disagree say so.
     if args.iter().any(|a| a == "--codec") {
         serving = serving.packing(&U32s);
     }

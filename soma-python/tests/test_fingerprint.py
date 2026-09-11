@@ -1,9 +1,7 @@
 """Which version of the code a class is.
 
-Every test writes a module, imports it, rewrites it and looks again. It is more
-cumbersome than defining classes here, and it is the only way to check what
-matters: that a change **elsewhere in the file** reaches — or does not reach — a
-class's fingerprint.
+Every test writes a module, imports it, rewrites it and looks again: the only
+way to see whether a change elsewhere in the file reaches a class's fingerprint.
 """
 
 import itertools
@@ -61,12 +59,9 @@ def write(tmp_path, monkeypatch):
 
 
 def changing(write, old, new):
-    """The fingerprint before and after a change in the source.
-
-    It checks that the change **happens** before looking at anything: a search
-    string with the indentation miscounted finds nothing, `replace` does nothing,
-    and the test ends up comparing the file with itself. The two that expect "no
-    change" would always pass. It happened.
+    """The fingerprint before and after a change in the source. It checks the change
+    happened first: a miscounted indent finds nothing, `replace` does nothing, and
+    the test compares the file with itself. It happened.
     """
     changed = BASE.replace(old, new)
     assert changed != BASE, f"the test is changing nothing: it cannot find {old!r}"
@@ -87,8 +82,7 @@ def test_the_same_class_always_gives_the_same_fingerprint(write):
 
 
 def test_the_fingerprint_does_not_depend_on_the_process(tmp_path):
-    # What makes it usable as an identity across machines: no `id()`, no
-    # `hash()`, no `dict` ordering. Two interpreters, the same number.
+    # No `id()`, no `hash()`, no dict ordering: two interpreters, one number.
     (tmp_path / "net.py").write_text(textwrap.dedent(BASE))
     program = (
         "import sys; sys.path.insert(0, %r)\n"
@@ -112,8 +106,7 @@ def test_changing_the_body_of_forward_changes_it(write):
 
 
 def test_changing_a_helper_in_the_same_module_changes_it(write):
-    # The hole a fingerprint of the bare class would have: `long_ones` is not
-    # inside `Filter`, but `Filter` does nothing without it.
+    # `long_ones` is not inside `Filter`, which does nothing without it.
     before, after = changing(write, "if len(w) > THRESHOLD", "if len(w) >= THRESHOLD")
     assert before != after
 
@@ -133,9 +126,7 @@ def test_changing_the_base_class_changes_it(write):
 
 
 def test_a_comment_does_not_change_it(write):
-    # The reason for comparing the AST and not the text: a comment does not
-    # change what the code does, and making it bump the version would be pure
-    # noise.
+    # The AST and not the text: a comment bumping the version would be noise.
     before, after = changing(
         write,
         "return long_ones(words)",
@@ -163,8 +154,7 @@ def test_splitting_a_line_in_two_does_not_change_it(write):
 
 
 def test_another_class_in_the_same_file_does_not_change_it(write):
-    # If the hash were of the whole module, touching `NextDoor` would invalidate
-    # `Filter` and nobody would understand why.
+    # Hashing the whole module would let `NextDoor` invalidate `Filter`.
     before, after = changing(
         write,
         "class NextDoor(Node):\n        def forward(self, x, ctx):\n            return x",
@@ -182,8 +172,7 @@ def test_two_different_classes_do_not_share_a_fingerprint(write):
 
 
 def test_a_class_without_source_says_so(write):
-    # A notebook cell, or an `exec`. They cannot be resolved from a clone, so
-    # versioning them makes no sense either: they travel whole.
+    # A cell or an `exec` cannot be resolved from a clone: they travel whole.
     scope = {}
     exec("class MadeUp:\n    def forward(self, x, ctx): ...", scope)  # noqa: S102
 
@@ -192,12 +181,7 @@ def test_a_class_without_source_says_so(write):
 
 
 def test_a_global_named_like_an_attribute_does_not_get_in(write):
-    # `self.model` puts `model` in the code's `co_names`, which mixes globals
-    # with attribute names. Read raw, a module that happens to have a global
-    # called `model` too had its **value** hashed into the version of a class
-    # that never named it. The version then changed on its own: the cache said
-    # the code had changed, and a `--strict` worker refused to run over a
-    # mismatch that did not exist.
+    # `co_names` mixes globals with attributes: `self.model` once hashed one.
     holds_one = """
     from somatize import Node
 
@@ -211,18 +195,7 @@ def test_a_global_named_like_an_attribute_does_not_get_in(write):
 
 
 def test_a_class_composed_in_init_changes_it(write):
-    # The hole a fingerprint read through the wrapper left behind.
-    #
-    # `Node.__init_subclass__` replaces every node's `__init__` with one that
-    # remembers what it was built with, so **every** node arrived here wrapped.
-    # The names being read were the wrapper's — `_bound`, `BUILT_WITH` — and not
-    # the written body's, so a class composed there fell outside: editing it
-    # moved nothing.
-    #
-    # It is exactly the case this file exists to catch. A node that puts a
-    # router together in its `__init__` and delegates to it computes something
-    # else when the router changes, and the cache was hitting and handing back
-    # what it had before.
+    # `__init_subclass__` wraps `__init__`, so the names read were the wrapper's.
     composes = """
     from somatize import Node
 
@@ -244,17 +217,9 @@ def test_a_class_composed_in_init_changes_it(write):
 
 @pytest.mark.xfail(reason="a decorator's body is not reached from the wrapper", strict=True)
 def test_a_decorator_of_your_own_still_gets_in(write):
-    """The gap that is left, written as a test and not as a footnote.
-
-    If the decorator is yours, changing it changes what the function does, and
-    the fingerprint should move. It does not: `@twice` shows up in the class's
-    AST — so renaming it does count — but the wrapper it returns **closes over**
-    the wrapped function instead of naming it, and from one to the other there
-    is no global to follow.
-
-    `strict=True` on purpose: the day somebody reads decorator names off the
-    class's AST, this goes red by passing, which is the only way a known limit
-    does not stay written down once it has stopped being one.
+    """The gap that is left, as a test and not a footnote: `@twice` is in the class AST,
+    but the wrapper closes over the function instead of naming it. `strict=True` on
+    purpose, so this goes red by passing the day somebody reads decorator names.
     """
     decorated = """
     from somatize import Node
@@ -278,12 +243,8 @@ def test_a_decorator_of_your_own_still_gets_in(write):
 
 @pytest.fixture
 def spread(tmp_path, monkeypatch):
-    """Writes several modules at once and returns the class asked for.
-
-    A fixture of its own because the question is a different one: `write` asks
-    what a change *elsewhere in the file* does, and this asks what the walk does
-    when the network is **not** in one file — which is the case `bill` exists
-    for and the one `write` cannot set up.
+    """Writes several modules at once: `write` asks what a change elsewhere in the file
+    does, and this asks what the walk does when the network is not in one file.
     """
     monkeypatch.syspath_prepend(str(tmp_path))
 
@@ -291,8 +252,7 @@ def spread(tmp_path, monkeypatch):
         mark = next(NEVER_REPEATED)
         named = {name: f"{name}_{mark}" for name in files}
         for name, source in files.items():
-            # The modules import each other by name, and every name got a
-            # suffix so no import lands on a previous test's module.
+            # Suffixed names, so no import lands on a previous test's module.
             written = textwrap.dedent(source)
             for plain, unique in named.items():
                 written = written.replace(f"from {plain} import", f"from {unique} import")
@@ -303,8 +263,7 @@ def spread(tmp_path, monkeypatch):
     return do_it
 
 
-#: One network across three files, assembled in one node. What the panel used to
-#: show of it was `node.py` and nothing else.
+#: One network across three files, of which the panel showed only `node.py`.
 ACROSS = {
     "parts": """
         WIDTH = 32
@@ -352,9 +311,7 @@ def test_the_bill_lists_the_class_itself(write):
 
 
 def test_the_bill_reaches_the_files_a_network_is_spread_across(spread):
-    # The case this exists for. `inspect.getsourcefile` says one file, because a
-    # node **is** its class; the fingerprint has always walked all three, and
-    # until now said so only as eight characters of sha256.
+    # `getsourcefile` says one file; the fingerprint has always walked all three.
     mine = yours(bill(spread(ACROSS, "node:Encoder")))
 
     assert set(mine) == {"Encoder", "Head", "Router"}
@@ -377,15 +334,13 @@ def test_what_is_installed_is_listed_with_its_version_and_no_file(spread):
 
     outside = [one for one in billed if one["kind"] in ("installed", "module")]
     assert outside, billed
-    # No file on purpose: this is where the walk **stops**, and offering a path
-    # into somebody's `site-packages` would say it did not.
+    # No file: the walk stops here, and a `site-packages` path would deny it.
     assert all(one["file"] is None for one in outside)
     assert all(one["version"] for one in outside)
 
 
 def test_the_bill_and_the_version_walk_the_same_thing(spread):
-    # Not two walks that could drift: one, read twice. So a file that stops
-    # being reached leaves the bill and moves the version in the same edit.
+    # One walk read twice, so a file dropped leaves the bill in the same edit.
     alone = dict(ACROSS)
     alone["head"] = """
         class Head:

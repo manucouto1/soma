@@ -1,12 +1,8 @@
 """What happened, as it happens.
 
-The other answer a run gives. `forward` returns a value when it is over;
-`watching=` is told things while it is going, which is the difference between a
-progress bar and a report.
-
-A fact arrives as a `dict` with a `fact` key naming it and text beside it — and
-that is **the same shape it is written down as**, so what you print is what you
-would find in the store afterwards.
+`forward` returns a value when it is over; `watching=` is told things while it
+is going. A fact arrives as the same dict it is written down as, so what you
+print is what you would find in the store.
 """
 
 import sys
@@ -61,8 +57,7 @@ def test_a_fact_is_text_to_text_because_that_is_what_a_record_is(g):
 
 
 def test_a_node_that_failed_says_which_one_before_the_error_arrives():
-    # The whole reason it is a fact: by the time the exception reaches you the
-    # run is over, and you wanted to know which node while it was happening.
+    # By the time the exception reaches you the run is over.
     g = Graph.somatize(Add(1).named("a") >> Boom().named("boom"))
     seen = []
 
@@ -110,8 +105,7 @@ def test_a_scan_says_how_it_went_without_reading_a_blob(g, tmp_path):
 
 
 def test_a_recorder_nobody_named_is_still_findable(g, tmp_path):
-    # A forward in a notebook has no reason to invent a name, and still has to
-    # be findable afterwards.
+    # A forward in a notebook invents no name and still has to be findable.
     store = Store(str(tmp_path))
     recorder = Recorder(store)
 
@@ -121,8 +115,7 @@ def test_a_recorder_nobody_named_is_still_findable(g, tmp_path):
 
 
 def test_what_is_printed_is_what_is_written(g, tmp_path):
-    # One shape and not two, which is the property the whole seam is built on:
-    # the dict a watcher sees **is** `Fact::flattened`, and so is the blob.
+    # The dict a watcher sees is `Fact::flattened`, and so is the blob.
     import json
 
     store = Store(str(tmp_path))
@@ -141,8 +134,7 @@ def test_what_ran_on_a_worker_comes_back_saying_which_host(tmp_path):
     from somatize import Broker, Worker
 
     g = Graph.somatize(Add(1).named("a") >> Add(10).named("b").at("w1"))
-    # The nodes above live in this file and no worker has it, so it travels
-    # inside the artifact — which is what `network` is for.
+    # No worker has this file, so the nodes travel inside the artifact.
     broker = Broker.embedded(
         {
             "w1": Worker.spawn(
@@ -157,8 +149,7 @@ def test_what_ran_on_a_worker_comes_back_saying_which_host(tmp_path):
     out = g.forward(0.0, broker=broker, watching=seen.append)
 
     assert out == 11.0
-    # `machine` sits between them: the worker says what it looks like before it
-    # starts the slice, down the connection that is already open.
+    # The worker says what it looks like before starting, down the open connection.
     assert kinds(seen) == ["ran", "machine", "ran", "left", "finished"]
     assert seen[0].get("host") is None, "`a` ran here"
     assert seen[1]["fact"] == "machine"
@@ -202,9 +193,7 @@ def test_a_training_step_says_the_loss_and_when_it_moved(tmp_path):
 
 
 def test_a_loss_lands_in_the_forward_it_belongs_to(tmp_path):
-    # A loss is computed **after** the forward that produced it has ended. A
-    # record that only knew how to open a new one would file every loss a step
-    # late, and every curve would be off by one.
+    # A loss is computed after its forward ended, so the record is rewritten.
     import json
 
     torch = pytest.importorskip("torch")
@@ -246,11 +235,7 @@ def test_a_loss_lands_in_the_forward_it_belongs_to(tmp_path):
 
 
 def test_a_trainer_takes_the_same_watching_a_forward_does(tmp_path):
-    # Found by writing an example. `Graph.forward` hands `watching=` to the
-    # engine, which resolves a list itself; a `Trainer` calls it from Python, and
-    # for a while a list worked through one door and raised through the other.
-    # `watching=` meaning two things depending on the door is the kind of trap
-    # this project exists not to build.
+    # For a while a list worked through `Graph.forward` and raised through `Trainer`.
     torch = pytest.importorskip("torch")
     import somatize.torch  # noqa: F401
     from somatize.torch import Trainer, parameters
@@ -309,8 +294,7 @@ def test_a_trainer_refuses_a_watching_it_cannot_call(tmp_path):
 
 
 def test_a_group_of_steps_moves_once_and_says_so_once(tmp_path):
-    # `Trainer(every=N)` makes a group of steps into one update. What is said
-    # has to be the same fact: one `updated`, at the end of the group.
+    # A group of steps is one update, so one `updated` at the end of it.
     torch = pytest.importorskip("torch")
     import somatize.torch  # noqa: F401
     from somatize.torch import Trainer, parameters

@@ -3,9 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-/// A node's name inside a graph. Its own type so no other kind of id gets
-/// through, and an `Arc<str>` because a name has two owners — the entry that
-/// carries it and the index that finds it — so cloning has to be a refcount.
+/// A node's name. An `Arc<str>`: two owners, so cloning is a refcount.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(Arc<str>);
 
@@ -46,8 +44,7 @@ impl fmt::Display for NodeId {
     }
 }
 
-/// By hand: `derive` would need serde's `rc` feature, which promises that two
-/// `Arc`s that were one come back as one — nothing here asks for that.
+/// By hand: `derive` would need serde's `rc` feature, for a promise nobody asks.
 #[cfg(feature = "serde")]
 impl serde::Serialize for NodeId {
     fn serialize<S: serde::Serializer>(&self, writer: S) -> Result<S::Ok, S::Error> {
@@ -57,7 +54,6 @@ impl serde::Serialize for NodeId {
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for NodeId {
-    // `String` and not `&str`: a format that escapes has to own what it read.
     fn deserialize<D: serde::Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
         String::deserialize(reader).map(NodeId::from)
     }

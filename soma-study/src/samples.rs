@@ -1,10 +1,5 @@
-//! What is known about the samples being cut, which is never the samples.
-//!
-//! A [`Partition`](crate::Partition) is given how many there are and, when the
-//! cut needs it, one `u32` per sample for its class or its group. The labels are
-//! a tensor and the tensor stays in Python: what crosses is the class **as a
-//! number**. That is the whole reason cross-validation can be Rust without the
-//! core ever learning what a dataset is.
+//! What is known about the samples being cut, which is never the samples: how
+//! many, and one `u32` each for class or group when a cut needs it.
 
 use std::fmt;
 
@@ -38,20 +33,16 @@ impl Samples {
         }
     }
 
-    /// The class of each sample, in the same order. What
-    /// [`Stratified`](crate::Partition::Stratified) honours.
-    ///
-    /// The values are opaque: they are compared, never ordered or counted on to
-    /// start at zero. `0`/`1` and `31337`/`4` cut the same.
+    /// The class of each sample, for [`Stratified`](crate::Partition::Stratified).
+    /// Opaque values, only ever compared, never ordered or assumed to start at zero.
     pub fn by_class(mut self, strata: Vec<u32>) -> Result<Self, SamplesError> {
         self.check("classes", strata.len())?;
         self.strata = Some(strata);
         Ok(self)
     }
 
-    /// The group of each sample, in the same order. What
-    /// [`Grouped`](crate::Partition::Grouped) keeps whole: two samples with the
-    /// same group never land on opposite sides of a fold.
+    /// The group of each sample, which [`Grouped`](crate::Partition::Grouped) keeps
+    /// whole: one group never lands on both sides of a fold.
     pub fn in_groups(mut self, groups: Vec<u32>) -> Result<Self, SamplesError> {
         self.check("groups", groups.len())?;
         self.groups = Some(groups);

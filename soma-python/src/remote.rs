@@ -1,13 +1,8 @@
-//! The seam with the wire: sending slices to another process from Python. Not
-//! one domain decision — two adapters and a calling convention:
+//! The seam with the wire: sending slices to another process from Python. Two
+//! adapters and a calling convention, no domain decisions.
 //!
-//! | from here | to there |
-//! |---|---|
-//! | [`PyWorker`] | a `Worker`, wrapped so Python can hold it |
-//! | [`PyProvision`] | a Python object with `accepts` and `catalog`, as a `Provision` |
-//!
-//! `cloudpickle` appears nowhere because it is not Rust's business: the artifact
-//! is a pile of bytes neither the core nor the wire looks at.
+//! `cloudpickle` appears nowhere: an artifact is bytes neither the core nor the
+//! wire looks at.
 
 use crate::codec::Codecs;
 use crate::node::PyNode;
@@ -22,12 +17,8 @@ use somatize_fabric_wire::{Provision, ProvisionError, Provisioned, Serving};
 use somatize_store::{Cache, Store};
 use std::sync::Arc;
 
-/// A Python object with `accepts` and `provide`, from the Rust side.
-///
-/// - `accepts(runtime, kind)` → `None` if it accepts, or **how this worker
-///   identifies itself** if not.
-/// - `provide(kind, blob)` → a `dict` of `id → node`, and
-///   whoever serves what they ask for, or `None`. It raises if it cannot.
+/// A Python object with `accepts(runtime, kind)` and `provide(kind, blob)`, seen
+/// from Rust.
 pub struct PyProvision {
     obj: PyObject,
 }
@@ -79,16 +70,14 @@ impl Provision for PyProvision {
             let dict = built.bind(py).downcast::<PyDict>().map_err(|_| {
                 ProvisionError::Broken("the nodes have to be a dict of id → node".into())
             })?;
-            // The same walk as a worker that brings its own catalog: how the
-            // nodes got here is not what tells them apart.
+            // The same walk either way: how the nodes got here does not tell them apart.
             let catalog = catalog_of(dict).map_err(|e| ProvisionError::Broken(e.to_string()))?;
             Ok(Provisioned::new(catalog))
         })
     }
 }
 
-/// The nodes as a catalog the engine can execute. The one walk, for a worker
-/// that brings its catalog and for one that is sent it alike.
+/// The nodes as a catalog, whether it brought them or was sent them.
 fn catalog_of(nodes: &Bound<'_, PyDict>) -> PyResult<Catalog> {
     let mut catalog = Catalog::new();
     for (id, obj) in nodes.iter() {
@@ -100,8 +89,7 @@ fn catalog_of(nodes: &Bound<'_, PyDict>) -> PyResult<Catalog> {
     Ok(catalog)
 }
 
-/// Serves slices with the catalog you pass it, `{id: node}`, until the client
-/// closes.
+/// Serves slices with the catalog you pass it, until the client closes.
 #[pyfunction]
 pub fn serve(py: Python<'_>, nodes: &Bound<'_, PyDict>) -> PyResult<()> {
     let catalog = catalog_of(nodes)?;
@@ -120,20 +108,12 @@ fn serving_provisioned(provision: &PyProvision) -> Serving<'_> {
     Serving::provisioned(provision).packing(&CODECS)
 }
 
-/// The codecs this side reads, which are the process's and not an object's.
-///
-/// It is installed on every worker stood up from Python and there is no way to
-/// ask for one without it: the client always packs, so a worker that did not
-/// unpack would be handed maps where its nodes expect what they were sent.
+/// The codecs this side reads. Always installed: the client always packs, so a
+/// worker that did not unpack would hand its nodes maps.
 static CODECS: Codecs = Codecs;
 
-/// The same worker, keeping what it is sent **and** what its nodes produce. One
-/// directory, two questions that stay two.
-///
-/// **With the codecs in front of the second**, exactly as the client puts them in
-/// front of its own: without them a worker keeps what is made of numbers and
-/// quietly keeps nothing else, so the same `.cached()` node would hit here and
-/// miss there for no reason the user could see.
+/// Keeping what it is sent **and** what its nodes produce, with the codecs in front
+/// of the second — or the same `.cached()` node hits here and misses there.
 fn keeping<'a>(
     serving: Serving<'a>,
     kept: Option<&'a Arc<dyn Store>>,
@@ -145,9 +125,7 @@ fn keeping<'a>(
         None => serving,
     };
     let serving = match reporting {
-        // Seconds, because that is what somebody standing a worker up thinks
-        // in. Nothing happens without a store to write to, and `Serving` says
-        // so rather than this asking twice.
+        // Seconds, which is what somebody standing a worker up thinks in.
         Some(every) if every > 0.0 => serving.reporting(Duration::from_secs_f64(every)),
         _ => serving,
     };
@@ -157,9 +135,7 @@ fn keeping<'a>(
     }
 }
 
-/// Serves slices with what the client sends it: the generic worker. It starts
-/// empty and `provision` turns whatever arrives into nodes and a driver.
-///
+/// Serves slices with what the client sends it: the generic worker, starting empty.
 #[pyfunction]
 #[pyo3(signature = (provision, store = None, reporting = None))]
 pub fn serve_provisioned(
@@ -184,8 +160,7 @@ pub fn serve_provisioned(
     .map_err(|e| PyRuntimeError::new_err(format!("the worker was cut off: {e}")))
 }
 
-/// Stands on `addr` and serves whoever connects; it does not return. `opened`
-/// is called once with the real address, so port `0` can be asked for.
+/// Stands on `addr` and serves whoever connects. `opened` gets the real address.
 #[pyfunction]
 #[pyo3(signature = (addr, provision, opened = None, store = None, reporting = None))]
 pub fn listen_provisioned(

@@ -1,8 +1,6 @@
 //! What is remembered about each node, and what may honestly be kept.
 //!
-//! This used to test a `Memory`: six maps from id to fact, beside the graph.
-//! They are six fields of the node now, so the questions are asked of the
-//! graph — and `cacheable` is its own, since there is no second thing to hand it.
+//! The facts are fields of the node, so the questions are asked of the graph.
 
 use crate::doubles::Add;
 use somatize_core::{CacheError, Cached, Checked, Frozen, Graph, NodeEntry, NodeId, node};
@@ -28,8 +26,7 @@ fn write(graph: &mut Graph<Checked>, id: &str, what: impl FnOnce(&mut NodeEntry)
     );
 }
 
-/// Everything in this graph named, and everything frozen but the ones said to
-/// be still training. With none, it is the state a legitimate cache starts from.
+/// Everything named and frozen but the ones still training: where a cache starts.
 fn settled_but(graph: &Graph<Checked>, moving: &[&str]) -> Graph<Checked> {
     let mut settled = graph.clone();
     let ids: Vec<NodeId> = graph.nodes().cloned().collect();
@@ -90,9 +87,7 @@ fn what_implements_a_node_is_what_names_it() {
 
 #[test]
 fn frozen_without_a_state_is_still_frozen() {
-    // A tokenizer has nothing to settle and is no less settled for it. What
-    // makes the two sayable apart is that `frozen` is an `Option` of a thing
-    // that itself holds an `Option`.
+    // A tokenizer has nothing to settle: `frozen` is an `Option` of an `Option`.
     let mut graph = blank();
     write(&mut graph, "a", |e| e.frozen = Some(Frozen::default()));
 
@@ -102,8 +97,7 @@ fn frozen_without_a_state_is_still_frozen() {
 
 #[test]
 fn freezing_twice_is_how_the_digest_arrives() {
-    // `.frozen()` declares it with no digest; whoever knows how to hash the
-    // weights says it again with one. Both are the same statement.
+    // `.frozen()` says it with no digest; whoever can hash says it again with one.
     let mut graph = blank();
     write(&mut graph, "a", |e| e.frozen = Some(Frozen::default()));
     write(&mut graph, "a", |e| {
@@ -133,8 +127,7 @@ fn caching_carries_the_salt_it_was_asked_with() {
 
 #[test]
 fn the_fingerprint_is_remembered_and_nothing_else_depends_on_it() {
-    // It is metadata: it is compared on a hit and it is not in the key, so a
-    // graph without one is perfectly cacheable.
+    // Metadata: compared on a hit, not in the key, so a graph without one caches.
     let mut graph = settled(&chain());
     write(&mut graph, "c", |e| e.cached = Some(Cached::default()));
     assert_eq!(graph.cacheable(), Ok(()));
@@ -146,9 +139,7 @@ fn the_fingerprint_is_remembered_and_nothing_else_depends_on_it() {
 
 #[test]
 fn everything_said_about_one_node_is_said_about_one_node() {
-    // This used to count the keys of six maps, because a map could hold an id
-    // the graph did not. It cannot any more — the facts *are* the node — so
-    // what is left to check is that saying four things adds no node.
+    // The facts *are* the node, so what is left to check is that saying four adds none.
     let mut graph = blank();
     write(&mut graph, "a", |e| {
         e.frozen = Some(Frozen::default());
@@ -192,8 +183,7 @@ fn a_node_that_still_changes_may_not_keep_its_own_output() {
 
 #[test]
 fn a_node_above_that_still_changes_stops_it_too() {
-    // Why the rule is about **prefixes**: freezing the node and leaving what
-    // feeds it training restores a leaf, and everything above stops learning.
+    // Why the rule is about prefixes: a restored leaf stops everything above learning.
     let chain = chain();
     let mut graph = settled(&chain);
     write(&mut graph, "c", |e| e.cached = Some(Cached::default()));
@@ -214,8 +204,7 @@ fn a_node_above_that_still_changes_stops_it_too() {
 
 #[test]
 fn the_nearest_one_is_the_one_named() {
-    // Two things wrong above it: what the message points at is the one closest
-    // to the problem, not the furthest.
+    // Two wrong above it: the message names the closest, not the furthest.
     let mut graph = settled_but(&chain(), &["a", "b"]);
     write(&mut graph, "c", |e| e.cached = Some(Cached::default()));
 
@@ -245,8 +234,7 @@ fn something_unnamed_above_it_leaves_nothing_to_key_with() {
 
 #[test]
 fn what_is_below_a_cached_node_is_none_of_its_business() {
-    // `a >> b >> c` with `b` cached: that `c` still trains is exactly the case
-    // this exists for — a frozen encoder with a head being trained on top.
+    // `a >> b >> c` with `b` cached: a frozen encoder with a head training on top.
     let mut graph = settled_but(&chain(), &["c"]);
     write(&mut graph, "b", |e| e.cached = Some(Cached::default()));
 

@@ -1,8 +1,7 @@
 """The graph drawn: where the boxes land, and what the arrows are for.
 
-Almost everything here is about `boxes`, which is pure and knows nothing about
-plotly. That is on purpose: the geometry is the part that can be wrong in a way
-a person would not notice, and it is the part that can be asserted.
+Almost all of it is about `boxes`, which is pure: the geometry is the part that
+can be wrong in a way a person would not notice.
 """
 
 import json
@@ -74,13 +73,8 @@ def test_a_remote_frames_its_slice_and_says_the_host(g):
 
 
 def test_the_arrows_are_the_only_truth_when_the_graph_is_not_series_parallel(g):
-    """The `N`: `a→c`, `a→d`, `b→d`.
-
-    It has no series cut, so `decompose` falls back to a flat `Sequence` and the
-    nesting stops saying who feeds whom — `a` and `b` come out one under the
-    other although neither reads the other. Every edge still has to be drawn, and
-    that is what keeps the figure honest.
-    """
+    """The `N`: no series cut, so the nesting stops saying who feeds whom and
+    only the arrows keep the figure honest."""
     for name in "abcd":
         g.node(name, Identity())
     g.edge("a", "c")
@@ -173,8 +167,7 @@ def test_without_plotly_the_notebook_falls_back_to_text(g, monkeypatch):
     def no_plotly():
         raise RuntimeError("drawing needs plotly")
 
-    # On `_theme` and not on `_figure`: since there are two figures there is one
-    # place that reaches for plotly, and this is it.
+    # On `_theme`: with two figures there is one place that reaches for plotly.
     monkeypatch.setattr(_theme, "plotly", no_plotly)
     assert g._repr_mimebundle_() is None
     assert repr(g) == "Graph(1 nodes, 0 edges)"
@@ -192,8 +185,7 @@ def test_a_graph_too_big_to_read_is_not_drawn_on_its_own(g):
 
 
 def test_a_small_graph_reaches_the_cell_as_a_figure(g, monkeypatch):
-    """With a renderer configured — which is what a notebook has and a test run
-    does not — the cell gets plotly's own mime type and not a `repr`."""
+    """With a renderer, the cell gets plotly's mime type and not a `repr`."""
     plotly_io = pytest.importorskip("plotly.io")
     monkeypatch.setattr(plotly_io.renderers, "default", "plotly_mimetype")
     g.node("one", Identity())
@@ -204,9 +196,8 @@ def test_a_small_graph_reaches_the_cell_as_a_figure(g, monkeypatch):
 
 
 def test_a_figure_with_nothing_to_show_reads_as_nothing(g, monkeypatch):
-    """Plotly answers `{}` when no renderer is configured, which is what happens
-    outside a notebook. An empty bundle has to come back as `None`, or the cell
-    would show neither a figure nor a `repr`."""
+    """Plotly answers `{}` with no renderer, and an empty bundle has to become
+    `None` or the cell shows neither a figure nor a `repr`."""
     g.node("one", Identity())
     monkeypatch.setattr(
         _figure,
@@ -225,8 +216,7 @@ def _paths(figure):
 
 
 def _n_graph():
-    """`a→c`, `a→d`, `b→d` — not series-parallel, so it falls back to a flat
-    sequence and `a→c` has `b` sitting between its two ends."""
+    """Not series-parallel, so `a→c` has `b` sitting between its two ends."""
     g = Graph()
     for who in ("a", "b", "c", "d"):
         g.node(who, Identity())
@@ -237,8 +227,7 @@ def _n_graph():
 
 
 def test_an_edge_that_would_cross_a_node_is_routed_around_it():
-    # An edge drawn over a node reads as an edge **into** that node, which is
-    # the figure saying something that is not true.
+    # An edge drawn over a node reads as an edge into it.
     figure = _n_graph().figure()
 
     assert len(_paths(figure)) == 3, "all three have something in the way"
@@ -254,8 +243,7 @@ def test_and_an_edge_with_nothing_in_the_way_is_still_a_straight_arrow():
 
 
 def test_three_routed_edges_do_not_share_one_lane():
-    # Without a lane each they draw over one another and the figure stops
-    # saying there are three.
+    # Without a lane each they overlap and the figure stops saying there are three.
     figure = _n_graph().figure()
 
     lanes = set()
@@ -275,8 +263,7 @@ def test_a_routed_edge_runs_outside_every_box():
 
 
 def test_a_segment_is_tested_against_a_box_exactly():
-    # Sampling the segment would miss a thin box, and a figure that is *usually*
-    # honest is the kind of thing nobody ever finds.
+    # Sampling the segment would miss a thin box.
     box = _figure.Box(kind="node", x=10.0, y=10.0, w=1.0, h=100.0)
 
     assert _figure._hits(0.0, 50.0, 20.0, 50.0, box), "straight through it"
@@ -285,8 +272,7 @@ def test_a_segment_is_tested_against_a_box_exactly():
 
 
 def test_an_empty_overlay_draws_exactly_what_no_overlay_draws():
-    # The property that lets the declaration stay drawable by somebody who has
-    # never run anything, and the original left it written down.
+    # What lets a graph be drawn having never run.
     g = Graph.somatize(Identity().named("a") >> Identity().named("b"))
 
     plain, empty = g.figure(), g.figure(overlay={})
@@ -295,9 +281,7 @@ def test_an_empty_overlay_draws_exactly_what_no_overlay_draws():
 
 
 def test_an_overlay_marks_the_node_without_taking_the_fill():
-    # Two facts, two channels: the fill goes on saying where a node runs and
-    # health is the outline. Recolouring the fill would have let *is this
-    # unhealthy* eat *where does this run*.
+    # Two facts, two channels: the fill says where it runs, health is the outline.
     g = Graph.somatize(Identity().named("a") >> Identity().named("b"))
 
     plain = {s.fillcolor for s in g.figure().layout.shapes}
@@ -310,8 +294,7 @@ def test_an_overlay_marks_the_node_without_taking_the_fill():
 
 
 def test_the_flags_are_written_on_the_box_and_not_counted():
-    # `2 findings` is a number somebody has to go and look up, and the whole
-    # point of putting it on the box is not having to.
+    # `2 findings` is a number somebody has to go and look up.
     g = Graph.somatize(Identity().named("a"))
 
     said = " ".join(n.text for n in g.figure(overlay={"a": ["DEAD_CHANNELS(7)"]}).layout.annotations)
@@ -328,8 +311,7 @@ def _inside(layers, edges=()):
 
 
 def test_a_node_with_an_inside_becomes_a_frame_around_it():
-    # The shape a `Wave` and a `Remote` already are, which is the sign the
-    # layout was right: nothing new had to be invented for it.
+    # The shape a `Wave` and a `Remote` already are: nothing new was invented.
     plan = json.loads(Graph.somatize(Identity().named("a")).plan_json())
     made = _inside(
         [("0", "learned", "Linear"), ("1", "activation", "ReLU")], [("0", "1")]
@@ -344,8 +326,7 @@ def test_a_node_with_an_inside_becomes_a_frame_around_it():
 
 
 def test_a_layer_is_drawn_by_what_it_is_and_not_by_its_name():
-    # A `Linear` and a `Sigmoid` are not the same kind of thing, and drawing
-    # them the same says they are.
+    # Drawing a `Linear` and a `Sigmoid` the same says they are one kind.
     plan = json.loads(Graph.somatize(Identity().named("a")).plan_json())
     made = _inside([("0", "learned", "Linear"), ("1", "activation", "ReLU")])
 
@@ -357,9 +338,7 @@ def test_a_layer_is_drawn_by_what_it_is_and_not_by_its_name():
 
 
 def test_what_feeds_what_decides_the_rows_and_a_skip_jumps_one():
-    # A stack cannot show a skip connection. The rank is the longest way down,
-    # so a skip's two ends land on rows that are not adjacent — and that gap is
-    # the whole reason the picture is worth drawing.
+    # The rank is the longest way down, so a skip's ends land on distant rows.
     plan = json.loads(Graph.somatize(Identity().named("a")).plan_json())
     made = _inside(
         [
@@ -387,8 +366,7 @@ def test_every_layer_sits_inside_the_box_it_belongs_to():
 
 
 def test_a_layer_is_named_after_the_node_it_is_in():
-    # `encoder.2`, which is the same key the audit measures under — so a layer
-    # with a flag on it is a layer that has a box.
+    # The same key the audit measures under, so a flagged layer has a box.
     plan = json.loads(Graph.somatize(Identity().named("encoder")).plan_json())
 
     _, first = _figure.boxes(plan, inside={"encoder": _inside([("2", "learned", "Linear")])})
@@ -426,9 +404,7 @@ def test_a_node_with_no_inside_is_drawn_exactly_as_before():
 
 
 def test_a_branch_of_a_wave_can_be_opened_too():
-    # Found by looking at a picture: the wave branch had a local called `inside`
-    # of its own, so the argument never reached its children and every node in a
-    # wave drew as a bare box.
+    # A local called `inside` shadowed the argument, so waves drew as bare boxes.
     g = Graph.somatize(Identity().named("a") >> (Identity().named("l") | Identity().named("r")))
     made = _inside([("0", "learned", "Linear")])
 
@@ -438,8 +414,7 @@ def test_a_branch_of_a_wave_can_be_opened_too():
 
 
 def test_a_layer_that_narrows_is_drawn_wide_at_the_top():
-    # A funnel drawn upside down says the opposite of what it means, and both
-    # branches were the wrong way round.
+    # A funnel upside down says the opposite; both branches were reversed.
     g = Graph.somatize(Identity().named("a"))
     made = _inside([("0", "learned", "Linear", "4×8"), ("1", "learned", "Linear", "4×2")])
     made.edges.append(("0", "1"))
@@ -454,8 +429,7 @@ def test_a_layer_that_narrows_is_drawn_wide_at_the_top():
 
 
 def _blocked(layers, edges, groups=None):
-    """The same, with each layer saying which repeated block it belongs to and
-    how many identical lanes it is."""
+    """The same, each layer saying its repeated block and how many lanes."""
     from somatize.torch._inside import Inside, Layer
 
     made = []
@@ -471,8 +445,7 @@ def _drawn(g, inside):
 
 
 def test_a_repeated_block_is_a_frame_around_its_layers_with_the_count_on_it(g):
-    # Four encoder layers opened up are eight boxes each saying `×4`: the count
-    # said eight times and the block itself said none.
+    # Eight boxes each saying `×4` is the count said eight times, the block none.
     g.node("enc", Identity())
     inside = {"enc": _blocked(
         [("emb", "learned", "Embedding", None, None),
@@ -514,9 +487,7 @@ def test_and_the_frame_holds_every_layer_of_the_block_and_nothing_else(g):
 
 
 def test_a_layer_that_runs_identical_lanes_is_drawn_with_them_behind_it(g):
-    # And never as separate boxes: torch packs the heads of a
-    # `MultiheadAttention` into one projection, so four of them wired together
-    # would be a graph nobody built.
+    # Torch packs the heads into one projection: four boxes would be invented.
     pytest.importorskip("plotly")
     g.node("enc", Identity())
     inside = {"enc": _blocked(
@@ -547,12 +518,8 @@ def test_one_lane_is_not_several_and_draws_nothing_extra(g):
 
 
 def _points(path):
-    """Every point an svg path passes through, as `(x, y)`.
-
-    A routed edge is a `path` shape and not a rectangle, which is exactly why
-    nobody was checking it: `x0`/`y0` are `None` there and a range check that
-    reads them skips the only shapes that can leave the canvas.
-    """
+    """Every point an svg path passes through: `x0`/`y0` are `None` on a path, so
+    a range check reading them skips the only shapes that can leave the canvas."""
     import re
 
     said = [float(one) for one in re.findall(r"-?\d+(?:\.\d+)?", path)]
@@ -560,9 +527,7 @@ def _points(path):
 
 
 def _needs_a_lane():
-    """A wave whose middle branch is tall enough that the outer ones cannot
-    reach the join without crossing it — which is the notebook's shape, and the
-    only one that makes an edge go **around**."""
+    """A wave whose middle branch is tall enough to force an edge around it."""
     g = Graph.somatize(
         (Identity().named("a") | Identity().named("b") | Identity().named("c"))
         >> Add(0).named("d")
@@ -575,19 +540,14 @@ def _needs_a_lane():
 
 
 def test_an_edge_routed_around_the_drawing_is_still_in_the_drawing():
-    # It was not. The lane is placed **outside every box** on purpose — a lane
-    # threaded between two of them crosses a third the next time the layout
-    # moves — and the canvas was measured from the boxes, so the arrows left the
-    # picture on one side and came back on the other.
+    # The canvas was measured from the boxes, and the lane sits outside them.
     pytest.importorskip("plotly")
     g, inside = _needs_a_lane()
 
     figure = _figure.figure(g, inside=inside)
     x0, x1 = sorted(figure.layout.xaxis.range)
     y0, y1 = sorted(figure.layout.yaxis.range)
-    # A lane and not a bend: `_bent` draws a `path` too, so counting paths is
-    # how a test about routing quietly stops being about routing. A lane is the
-    # one that leaves the boxes.
+    # `_bent` draws a `path` too, so counting paths stops testing routing.
     everything = [one for one in figure.layout.shapes if one.type == "path"]
     placed = _figure.boxes(json.loads(g.plan_json()), None, inside)
     span = max(box.x + box.w for box in placed)

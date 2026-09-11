@@ -1,48 +1,18 @@
-//! The decided shape of an execution.
+//! The decided shape of an execution: a [`Graph`] says which nodes exist, a
+//! `Plan` how they are walked. Every step carries where its input comes from,
+//! so executing never looks at the graph again.
 //!
-//! A [`Graph`] says which nodes exist; a `Plan` says **how they are walked**.
-//! An enum and not a trait of executors: the ways of executing are a closed set,
-//! so the day a variant arrives the engine's `match` stops compiling and
-//! somebody has to decide, instead of falling into a wildcard arm.
-//!
-//! Every step carries **where its input comes from**, which is what makes a plan
-//! self-contained — executing never looks at the graph again — and why fans in
-//! both directions need no special variant.
-//!
-//! [`compile`] does not flatten the graph, it **decomposes** it, recovering the
-//! tree from the graph and never from the expression: the same graph built with
-//! `node()`/`edge()` in a loop has to give the same plan.
-//!
-//! | case | yields |
-//! |---|---|
-//! | no nodes | [`Plan::Empty`] |
-//! | one node | [`Plan::Execute`] |
-//! | the subgraph splits into components | [`Plan::Wave`], one branch per component |
-//! | there is a **series cut** | [`Plan::Sequence`] of the two sides |
-//! | no cut | flat sequence: it is not series-parallel |
-//!
-//! A **series cut** `(A, B)` is what a `>>` produces: the crossing edges run
-//! from **all** the sinks of `A` to **all** the sources of `B` and from nowhere
-//! else. Only the prefixes of a topological order need testing, since in a
-//! serial composition every node of `A` precedes every node of `B` in any
-//! topological order.
-//!
-//! There are DAGs without a tree — a theorem, not a gap here. The minimal
-//! forbidden pattern is the "N": `a→c`, `a→d`, `b→d`. See Valdes, Tarjan and
-//! Lawler, *The recognition of series parallel digraphs*, SIAM J. Comput. 11(2),
-//! 1982. The image of the DSL is **exactly** the series-parallel graphs, so the
-//! N is only reachable through `node()`/`edge()` and falls to the last case.
-//!
-//! [`compile`] does not look at where anything runs; [`distribute`] does, and
-//! wraps what runs elsewhere in [`Plan::Remote`]. Two steps because a
-//! [`Device`](crate::Device) is inert for the traversal and a [`Host`] is not.
+//! [`compile`] **decomposes**, recovering the tree from the graph and never from
+//! the expression, so a graph built in a loop gives the same plan. The flat
+//! `Sequence` is not a gap: some DAGs have no tree — the minimal one is the "N"
+//! (`a→c`, `a→d`, `b→d`) — see Valdes, Tarjan and Lawler, SIAM J. Comput. 11(2),
+//! 1982. [`distribute`] is a second step because a device is inert for the
+//! traversal and a [`Host`] is not.
 
 use crate::{Checked, Graph, Host, NodeId};
 use std::fmt;
 
-/// How a graph is walked.
-///
-/// No `#[non_exhaustive]`: whoever executes has to decide for each variant.
+/// How a graph is walked. Not `non_exhaustive`: each variant is a decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Plan {
@@ -55,15 +25,11 @@ pub enum Plan {
         /// Where its input comes from. Empty = the graph's input.
         from: Vec<NodeId>,
     },
-    /// One after another, in topological order. Each reads what it needs from
-    /// what has already been produced.
+    /// One after another, each reading what has already been produced.
     Sequence(Vec<Plan>),
-    /// Branches launched **at the same time**, one per connected component, so
-    /// they are disjoint. Each is a whole plan, so a branch runs start to
-    /// finish on one thread.
+    /// Launched at once, one per component, so they are disjoint.
     Wave(Vec<Plan>),
-    /// This whole slice executes elsewhere. A complete plan and not a step, so
-    /// a chain of five nodes on the same host is sent once.
+    /// This slice runs elsewhere — a whole plan, so five nodes go in one trip.
     Remote {
         /// Where.
         host: Host,
@@ -72,8 +38,7 @@ pub enum Plan {
     },
 }
 
-/// Decides how this graph is walked. What each node *is* only gets consulted to
-/// check that it has an implementation at all: the shape does not depend on it.
+/// Decides how this graph is walked. Fails if a node has no implementation.
 pub fn compile(graph: &Graph<Checked>) -> Result<Plan, CompileError> {
     if graph.is_empty() {
         return Ok(Plan::Empty);
@@ -108,24 +73,19 @@ pub enum Destination<'p> {
 }
 
 impl Plan {
-    /// Every step, in declaration order, **wherever it runs**: a
-    /// [`Remote`](Plan::Remote) is entered, because what a plan does does not
-    /// depend on where.
+    /// Every step in declaration order, entering a [`Remote`](Plan::Remote).
     pub fn steps(&self) -> impl Iterator<Item = Step<'_>> {
         Steps { left: vec![self] }
     }
 
-    /// What decides where each part of this plan runs, in declaration order.
-    /// Differs from [`steps`](Self::steps) in one line: a
-    /// [`Remote`](Plan::Remote) is **not** entered, which is what makes
-    /// [`distribute`] idempotent.
+    /// Where each part runs, not entering a [`Remote`](Plan::Remote) — which is
+    /// what makes [`distribute`] idempotent.
     pub fn destinations(&self) -> impl Iterator<Item = Destination<'_>> {
         Destinations { left: vec![self] }
     }
 }
 
-/// The stack of [`Plan::steps`]. Children are pushed in reverse so that popping
-/// gives them back in the order they were declared, which is observable.
+/// The stack of [`Plan::steps`], pushed in reverse so popping declares in order.
 struct Steps<'p> {
     left: Vec<&'p Plan>,
 }
@@ -146,8 +106,7 @@ impl<'p> Iterator for Steps<'p> {
     }
 }
 
-/// The stack of [`Plan::destinations`]. The same walk, stopping where the other
-/// descends.
+/// The stack of [`Plan::destinations`]: the same walk, stopping where that descends.
 struct Destinations<'p> {
     left: Vec<&'p Plan>,
 }
@@ -168,9 +127,7 @@ impl<'p> Iterator for Destinations<'p> {
     }
 }
 
-/// Wraps the slices that run on another host in [`Plan::Remote`], grouping as
-/// much as it can and descending only where a slice is spread across places.
-/// Idempotent; a plan with no hosts comes out unchanged.
+/// Wraps what runs elsewhere in [`Plan::Remote`], grouping all it can. Idempotent.
 pub fn distribute(plan: &Plan, graph: &Graph<Checked>) -> Plan {
     if graph.is_local() {
         return plan.clone();
@@ -200,16 +157,14 @@ fn wrap(plan: &Plan, graph: &Graph<Checked>) -> Plan {
         Where::All(None) | Where::Nothing => plan.clone(),
         Where::Mixed => match plan {
             Plan::Sequence(plans) => Plan::Sequence(runs(plans, graph)),
-            // One by one, without regrouping two of the same host: that would
-            // change their declaration order, which is observable.
+            // No regrouping: it would change declaration order, which is observable.
             Plan::Wave(branches) => Plan::Wave(branches.iter().map(|p| wrap(p, graph)).collect()),
             Plan::Empty | Plan::Execute { .. } | Plan::Remote { .. } => plan.clone(),
         },
     }
 }
 
-/// The steps of a sequence, merging **consecutive** runs bound for the same
-/// host — consecutive only, because the order is the topological one.
+/// A sequence's steps, merging consecutive runs for one host — the order is topological.
 fn runs(plans: &[Plan], graph: &Graph<Checked>) -> Vec<Plan> {
     let mut out: Vec<Plan> = Vec::new();
     let mut run: Vec<Plan> = Vec::new();
@@ -239,8 +194,7 @@ fn runs(plans: &[Plan], graph: &Graph<Checked>) -> Vec<Plan> {
 /// Closes the open run, if any, as a single trip.
 fn close(out: &mut Vec<Plan>, run: &mut Vec<Plan>, destination: Option<Host>) {
     let Some(host) = destination else { return };
-    // A run of one is not wrapped in a sequence of one: the shape cannot depend
-    // on how you arrived at it.
+    // A run of one is not a sequence of one: shape cannot depend on arrival.
     let inner = match run.len() {
         1 => run.remove(0),
         _ => Plan::Sequence(std::mem::take(run)),
@@ -267,9 +221,7 @@ fn uniform(plan: &Plan, graph: &Graph<Checked>) -> Where {
     }
 }
 
-/// The shape of a subset of nodes, in topological order. The subset is always
-/// closed under paths, which is why reachability inside the subgraph coincides
-/// with reachability in the whole graph.
+/// The shape of a subset, topologically ordered and always closed under paths.
 fn decompose<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Plan {
     match nodes {
         [] => Plan::Empty,
@@ -297,8 +249,7 @@ fn decompose<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Plan {
     }
 }
 
-/// A lone step, with where its input comes from — the whole graph's
-/// predecessors, not the subset's.
+/// A lone step, reading the whole graph's predecessors and not the subset's.
 fn step(graph: &Graph<Checked>, node: &NodeId) -> Plan {
     Plan::Execute {
         node: node.clone(),
@@ -306,8 +257,7 @@ fn step(graph: &Graph<Checked>, node: &NodeId) -> Plan {
     }
 }
 
-/// The connected components — ignoring direction — of the subgraph, each
-/// keeping the input's topological order and ordered by their first node.
+/// The undirected components of the subgraph, each keeping topological order.
 fn components<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>> {
     let mut unassigned: Vec<bool> = vec![true; nodes.len()];
     let mut out = Vec::new();
@@ -346,8 +296,7 @@ fn series_cut(graph: &Graph<Checked>, nodes: &[&NodeId]) -> Option<usize> {
     (1..nodes.len()).find(|cut| is_series_cut(graph, &nodes[..*cut], &nodes[*cut..]))
 }
 
-/// Whether `before >> after` is exactly what lies between the two: nothing
-/// crosses outside the ends, and every sink reaches every source.
+/// Whether `before >> after` is exactly it: nothing crosses outside the ends.
 fn is_series_cut(graph: &Graph<Checked>, before: &[&NodeId], after: &[&NodeId]) -> bool {
     let sinks: Vec<&NodeId> = before
         .iter()

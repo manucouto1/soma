@@ -1,16 +1,7 @@
-"""Whether what happened was healthy — which is an **opinion** about the record.
+"""Whether what happened was healthy, which is an opinion about the record.
 
-The test that matters is the invariant CU19 wrote down and this is where it
-stops being an aspiration:
-
-> a diagnosis has to be reproducible from the stored record, without training
-> again.
-
-Everything else here is the taxonomy: each pathology is **built** and has to be
-caught at default thresholds, plus a guard that says the detectors do not cry
-wolf on a network that is fine. That shape is inherited from the original's
-`test_pathologies.py`, which is the closest thing this project has to an
-executable specification of what health means.
+The invariant: a diagnosis has to be reproducible from the stored record,
+without training again. The rest is the taxonomy, each pathology built.
 """
 
 import pytest
@@ -30,8 +21,7 @@ class Block(Node):
     """One layer and a non-linearity, which is all any of these need."""
 
     def __init__(self, width=16, activation="relu", bias=None, gain=None, norm=False):
-        #: Before the layer and not after it, which is where a normalisation
-        #: resets the scale a probe measures against.
+        #: Before the layer: a normalisation resets the scale a probe measures.
         self.norm = torch.nn.LayerNorm(width) if norm else None
         self.net = torch.nn.Linear(width, width)
         if bias is not None:
@@ -83,9 +73,7 @@ def store(tmp_path):
 
 
 def test_a_diagnosis_is_taken_from_the_record_and_not_from_the_run(store):
-    # No graph, no torch, no optimizer in the call: a store and a name. That is
-    # what makes the third row of observability a separate thing from the
-    # second, rather than a nicer way of printing it.
+    # No graph, no torch, no optimizer in the call: a store and a name.
     torch.manual_seed(0)
     g, _ = chain([Block(activation="sigmoid") for _ in range(8)])
     trained(g, store, steps=15)
@@ -97,8 +85,7 @@ def test_a_diagnosis_is_taken_from_the_record_and_not_from_the_run(store):
 
 
 def test_the_same_record_answers_differently_under_other_thresholds(store):
-    # The whole point of the split: an argument about a bound costs a scan
-    # rather than an afternoon of GPU.
+    # An argument about a bound costs a scan, not an afternoon of GPU.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="sigmoid") for _ in range(8)])
     trained(g, store, steps=15)
@@ -117,9 +104,7 @@ def test_a_threshold_nobody_has_is_refused_by_name(store):
 
 
 def test_a_deep_sigmoid_stack_starves_its_early_layers(store):
-    # The classic pathology: sigma' <= 0.25 per layer, so with unit-gain init
-    # the backpropagated signal shrinks geometrically with depth. It is a
-    # **profile**, not a property — the last block still learns.
+    # sigma' <= 0.25 per layer, so the signal shrinks geometrically with depth.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="sigmoid") for _ in range(8)])
     trained(g, store, steps=15)
@@ -134,9 +119,7 @@ def test_a_deep_sigmoid_stack_starves_its_early_layers(store):
 
 
 def test_the_update_ratio_lands_a_healthy_layer_near_a_thousandth(store):
-    # The number practice puts a healthy layer at, and the reason this was
-    # worth adding: it orders the same depth profile the gradients do, but with
-    # the learning rate already in it.
+    # Where practice puts a healthy layer, with the learning rate already in it.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="sigmoid") for _ in range(8)])
     trained(g, store, steps=15)
@@ -148,8 +131,7 @@ def test_the_update_ratio_lands_a_healthy_layer_near_a_thousandth(store):
 
 
 def test_a_block_whose_relu_cuts_everything_off_is_dead(store):
-    # A large negative bias puts every pre-activation under zero, so the layer
-    # outputs nothing at all.
+    # A large negative bias puts every pre-activation under zero.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="relu", bias=-50.0)])
     trained(g, store, steps=6)
@@ -175,8 +157,7 @@ def test_a_gradient_too_big_to_step_on_explodes(store):
 
 
 def test_a_healthy_shallow_stack_raises_nothing_macro(store):
-    # tanh, three blocks, an ordinary rate. If the detectors fire here they are
-    # noise, and noise is worse than nothing because somebody will turn them off.
+    # If the detectors fire here they are noise, and noise gets turned off.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="tanh") for _ in range(3)])
     trained(g, store, steps=20, lr=0.05)
@@ -188,12 +169,10 @@ def test_a_healthy_shallow_stack_raises_nothing_macro(store):
 
 
 def test_a_node_with_no_weights_is_not_diagnosed_at_all(store):
-    # Nothing to measure is not the same as nothing wrong, and it must not read
-    # like a clean bill.
+    # Nothing to measure must not read like a clean bill.
     class Passes(Node):
         def forward(self, x, ctx):
-            # Wrapped again on the way out: what arrives unwrapped has to leave
-            # wrapped, or the next edge refuses a bare tensor.
+            # Wrapped again: the next edge refuses a bare tensor.
             return Opaque(x)
 
     torch.manual_seed(0)
@@ -224,12 +203,7 @@ def test_a_cadence_measures_fewer_steps_and_says_the_same_kind_of_thing(store):
 
 
 def test_what_is_measured_on_a_cadence_survives_the_steps_that_do_not_measure_it(store):
-    # Half of what an audit measures is an SVD and runs every `snapshot` steps —
-    # `eff_rank`, `group_cka`, `update_rank`. `seen` reduces to *the latest of
-    # each*, and the first draft read that as *the latest fact*, so a run that
-    # did not happen to end on a snapshot step dropped all of them: `LEAKAGE`
-    # and `NARROWING` could then only fire by arithmetic luck. Found by writing
-    # an example whose whole point was a leaking pair of branches.
+    # `seen` reduces to the latest of *each*, not the latest fact.
     torch.manual_seed(0)
     g, ids = chain([Block(activation="tanh") for _ in range(2)])
     trained(g, store, steps=12,
@@ -245,8 +219,7 @@ def test_what_is_measured_on_a_cadence_survives_the_steps_that_do_not_measure_it
 
 
 def test_auditing_does_not_change_what_the_network_computes(store):
-    # Hooks read; they do not write. Two runs from the same seed have to end at
-    # the same weights whether or not anybody was looking.
+    # Hooks read and do not write, so the same seed ends at the same weights.
     def weights(auditing):
         torch.manual_seed(0)
         g, _ = chain([Block(activation="tanh") for _ in range(3)])
@@ -281,15 +254,13 @@ def test_a_node_says_what_it_is_made_of():
 
     made = architecture(g, Opaque(torch.randn(4, 16)))
 
-    # Everything and not only what has parameters: a picture of a sigmoid stack
-    # that leaves out the sigmoids is a picture of something else.
+    # Everything, not only what has parameters.
     kinds = [one.kind for one in made["b0"].layers]
     assert "learned" in kinds and "activation" in kinds
 
 
 def test_a_skip_connection_is_an_edge_and_not_an_order():
-    # The thing a list of children cannot show, and the reason the inside is
-    # traced rather than listed.
+    # What a list of children cannot show, hence tracing rather than listing.
     pytest.importorskip("plotly")
     from somatize.torch._inside import traced
 
@@ -328,8 +299,7 @@ def test_a_bottleneck_is_visible_in_the_shapes():
 
 
 def test_a_module_fx_cannot_trace_is_still_drawn_and_says_how():
-    # A residual that is missing looks exactly like a residual that is not
-    # there, so which path answered has to be on the figure.
+    # A missing residual looks like an absent one, so say which path answered.
     pytest.importorskip("plotly")
     from somatize.torch._inside import traced
 
@@ -352,8 +322,7 @@ def test_a_module_fx_cannot_trace_is_still_drawn_and_says_how():
 
 
 def test_what_is_drawn_is_a_superset_of_what_is_measured(store):
-    # Every layer that can carry a flag has a box. The other way round is fine —
-    # a `Sigmoid` has no gradient of its own to report.
+    # Every layer that can carry a flag has a box; the other way round is fine.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -385,8 +354,7 @@ def test_the_overlay_marks_the_layer_inside_the_node(store):
 
 
 def test_a_composite_everybody_recognises_is_one_box():
-    # A `TransformerEncoderLayer` read as its fourteen leaves is fourteen things
-    # and a diagram nobody looks at twice.
+    # A `TransformerEncoderLayer` as its fourteen leaves is unreadable.
     pytest.importorskip("plotly")
     from somatize.torch._inside import _worth_drawing
 
@@ -399,11 +367,7 @@ def test_a_composite_everybody_recognises_is_one_box():
 
 
 def test_torch_never_calls_the_module_inside_an_attention_block():
-    # The measurement the `FLOOR` rests on, rather than the belief. An
-    # attention block's only child is `out_proj`, and it is never called: the
-    # weights go to `F.multi_head_attention_forward` and the module is only
-    # where they are kept. Whoever raises this by making torch call it can
-    # delete the floor.
+    # `out_proj` is never called: the weights go to a functional call.
     att = torch.nn.MultiheadAttention(16, 4, batch_first=True)
     fired = []
     hook = att.out_proj.register_forward_hook(lambda *_: fired.append(True))
@@ -418,11 +382,7 @@ def test_torch_never_calls_the_module_inside_an_attention_block():
 
 
 def test_opening_an_encoder_block_shows_its_attention_at_every_depth():
-    # Opening a composite has to **refine** it. Asked past the attention it
-    # deleted it instead — `out_proj` is what a module walk finds under one and
-    # nothing runs it, so `depth=2` drew the block's norms and its feed-forward
-    # and no attention at all, which is a transformer figure with no transformer
-    # in it.
+    # Opening a composite refines it: `depth=2` once deleted the attention.
     pytest.importorskip("plotly")
 
     class Stack(Node):
@@ -445,13 +405,12 @@ def test_opening_an_encoder_block_shows_its_attention_at_every_depth():
             one for one in architecture(g, x, depth=depth)["text"].layers
             if one.kind == "attention"
         ]
-        # And it says how many lanes it runs at once, which is what puts the
-        # plates behind it rather than four boxes nobody wired.
+        # How many lanes at once, which is what draws plates and not four boxes.
         assert attention.parallel == 2, depth
 
 
 def test_blocks_that_are_the_same_block_collapse_to_one_and_a_count():
-    # Twelve identical layers drawn twelve times is a figure nobody reads.
+    # Twelve identical layers drawn twelve times is unreadable.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -481,9 +440,7 @@ def test_blocks_that_are_the_same_block_collapse_to_one_and_a_count():
 
 
 def test_what_comes_after_a_stack_is_not_adopted_by_its_last_block():
-    # Found by looking at a picture: the `Linear` after four encoder layers was
-    # being pulled into the fourth, so four identical blocks came out as three
-    # and an odd one.
+    # Found in a picture: the trailing `Linear` was pulled into the fourth block.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -509,10 +466,7 @@ def test_what_comes_after_a_stack_is_not_adopted_by_its_last_block():
 
 
 def test_a_tensor_nobody_holds_cannot_invent_an_edge():
-    # CPython reuses an id the moment the object behind it is freed, and an
-    # intermediate nobody holds is freed at once. A later tensor landing on a
-    # dead one's id draws an edge that never existed — worse than a missing one,
-    # because a missing edge looks like a missing edge.
+    # CPython reuses a freed id, so a later tensor would invent an edge.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -538,8 +492,7 @@ def test_a_tensor_nobody_holds_cannot_invent_an_edge():
 
 
 def test_a_shape_says_what_each_of_its_numbers_is():
-    # Three numbers and no way to tell which is the batch, which is time and
-    # which is the width is what makes a shape useless at a glance.
+    # Three bare numbers make a shape useless at a glance.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -563,9 +516,7 @@ def test_a_shape_says_what_each_of_its_numbers_is():
 
 
 def test_something_that_did_not_change_the_shape_keeps_the_names():
-    # A `BatchNorm1d` in a convolutional trunk produces `(batch, channels,
-    # length)` because that is what it was handed; naming it by its own kind
-    # gets the right words for the wrong tensor.
+    # A layer keeps the names of what it was handed, not those of its own kind.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -589,14 +540,12 @@ def test_something_that_did_not_change_the_shape_keeps_the_names():
     said = {one.label.split()[0]: one.dims for one in made["audio"].layers}
 
     assert said["BatchNorm1d"] == ("batch", "ch", "len")
-    # And a pooling layer keeps them too: it changes what the numbers are, not
-    # what they mean.
+    # A pooling layer changes what the numbers are, not what they mean.
     assert said["AdaptiveAvgPool1d"] == ("batch", "ch", "len")
 
 
 def test_a_recurrent_cell_says_its_output_and_not_its_hidden_state():
-    # `(output, h_n)` reversed shows the hidden state where the output belongs,
-    # which is a wrong number written confidently on a figure.
+    # `(output, h_n)` reversed writes the hidden state where the output belongs.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -619,9 +568,7 @@ def test_a_recurrent_cell_says_its_output_and_not_its_hidden_state():
 
 
 def test_depth_counts_composites_opened_and_not_names():
-    # A `TransformerEncoderLayer` sits three names deep inside a
-    # `TransformerEncoder`, and asking for one level of detail should not have
-    # to know that.
+    # A `TransformerEncoderLayer` sits three names deep; `depth=1` need not know.
     pytest.importorskip("plotly")
     from somatize.torch import architecture
 
@@ -649,9 +596,7 @@ def test_depth_counts_composites_opened_and_not_names():
 
 
 def test_a_probe_is_one_forward_that_was_recorded_and_never_trained(store):
-    # Not a metaphor for the record's benefit: literally `run/<id>/0`, which is
-    # why `diagnose`, `seen`, `profile` and `overlaid` read a probe without
-    # knowing one exists. Nothing was added to the record's shape.
+    # Literally `run/<id>/0`, which is why every reader takes a probe unchanged.
     torch.manual_seed(0)
     g, _ = chain([Block(gain=4.0) for _ in range(10)])
 
@@ -682,9 +627,7 @@ def test_a_signal_growing_where_nothing_normalises_it_is_found_before_a_step(sto
 
 
 def test_and_the_same_stack_normalised_says_nothing_about_it(store):
-    # The conjunction, and both halves are load-bearing. Structure alone —
-    # "there is no norm layer in this stretch" — would have flagged the stack
-    # above and every healthy one beside it.
+    # Structure alone would flag every healthy stack with no norm layer.
     torch.manual_seed(0)
     g, _ = chain([Block(gain=4.0, norm=True) for _ in range(10)])
 
@@ -695,11 +638,7 @@ def test_and_the_same_stack_normalised_says_nothing_about_it(store):
 
 
 def test_a_signal_that_shrank_says_nothing_because_that_is_what_was_measured(store):
-    # A plain stack whose output arrives a fraction of the size it went in
-    # trains as well as a healthy one: Adam is scale-invariant per parameter.
-    # The flag has one side and the measurement is `health/tests/normalisation.py`.
-    # The bias has to go, or it is the floor: `Wx * 0.2 + b` stops shrinking as
-    # soon as `b` is the bigger half, and what would be measured is the bias.
+    # One-sided: Adam is scale-invariant per parameter. No bias, or `b` floors it.
     torch.manual_seed(0)
     g, _ = chain([Block(gain=0.2, bias=0.0) for _ in range(10)])
 
@@ -711,12 +650,7 @@ def test_a_signal_that_shrank_says_nothing_because_that_is_what_was_measured(sto
 
 
 def test_everything_a_probe_measures_has_a_box(store):
-    # The same invariant the audit keeps — *every layer that can carry a flag
-    # has a box* — and the probe gets it by construction, because it takes its
-    # scope from what the figure will draw rather than walking the modules
-    # itself. Those are not the same walk: at `depth=1` a module walk opens a
-    # composite the figure keeps whole, and a finding on a layer with no box
-    # lands nowhere.
+    # Scope from what the figure draws: a finding on a boxless layer lands nowhere.
     pytest.importorskip("plotly")
 
     class Held(Node):
@@ -748,9 +682,7 @@ def test_everything_a_probe_measures_has_a_box(store):
 
 
 def test_the_backward_signal_falls_away_with_depth_before_an_optimizer_exists():
-    # The vanishing picture with no loss, no target and no step: `jacobian_gain`
-    # is the factor a gradient at the output arrives by, so it is a ratio and it
-    # means the same thing at every depth.
+    # No loss, target or step: a ratio means the same thing at every depth.
     torch.manual_seed(0)
     g, _ = chain([Block(activation="sigmoid") for _ in range(10)])
 
@@ -760,10 +692,7 @@ def test_the_backward_signal_falls_away_with_depth_before_an_optimizer_exists():
 
 
 def test_every_flag_a_probe_raises_says_what_to_do_about_it(store):
-    # The same guard the run has, and it is here because a name goes back to its
-    # variant through a **list** rather than a `match`: the compiler does not
-    # keep that one, so a flag only a probe can raise is a flag `about` can be
-    # missing without anything failing to compile. It was, once.
+    # A list and not a `match`, so a missing flag still compiles. It did.
     torch.manual_seed(0)
     g, _ = chain([Block(gain=4.0) for _ in range(10)])
     probe(g, torch.randn(32, 16), watching=Recorder(store, run="before"))
@@ -787,10 +716,7 @@ def test_a_node_holding_no_modules_is_not_probed():
 
 
 def test_a_normalisation_resets_what_the_gain_is_measured_from(store):
-    # The half of the conjunction that lives in the measurement. Fed data whose
-    # scale is nowhere near one, a stack measured from the **input** reads a
-    # thousandfold drift and cries about a normalisation that is right there.
-    # Measuring from the last norm reads one, which is what is true.
+    # From the last norm, not the input, or unscaled data reads as drift.
     torch.manual_seed(0)
     g, _ = chain([Block(norm=True) for _ in range(6)])
 
@@ -801,12 +727,7 @@ def test_a_normalisation_resets_what_the_gain_is_measured_from(store):
 
 
 def test_a_node_whose_modules_never_ran_is_said_out_loud():
-    # A node quietly absent from a diagnosis reads exactly like a healthy one,
-    # which is the mistake `Seen` spends its whole docstring avoiding. The case
-    # that matters is a slice on another machine: the hooks are registered here
-    # and its modules run over there, so it contributes nothing. It is
-    # `architecture` that says so, because the probe now takes its scope from
-    # there — one warning for one fact, and it arrives either way.
+    # A node absent from a diagnosis reads like a healthy one.
     class Holds(Node):
         def __init__(self):
             self.unused = torch.nn.Linear(16, 16)
@@ -823,8 +744,7 @@ def test_a_node_whose_modules_never_ran_is_said_out_loud():
 
 
 def test_a_repeated_block_of_several_layers_puts_its_count_on_the_block():
-    # Four encoder layers opened up are eight boxes each saying `×4`: the count
-    # said eight times and the block itself said none.
+    # Eight boxes each saying `×4` is the count said eight times, the block none.
     pytest.importorskip("plotly")
 
     class Stack(Node):
@@ -874,10 +794,7 @@ def test_and_a_block_that_is_one_layer_keeps_its_count_inline():
 
 
 def test_how_many_lanes_a_layer_runs_is_read_and_never_inferred():
-    # Torch packs the heads of a `MultiheadAttention` into one `in_proj_weight`
-    # and a reshape, so there is no second module to find. What is drawn is the
-    # count on the one box that exists, and four boxes wired together would be a
-    # graph nobody built.
+    # Torch packs the heads into one projection: four boxes would be invented.
     pytest.importorskip("plotly")
 
     class Attends(Node):

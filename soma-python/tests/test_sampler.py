@@ -20,8 +20,7 @@ def space():
 
 
 def test_it_is_built_up_and_every_call_gives_back_a_new_one():
-    # So the same base can be handed to two studies without one of them growing
-    # a knob the other did not ask for.
+    # So one base serves two studies without either growing the other's knob.
     base = Space().real("lr", 0.0, 1.0)
     wider = base.int("batch", 16, 128)
 
@@ -82,8 +81,7 @@ def test_only_the_grid_knows_how_many_there_are():
 
 
 def test_the_same_seed_and_index_give_the_same_point_however_it_is_asked_for():
-    # The property that lets a machine which claimed trial 7 out of a shared
-    # folder derive it without replaying the first six.
+    # What lets a machine that claimed trial 7 derive it without replaying six.
     how, s = Sampler.random(seed=42), space()
 
     assert str(how.ask(s, 7)) == str(how.ask(s, 7))
@@ -102,8 +100,7 @@ def test_what_is_drawn_stays_inside_every_knob():
 
 
 def test_a_logarithmic_knob_spreads_over_the_decades_and_not_over_the_line():
-    # Drawn linearly, four fifths of 1e-5..1e-1 sits above 0.02 and a search
-    # never sees a small learning rate at all.
+    # Drawn linearly, four fifths of 1e-5..1e-1 sits above 0.02.
     how, s = Sampler.random(seed=3), space()
     below = sum(how.ask(s, trial)["lr"] < 1e-3 for trial in range(400))
 

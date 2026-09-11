@@ -1,19 +1,11 @@
-//! What a node was built with, written down.
+//! What a node was built with, written down: the other half of a key.
 //!
-//! The other half of a key: `Embed(512)` and `Embed(64)` are one class and two
-//! answers, so without this they share a name and the second is handed the
-//! first one's value, with no error and no warning.
-//!
-//! Deliberately **not** `Debug`. A key is computed on a client and again on a
-//! worker, so a text that differs between processes is a cache that never hits.
-//! A `HashMap`'s `Debug` is its iteration order and that is seeded per process:
-//! measured, eight runs gave eight texts. Every impl here is stable across
-//! processes, and a type with no impl does not compile — which is stricter than
-//! failing at run time, and stricter than Python, which fails when the graph is
-//! declared.
+//! Not `Debug`. A key is computed on a client and again on a worker, and a
+//! `HashMap`'s `Debug` is its iteration order — measured, eight runs gave eight
+//! texts. Every impl here is stable across processes, and a type with no impl
+//! does not compile.
 
-/// Something that can go into a declaration: faithfully, and **identically in
-/// another process**.
+/// Something that can go into a declaration, identically in another process.
 pub trait Declare {
     /// This value as text.
     fn declared(&self) -> String;
@@ -61,8 +53,7 @@ impl<T: Declare> Declare for [T] {
     }
 }
 
-/// Sorted, like every unordered container here: what a set *is* does not depend
-/// on the order it iterates, and that order changes between processes.
+/// Sorted, like every unordered container here: the order changes per process.
 impl<T: Declare> Declare for std::collections::HashSet<T> {
     fn declared(&self) -> String {
         sorted(self.iter().map(Declare::declared))
@@ -102,8 +93,7 @@ fn listed(written: impl Iterator<Item = String>, open: &str, close: &str) -> Str
     format!("{open}{}{close}", all.join(", "))
 }
 
-/// One field of a declaration, named. What [`somatize!`](crate::somatize) writes
-/// for each field it is given.
+/// One field of a declaration, named.
 pub fn wrote(name: &str, value: &impl Declare) -> String {
     format!("{name}={}", value.declared())
 }

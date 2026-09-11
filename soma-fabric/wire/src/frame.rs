@@ -1,19 +1,13 @@
-//! Chunks with a length in front, so a pipe is not a stream.
-//!
-//! A `pipe` has no messages: it has bytes, and one read can come back with half
-//! of what was written. Four length bytes in front turn that into "read all of
-//! this, or tell me it is over".
+//! Chunks with a length in front, so a pipe is not a stream: one read can come
+//! back with half of what was written.
 
 use std::io::{self, Read, Write};
 
-/// The largest chunk accepted. Not a limit of the format — the length is a
-/// `u32` — but a safety net: four ASCII characters written to the worker's
-/// `stdout` are read as a length of 500 MB to 2 GB, and without the cap a stray
-/// `print()` becomes a hung process with no message.
+/// The largest chunk accepted. A safety net: four ASCII characters from a stray
+/// `print()` read as a length of 2 GB, and hang the process with no message.
 const MAX: usize = 256 * 1024 * 1024;
 
-/// Sends a chunk and pushes it to the other side. The `flush` is not optional:
-/// without it both sides wait, and no error.
+/// Sends a chunk. The `flush` is not optional: without it both sides wait.
 pub fn send(to: &mut impl Write, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX {
         return Err(io::Error::new(
@@ -31,8 +25,7 @@ pub fn send(to: &mut impl Write, payload: &[u8]) -> io::Result<()> {
     to.flush()
 }
 
-/// Reads a whole chunk. `None` if the other side closed **between** chunks,
-/// which is finishing; closing halfway through one is the process having died.
+/// Reads a whole chunk. `None` if the other side closed between chunks.
 pub fn recv(from: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     match from.read_exact(&mut header) {

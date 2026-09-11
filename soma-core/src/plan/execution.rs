@@ -1,17 +1,9 @@
 //! The engine: walking a [`Plan`] and executing what it says.
 //!
-//! Walking is domain logic, so it lives here and not in the bindings; Python
-//! only supplies the implementations. The engine never looks at the graph —
-//! every plan step carries where its input comes from.
-//!
-//! When one thing reaches a node it receives that thing; when several do, a
-//! [`Value::Map`] keyed by whoever produced each. Aggregating them is the
-//! receiving node's job.
-//!
-//! Keys travel in a table **beside** `produced`, never inside a [`Value`], so
-//! the [`Node`](crate::Node) contract does not change. Nothing is named without
-//! both [`Executor::remembering`] (declared, travels) and [`Executor::keeping`]
-//! (injected, does not).
+//! One thing reaching a node arrives as itself; several arrive as a
+//! [`Value::Map`] keyed by who produced each, and aggregating is the node's job.
+//! Keys travel in a table beside `produced` and never inside a [`Value`], so the
+//! [`Node`](crate::Node) contract does not change.
 
 use crate::{
     Cargo, Checked, Ctx, Device, Fact, Graph, Host, Keeper, Kept, Key, Keys, NodeEntry, NodeError,
@@ -21,47 +13,34 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::Instant;
 
-/// What the engine writes beside a value it keeps. Public because a store
-/// outlives the process that wrote to it and readers need these strings.
+/// What the engine writes beside a kept value. Public: a store outlives a process.
 pub const NODE: &str = "node";
 
-/// Which version of the code produced it, written beside the value rather than
-/// mixed into the name.
+/// Which version of the code produced it, beside the value and not in the name.
 pub const FINGERPRINT: &str = "fingerprint";
 
-/// What the graph was fed, by the name its content has. Only a
-/// [`Keeper`](crate::Keeper) can hash a [`Value`], and a key does not run
-/// backwards, so it is written now or never. Set on [`run`](Executor::run) and
-/// never on [`resume`](Executor::resume): a slice is not handed the graph's
-/// input.
+/// What the graph was fed, by content. Written on [`run`](Executor::run) only,
+/// since a key does not run backwards and a slice never sees the input.
 pub const INPUT: &str = "input";
 
-/// The words the engine writes itself, so a layer that refuses a stamp can ask
-/// which ones are taken.
+/// The words the engine writes itself, so a stamp can be refused for clashing.
 pub const OURS: [&str; 3] = [NODE, FINGERPRINT, INPUT];
 
-/// Executes plans. A type and not a bare function because executing needs
-/// context: the graph, and the transports.
+/// Executes plans. A type because executing needs the graph and the transports.
 pub struct Executor<'a> {
-    /// What exists, where each one runs and what is remembered of it. All of it
-    /// declared: it belongs to whoever wrote the graph, and it travels.
+    /// What exists, where it runs and what is remembered — declared, so it travels.
     graph: &'a Graph<Checked>,
-    /// Who hashes and where what is named ends up. **Injected**, like the
-    /// transports: it belongs to whoever runs, and it does not travel.
+    /// Who hashes and where names end up. Injected, so it does not travel.
     keeper: Option<&'a dyn Keeper>,
-    /// Which host it knows how to reach, and by what route. A list because
-    /// there are two or three of them.
+    /// Which host it reaches, and how. A list because there are two or three.
     transports: Vec<(Host, &'a dyn Transport)>,
     /// Who is told what happened. Injected, so it does not travel.
     watcher: Option<&'a dyn Watcher>,
-    /// Where this walk's timeline starts, so a fact can say **when** and not
-    /// only how long. One number for the whole walk, hence a field.
+    /// Where this walk's timeline starts, so a fact can say when and not only how long.
     since: Option<Instant>,
-    /// What else to write beside everything this run keeps. **Injected**, like
-    /// the keeper, and opaque: see [`stamping`](Self::stamping).
+    /// What else to write beside what this run keeps. See [`stamping`](Self::stamping).
     stamp: Vec<(String, String)>,
-    /// The name of what the graph was fed, worked out once per
-    /// [`run`](Self::run) rather than at every kept node.
+    /// The name of the input, worked out once per [`run`](Self::run).
     input: Option<Key>,
 }
 
@@ -79,53 +58,43 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// The same executor, with somewhere to keep what it names. Injected.
-    /// Without it no key is even computed.
+    /// The same, with somewhere to keep what it names. Without it, no key at all.
     pub fn keeping(mut self, keeper: &'a dyn Keeper) -> Self {
         self.keeper = Some(keeper);
         self
     }
 
-    /// The same executor, knowing how to reach a host. Called once per host; a
-    /// name nobody resolves is [`RunError::NoTransport`], not a slice executed
-    /// here just in case.
+    /// The same, reaching a host. An unresolved name is [`RunError::NoTransport`].
     pub fn reaching(mut self, host: impl Into<Host>, transport: &'a dyn Transport) -> Self {
         self.transports.push((host.into(), transport));
         self
     }
 
-    /// The same executor, telling this one what it sees. Injected, so a slice
-    /// sent away is watched over there and comes back attributed.
+    /// The same, telling this one what it sees, there and back attributed.
     pub fn watching(mut self, watcher: &'a dyn Watcher) -> Self {
         self.watcher = Some(watcher);
         self
     }
 
-    /// The same executor, writing this beside everything it keeps.
-    ///
-    /// Opaque text the core passes through untouched: an environment, a commit,
-    /// a run are facts about the world outside a graph. Injected, so a slice
-    /// sent away is stamped by the engine over there.
+    /// The same, writing this beside everything it keeps: opaque text about the
+    /// world outside the graph, which travels with a slice.
     pub fn stamping(mut self, stamp: impl IntoIterator<Item = (String, String)>) -> Self {
         self.stamp = stamp.into_iter().collect();
         self
     }
 
-    /// Hands over one fact, if anybody is listening. The closure is why a run
-    /// nobody watches pays a branch and not an allocation.
+    /// One fact, if anybody listens. A closure, so an unwatched run costs a branch.
     fn saw(&self, fact: impl FnOnce() -> Fact) {
         if let Some(watcher) = self.watcher {
             watcher.saw(&fact());
         }
     }
 
-    /// Executes the plan and returns what it produced; the first failure stops
-    /// it. The only place a run is said to end — [`resume`](Self::resume) says
-    /// nothing of the sort, because a slice is not a `forward`.
+    /// Executes the plan; the first failure stops it. The only place a run ends,
+    /// since a slice is not a `forward`.
     pub fn run(&self, plan: &Plan, input: Value) -> Result<Value, RunError> {
         let began = Instant::now();
-        // `None` when there is no keeper, or when the input cannot leave this
-        // process — the same absence that leaves everything under it nameless.
+        // `None` with no keeper, or an input that cannot leave: all nameless below.
         let named = self.keeper.and_then(|keeper| keeper.key_of(&input));
         let walking = self.since(began).fed(named);
         let answer = walking.running(plan, input);
@@ -140,8 +109,7 @@ impl<'a> Executor<'a> {
         answer
     }
 
-    /// The same executor with a timeline of its own, for one walk. A copy
-    /// because [`run`](Self::run) takes `&self`: an executor is shared.
+    /// The same with a timeline of its own: a copy, since an executor is shared.
     fn since(&self, began: Instant) -> Self {
         Self {
             graph: self.graph,
@@ -150,8 +118,7 @@ impl<'a> Executor<'a> {
             watcher: self.watcher,
             since: Some(began),
             stamp: self.stamp.clone(),
-            // Not carried over: `run` works it out and sets it, and `resume`
-            // deliberately leaves it empty. A slice's input is not a graph's.
+            // Not carried: `resume` leaves it empty, a slice's input not being a graph's.
             input: None,
         }
     }
@@ -167,16 +134,14 @@ impl<'a> Executor<'a> {
         self.since.map(|began| began.elapsed()).unwrap_or_default()
     }
 
-    /// The walk itself, so that the two terminal facts wrap one thing and not
-    /// every `return` in it.
+    /// The walk itself, so the terminal facts wrap one thing and not every return.
     fn running(&self, plan: &Plan, input: Value) -> Result<Value, RunError> {
         let mut produced: HashMap<NodeId, Value> = HashMap::new();
         // The names first, and then what will not be needed because of them.
         let (mut keys, unneeded) = self.foreseen(plan, &input);
         let last = self.walk(plan, &input, &mut produced, &mut keys, &unneeded)?;
 
-        // A graph's output is that of its leaves: one leaf gives that value,
-        // several a map keyed by each, so a diamond comes back round.
+        // A graph's output is its leaves': one gives a value, several a map.
         let leaves = terminals(plan);
         Ok(match leaves.as_slice() {
             [] | [_] => last,
@@ -194,10 +159,8 @@ impl<'a> Executor<'a> {
         })
     }
 
-    /// Executes a slice that already knows what came before: what a worker does
-    /// on receiving one. `known` and `named` are fed in as if this run had
-    /// produced them; neither comes back, and both are ordered by id because
-    /// this crosses a process boundary.
+    /// Executes a slice that knows what came before, as a worker does. `known` and
+    /// `named` go in as if produced here, come back in neither, and are id-ordered.
     pub fn resume(
         &self,
         plan: &Plan,
@@ -205,16 +168,14 @@ impl<'a> Executor<'a> {
         known: Vec<(NodeId, Value)>,
         named: Vec<(NodeId, Keys)>,
     ) -> Result<Outcome, RunError> {
-        // A slice counts from its own start: an offset into a slice is a fact
-        // about the slice, and two wall clocks would not have composed.
+        // From its own start: two wall clocks would not have composed.
         let walking = self.since(Instant::now());
         let mut produced: HashMap<NodeId, Value> = known.into_iter().collect();
         let mut keys: HashMap<NodeId, Keys> = named.into_iter().collect();
         let brought: Vec<NodeId> = produced.keys().cloned().collect();
         let named: Vec<NodeId> = keys.keys().cloned().collect();
 
-        // A slice is not pruned: only the sender knows which of what it
-        // produces is read, and it already left out what it did not want.
+        // Not pruned: only the sender knows what is read, and it already chose.
         let last = walking.walk(plan, &input, &mut produced, &mut keys, &HashSet::new())?;
 
         produced.retain(|id, _| !brought.contains(id));
@@ -226,8 +187,7 @@ impl<'a> Executor<'a> {
         })
     }
 
-    /// Executes a plan, noting what each node produces, and returns the output
-    /// of its last step.
+    /// Executes a plan, noting what each node produces, returning the last step's.
     fn walk(
         &self,
         plan: &Plan,
@@ -261,9 +221,8 @@ impl<'a> Executor<'a> {
                 // input is not even assembled.
                 let output = match self.recalled(node, key.as_ref()) {
                     Some(kept) => kept,
-                    // Kept when the store was asked, gone when it was read.
-                    // What feeds this was skipped *because* the answer was
-                    // there, so there is nothing left to run.
+                    // Gone between the asking and the reading, and its inputs
+                    // were skipped because of the answer that is now missing.
                     None if from.iter().any(|id| unneeded.contains(id)) => {
                         return Err(RunError::Vanished { node: node.clone() });
                     }
@@ -308,9 +267,8 @@ impl<'a> Executor<'a> {
         self.graph.entry(node).is_some_and(|e| e.mapped)
     }
 
-    /// One step of a node that maps: the items it is missing, and no more. Its
-    /// input is assembled first and there is no way around it — the names of
-    /// these items are made out of the items.
+    /// One step of a mapped node: the items it is missing. Its input is assembled
+    /// first, since these names are made out of the items themselves.
     fn over_items(
         &self,
         node: &NodeId,
@@ -389,11 +347,8 @@ impl<'a> Executor<'a> {
         Ok(output)
     }
 
-    /// One name per item, or `None` when nothing is being remembered.
-    ///
-    /// If what is above already names each item these are built out of those;
-    /// if not, each item is hashed by **its own content** — its position would
-    /// not make the same document in another list the same item.
+    /// One name per item, built from those above or hashed by content — a
+    /// position would not make the same document in another list the same item.
     fn keys_for_items(
         &self,
         node: &NodeId,
@@ -431,8 +386,7 @@ impl<'a> Executor<'a> {
         )
     }
 
-    /// What is kept for each of these, asked in one call: a thousand items
-    /// against a remote store is a thousand round trips unless it is one.
+    /// What is kept for each, in one call: a thousand items is a thousand trips.
     fn recalled_items(&self, node: &NodeId, mine: &[Key]) -> Vec<Option<Value>> {
         let nothing = vec![None; mine.len()];
         let Some(keeper) = self.keeper else {
@@ -453,10 +407,8 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// Launches a wave's branches at once and merges what they produced. Each
-    /// gets a copy of `produced` and returns only its own; being connected
-    /// components they are disjoint, so merging clobbers nothing and there is
-    /// no lock.
+    /// Launches a wave's branches at once. Being components they are disjoint, so
+    /// merging clobbers nothing and there is no lock.
     fn at_once(
         &self,
         branches: &[Plan],
@@ -493,18 +445,17 @@ impl<'a> Executor<'a> {
         });
 
         for outcome in outcomes {
-            // The first to fail **in declaration order**, not in time.
+            // The first to fail in declaration order, not in time.
             let (_, mine, mine_keys) = outcome?;
             produced.extend(mine);
             keys.extend(mine_keys);
         }
 
-        // A wave has no single output: its branches end in several places.
+        // A wave has no single output.
         Ok(Value::Null)
     }
 
-    /// Sends a slice elsewhere and merges whatever comes back, given only what
-    /// it reads and does not produce.
+    /// Sends a slice elsewhere with only what it reads and does not produce.
     fn elsewhere(
         &self,
         host: &Host,
@@ -525,8 +476,7 @@ impl<'a> Executor<'a> {
             .iter()
             .filter_map(|id| produced.get(id).map(|value| (id.clone(), value.clone())))
             .collect();
-        // The keys of the same set: what it reads is what it has to be able to
-        // name, and what it produces it names from those.
+        // The keys of the same set: it names what it produces from what it reads.
         let named: Vec<(NodeId, Keys)> = reads
             .iter()
             .filter_map(|id| keys.get(id).map(|key| (id.clone(), key.clone())))
@@ -536,12 +486,10 @@ impl<'a> Executor<'a> {
             input: graph_input,
             known: &known,
             keys: &named,
-            // Travels whether or not there is a keeper here: what is
-            // remembered is the graph's, and the far side may be the keeper.
+            // Travels with no keeper here: the far side may be the keeper.
             graph: self.graph,
         };
-        // The far side emits exactly what it would emit at home; attributing
-        // it happens here, because here is where the host has a name.
+        // Attributed here, because here is where the host has a name.
         let attributed = self.watcher.map(|to| Attributed {
             host: host.clone(),
             to,
@@ -569,15 +517,12 @@ impl<'a> Executor<'a> {
         Ok(outcome.last)
     }
 
-    /// Run it, and attribute whatever it says to it. Whatever the node takes to
-    /// answer happens inside it: the engine cannot tell a loop that will not end
-    /// from work that is slow, so it neither counts nor bounds.
+    /// Runs it, attributing what it says. The engine neither counts nor bounds it.
     fn advance(&self, node: &NodeId, input: Value) -> Result<Value, RunError> {
         let ctx = Ctx {
             device: self.device(node),
         };
-        // Around the `forward` and nothing else, so the number means the same
-        // whether or not the node is cached, mapped or on another machine.
+        // Around the `forward` only, so the number means the same everywhere.
         let at = self.so_far();
         let began = Instant::now();
         let answer = self.implementation(node)?.forward(&input, &ctx);
@@ -593,8 +538,7 @@ impl<'a> Executor<'a> {
                 Ok(output)
             }
             Err(source) => {
-                // Said before the error is returned: by the time the caller
-                // sees it the run is over, and a watcher wanted the node now.
+                // Before the error returns: by then the run is over.
                 self.saw(|| Fact::Failed {
                     node: node.clone(),
                     why: source.to_string(),
@@ -607,11 +551,8 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// The name this node's output will have, **before** it has one.
-    ///
-    /// `None` whenever anything the recipe is made of is missing. Not a
-    /// failure: it means neither this output nor anything below it can be kept.
-    /// One of the two seams of the cache — the one that sees every edge.
+    /// The name this node's output will have before it has one. `None` if any
+    /// ingredient is missing, which means nothing below it can be kept either.
     fn key_for(
         &self,
         node: &NodeId,
@@ -622,15 +563,8 @@ impl<'a> Executor<'a> {
         let (keeper, entry) = (self.keeper?, self.graph.entry(node)?);
         let identity = entry.identity.as_deref()?;
         let keeper: &dyn Keeper = keeper;
-        // A root reads the graph's input, the one thing hashed by content; from
-        // here down it is hashes of hashes, which is what makes a key foreseen.
-        //
-        // And that one hash is [`run`](Self::run)'s: it names the input for the
-        // record before the walk begins, and a root's name is built on the very
-        // same digest. Hashing it again costs exactly what asking early saves —
-        // a 19 MB batch weighed twice is 245 ms where CU24 measured 121. A
-        // slice has no graph input of its own, so `resume` leaves this empty
-        // and the root there is named the long way.
+        // Reuses `run`'s digest of the input: weighing a 19 MB batch twice is
+        // 245 ms where CU24 measured 121, which is what asking early saves.
         let above: Vec<Key> = match from {
             [] => vec![match &self.input {
                 Some(named) => named.clone(),
@@ -642,8 +576,7 @@ impl<'a> Executor<'a> {
                 .collect::<Option<Vec<_>>>()?,
         };
 
-        // The state of a node that is not frozen is empty, and it does not
-        // matter: nothing unfrozen is kept, nor is anything under it.
+        // Empty for an unfrozen node, which is never kept anyway.
         let mut parts = vec![
             identity,
             entry.declaration.as_deref().unwrap_or(""),
@@ -654,18 +587,8 @@ impl<'a> Executor<'a> {
         Some(keeper.combine(&parts))
     }
 
-    /// The names the whole plan will produce, and the nodes that will not have
-    /// to produce them.
-    ///
-    /// Names first, since a key needs nothing to have run;
-    /// then [`present`](Keeper::present) says which answers are already there;
-    /// then backwards from the leaves, because a node whose answer is kept does
-    /// not need its inputs. Gives up towards **keeping** a node in two places: a
-    /// mapped node, named by its items' content, and a node with no key.
-    ///
-    /// Public because the answer is worth having without the run: two versions
-    /// of a graph name a node differently exactly when its recipe changed.
-    /// Names nothing without a keeper and a memory.
+    /// The names the plan will produce, and what will not have to produce them:
+    /// name all, ask [`present`](Keeper::present), then walk back from the leaves.
     pub fn foreseen(
         &self,
         plan: &Plan,
@@ -698,8 +621,7 @@ impl<'a> Executor<'a> {
         let keys: Vec<&Key> = asked.iter().map(|(_, key)| key).collect();
         let there = match keeper.present(&keys) {
             Ok(there) => there,
-            // A keeper that cannot answer is not the end of the run: nothing
-            // is skipped and everything is computed.
+            // A keeper that cannot answer just means nothing is skipped.
             Err(why) => {
                 eprintln!("what is already kept could not be looked up: {why}");
                 return (named, HashSet::new());
@@ -731,9 +653,7 @@ impl<'a> Executor<'a> {
         (named, unneeded)
     }
 
-    /// What is kept under this node's name, if it is kept at all. A keeper that
-    /// cannot answer recomputes and says so — an optimization that can kill a
-    /// run at hour three is not one.
+    /// What is kept under this node's name. A keeper that cannot answer recomputes.
     fn recalled(&self, node: &NodeId, key: Option<&Key>) -> Option<Value> {
         let keeper = self.keeper?;
         let key = key?;
@@ -748,8 +668,7 @@ impl<'a> Executor<'a> {
             }
         };
 
-        // The fingerprint is deliberately not in the key, so this is where the
-        // two are put side by side. It is said, and what was kept is used.
+        // The fingerprint is not in the key, so they are compared here.
         if let (Some(declared), Some(written)) = (self.fingerprint_of(node), fingerprint(&kept))
             && declared != written
         {
@@ -765,8 +684,7 @@ impl<'a> Executor<'a> {
         Some(kept.value)
     }
 
-    /// Keeps what this node produced, if it was said to be worth keeping. A
-    /// node with no `.cached()` still got a key and still passed it on.
+    /// Keeps what this node produced, if it was said to be worth keeping.
     fn keep(&self, node: &NodeId, key: Option<&Key>, output: &Value) {
         let (Some(keeper), Some(key)) = (self.keeper, key) else {
             return;
@@ -781,10 +699,7 @@ impl<'a> Executor<'a> {
         if let Some(fed) = &self.input {
             meta.push((INPUT, fed.as_str()));
         }
-        // What the engine knows is not shadowed by a caller who picked one of
-        // its words. Dropped and not put last: the obvious way to read a list
-        // of pairs takes the last. Silent here because the layer a person types
-        // in already refused it out loud.
+        // Dropped and not appended: reading a list of pairs takes the last.
         meta.extend(
             self.stamp
                 .iter()
@@ -828,9 +743,8 @@ impl<'a> Executor<'a> {
     }
 }
 
-/// A watcher that says where what it is told happened, and passes it on. One
-/// wrapper per dispatch, so a slice that carried on to a third machine comes out
-/// of [`Fact::flattened`] with its route in order.
+/// Says where what it is told happened: one wrapper per dispatch, so a third
+/// machine still comes out of [`Fact::flattened`] with its route in order.
 struct Attributed<'a> {
     host: Host,
     to: &'a dyn Watcher,
@@ -845,8 +759,8 @@ impl Watcher for Attributed<'_> {
     }
 }
 
-/// Why the execution could not be finished. The structural things were ruled
-/// out in [`compile`](crate::compile); these are the implementations' failures.
+/// Why the execution stopped: the implementations' failures, the structural ones
+/// having been ruled out in [`compile`](crate::compile).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
     /// The plan names a node nobody said what implements.
@@ -867,16 +781,14 @@ pub enum RunError {
         /// What the transport said.
         source: TransportError,
     },
-    /// A node that maps was handed something that is not a list of items, or
-    /// answered with something that is not one.
+    /// A mapped node was handed something that is not a list, or answered one.
     NotItems {
         /// Which node.
         node: NodeId,
         /// And what arrived instead.
         given: String,
     },
-    /// A node that maps answered with a different number of items than it was
-    /// asked for, so nobody knows which answer goes with which item.
+    /// A mapped node answered a different number of items than it was handed.
     Uncounted {
         /// Which node.
         node: NodeId,
@@ -885,14 +797,12 @@ pub enum RunError {
         /// And how many came back.
         answered: usize,
     },
-    /// What was kept when the store was asked and gone when it was read, after
-    /// what feeds this node had already been skipped because of the answer.
+    /// Kept when the store was asked and gone when read, with its inputs skipped.
     Vanished {
         /// The one with nothing left to run.
         node: NodeId,
     },
-    /// A step reads what another produced, and what it produced never came back
-    /// from wherever it ran.
+    /// A step reads what another produced, and it never came back from where it ran.
     Lost {
         /// The one that cannot be assembled.
         node: NodeId,
@@ -947,16 +857,14 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
-/// What a node receives: nothing → the graph's input, one thing → that thing,
-/// several → a map keyed by whoever produced each, in edge declaration order.
+/// What a node receives: the input, that one thing, or a map in edge order.
 fn gather(
     node: &NodeId,
     from: &[NodeId],
     graph_input: &Value,
     produced: &HashMap<NodeId, Value>,
 ) -> Result<Value, RunError> {
-    // Topological order already ran the predecessors, so what is missing stayed
-    // in the process that made it, unable to leave one.
+    // The predecessors already ran, so what is missing could not leave its process.
     let recall = |id: &NodeId| {
         produced.get(id).cloned().ok_or_else(|| RunError::Lost {
             node: node.clone(),
@@ -974,9 +882,7 @@ fn gather(
     }
 }
 
-/// One name for what a node produced, whether it has one or a thousand.
-/// [`Keeper::combine`] decides how; what matters is that it is deterministic and
-/// depends on all of them.
+/// One name for what a node produced, be it one or a thousand.
 fn whole(keeper: &dyn Keeper, keys: &Keys) -> Key {
     match keys {
         Keys::One(key) => key.clone(),
@@ -984,8 +890,7 @@ fn whole(keeper: &dyn Keeper, keys: &Keys) -> Key {
     }
 }
 
-/// A table in the order a wire wants it: by id, so two runs of the same thing
-/// answer with the same bytes.
+/// A table by id, so two runs of the same thing answer with the same bytes.
 fn sorted<T>(table: HashMap<NodeId, T>) -> Vec<(NodeId, T)> {
     let mut out: Vec<(NodeId, T)> = table.into_iter().collect();
     out.sort_by(|(a, _), (b, _)| a.cmp(b));

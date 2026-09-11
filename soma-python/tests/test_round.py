@@ -1,12 +1,8 @@
 """A round that N processes finish together, with nobody in charge.
 
-There is no server here, no port and no protocol: a folder they all mounted, and
-`claim`. Everybody writes what they learnt, whoever finds the round complete
-claims the averaging, and exactly one of them can win that — which is the whole
-reason `claim` exists.
-
-The tests that matter start **real processes**, because two clients in one
-interpreter never race the way two Slurm tasks do.
+A folder they all mounted and `claim`: whoever finds the round complete claims
+the averaging. The tests that matter start **real processes**, because two
+clients in one interpreter never race the way two Slurm tasks do.
 """
 
 import subprocess
@@ -44,9 +40,7 @@ def test_what_it_gives_back_is_published_for_everybody_else_to_find(store):
 
 
 def test_a_client_that_arrives_after_the_average_finds_it_and_does_not_wait(store):
-    # The straggler: it puts its round in, sees the average already there and
-    # leaves with it. Its own contribution is lost for that round, which is what
-    # being late means.
+    # The straggler leaves with the average and loses its own contribution.
     store.keep("r/round/0/average", weights(99))
 
     average = gather(store, weights(1), run="r", round=0, clients=8, mine=3, within=0.0)
@@ -83,8 +77,7 @@ def test_it_gives_up_after_the_deadline_and_says_who_is_missing(store):
 
 
 def test_and_everybody_in_with_no_average_is_a_different_thing_to_say(store):
-    # Rarer and worse: the round is complete, so whoever claimed the averaging
-    # died holding it. Nobody else will try, because a claim is a claim.
+    # Whoever claimed the averaging died holding it, and a claim is a claim.
     for which in range(3):
         store.keep(f"r/round/0/client/{which}", weights(which))
     store.claim("r/round/0/averaging", store.put(b"the one that died"))
@@ -118,8 +111,7 @@ def test_and_with_nobody_saying_theirs_they_weigh_the_same(store):
 
 
 def test_one_client_saying_its_size_and_another_not_is_not_half_a_weighting(store):
-    # All or none: weighing three of four and guessing the fourth would be worse
-    # than not weighing at all, and quieter.
+    # All or none: weighing three of four and guessing is worse and quieter.
     store.keep("r/round/0/client/1", weights(0))
 
     average = gather(
@@ -177,13 +169,7 @@ def run_them(where, clients, rounds, within=60.0):
 
 
 def test_four_processes_leave_every_round_with_the_same_number(tmp_path):
-    # The use case. Four clients that never speak to each other: each starts at
-    # its own number, and every round they all leave with the mean of the four.
-    # Two rounds, so that the second one starting from the first's average is
-    # part of what is checked.
-    #
-    # Round 0: mean(0,1,2,3) = 1.5, and everybody goes on from 2.5.
-    # Round 1: mean(2.5, 2.5, 2.5, 2.5) = 2.5, and everybody ends at 3.5.
+    # Round 0: mean(0,1,2,3)=1.5, on from 2.5. Round 1: mean of four, ends at 3.5.
     where = str(tmp_path / "shared")
     Store(where)
 
@@ -193,8 +179,7 @@ def test_four_processes_leave_every_round_with_the_same_number(tmp_path):
 
 
 def test_and_exactly_one_of_them_did_the_averaging_each_round(tmp_path):
-    # What `claim` is for, seen from above: over two rounds there are two
-    # averagings, and the four clients did two between them. Nobody arranged it.
+    # Two rounds, two averagings, four clients, and nobody arranged it.
     where = str(tmp_path / "shared")
     store = Store(where)
 
@@ -206,8 +191,7 @@ def test_and_exactly_one_of_them_did_the_averaging_each_round(tmp_path):
 
 
 def test_and_a_client_that_never_starts_stops_the_others_by_name(tmp_path):
-    # Three of the four turn up. The others say which one did not, rather than
-    # waiting for a weekend.
+    # The others say which one did not turn up, rather than waiting a weekend.
     where = str(tmp_path / "shared")
     Store(where)
 

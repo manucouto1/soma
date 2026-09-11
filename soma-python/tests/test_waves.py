@@ -1,10 +1,7 @@
 """Branches launched at the same time.
 
-`|` opens branches in the DSL, and since CU9 that is not just topology: a wave's
-branches **run at the same time**, each one whole on its own thread. What is
-checked here is the three things that can go wrong crossing the boundary: that
-the plan has the shape it says, that the threads really exist, and that the GIL
-does not spoil it.
+A wave's branches run at once, each whole on its own thread. Three things can go
+wrong crossing the boundary: the plan's shape, the threads existing, and the GIL.
 """
 
 import subprocess
@@ -35,13 +32,8 @@ class Noter(Node):
 
 
 class Rendezvous(Node):
-    """Does not finish until the other branch has arrived.
-
-    If the branches were executed one after the other, the first would wait for
-    a second that has not started yet and the barrier would blow up when the
-    deadline ran out. `Barrier.wait()` releases the GIL while it waits, which is
-    what makes this able to work with Python nodes.
-    """
+    """Does not finish until the other branch arrives, which one after the other
+    would never do. `Barrier.wait()` releases the GIL, hence Python nodes."""
 
     def __init__(self, barrier, fails=None):
         self.barrier = barrier
@@ -55,13 +47,8 @@ class Rendezvous(Node):
 
 
 def in_another_process(source):
-    """Runs a program that uses waves, with a deadline, in a separate interpreter.
-
-    It has to be another **process** and not another thread: if the engine did
-    not release the GIL, the wave's threads would be waiting for it and with them
-    the whole interpreter — even a `join(timeout=…)` on the main thread needs the
-    GIL to return. A hang like that cannot be caught by anything inside.
-    """
+    """A program using waves, with a deadline, in a separate interpreter: a hang
+    from the GIL not being released cannot be caught by anything inside."""
     try:
         return subprocess.run(
             [sys.executable, "-c", textwrap.dedent(source)],
@@ -106,8 +93,7 @@ def test_a_long_branch_is_a_single_branch_of_the_wave():
 
 
 def test_the_dsl_with_branches_gives_the_same_plan_as_node_and_edge():
-    # Decision 6 of CU5, now with waves in the way: the plan comes out of the
-    # graph, not the expression, so both doors give the same thing.
+    # The plan comes out of the graph and not the expression, waves included.
     dsl = Graph.somatize(
         Add(1).named("s") >> (Add(10).named("l") | Add(100).named("r")) >> Mean().named("j")
     )
@@ -143,8 +129,7 @@ def test_three_branches_too():
 
 
 def test_a_whole_branch_runs_on_the_same_thread():
-    # What decomposing by branch buys: the day a node has a device, torch pins it
-    # per thread and the branch does not hop from one to another.
+    # torch pins a device per thread, so a branch must not hop between them.
     journal, lock = [], threading.Lock()
 
     def witness(name):
@@ -165,8 +150,7 @@ def test_a_whole_branch_runs_on_the_same_thread():
 
 
 def test_the_real_execution_order_respects_the_edges():
-    # The plan states an order; this looks at the one that actually happened,
-    # with threads.
+    # The plan states an order; this is the one that happened, with threads.
     journal, lock = [], threading.Lock()
 
     def witness(name):
@@ -214,8 +198,7 @@ def test_executing_twice_gives_the_same_thing():
 
 
 def test_if_two_branches_fail_the_first_is_always_the_one_reported():
-    # Both genuinely fail at the same time — they agree to meet before breaking
-    # — so which one arrives first is a race; the error reported is not.
+    # Both fail at once, so which arrives first is a race and the error is not.
     barrier = threading.Barrier(2, timeout=DEADLINE)
     g = Graph.somatize(
         Rendezvous(barrier, fails="the left one broke").named("left")
@@ -237,9 +220,7 @@ def test_the_error_says_which_branch_it_was():
 
 
 def test_a_graph_that_is_not_series_parallel_executes_even_without_being_spread():
-    # The "N": `a→c, a→d, b→d`. It has no series-parallel tree — that is a
-    # theorem — so there is no wave; and it cannot be written with `>>` and `|`,
-    # it has to be built with node()/edge(). It still executes as always.
+    # The "N" has no series-parallel tree, so no wave and no `>>`/`|` either.
     g = Graph()
     for name, node in [("a", Add(1)), ("b", Add(2)), ("c", Add(100)), ("d", Mean())]:
         g.node(name, node)
@@ -251,13 +232,8 @@ def test_a_graph_that_is_not_series_parallel_executes_even_without_being_spread(
 
 
 def test_the_engine_releases_the_gil_while_it_runs():
-    """The guard on everything above, and the only one that cannot live inside.
-
-    A wave spawns threads that call Python objects' `forward`. If the thread that
-    came in through `Graph.forward` kept the GIL, those threads would block on
-    asking for it and the whole process would freeze — not an error, a hang. That
-    is why this test lives in another process: there the deadline works.
-    """
+    """If the calling thread kept the GIL the wave's threads would block on it and
+    the process would freeze — a hang, not an error, so this runs outside."""
     done = in_another_process("""
         import threading
         from somatize import Graph, Node
@@ -279,17 +255,8 @@ def test_the_engine_releases_the_gil_while_it_runs():
 
 
 def test_two_python_nodes_in_the_same_wave_give_the_right_result():
-    """The GIL interleaves them and nothing fixes that.
-
-    That both are in flight is proved by `test_the_branches_run_at_the_same_time`,
-    with a rendezvous and no driver. What the GIL prevents is the other thing:
-    that more than one runs at any instant, i.e. that spreading them out gains
-    time.
-
-    What does have to hold is the result: the interpreter handing out turns as it
-    likes cannot change what comes out. It is the price said plainly and the
-    limit of what a wave buys on this side of the boundary.
-    """
+    """The GIL interleaves them and nothing fixes that; what has to hold is that
+    turns handed out as the interpreter likes cannot change the result."""
     counter, lock = [], threading.Lock()
 
     class Counts(Node):

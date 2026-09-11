@@ -1,15 +1,7 @@
-//! What an edit did, read rather than decided.
-//!
-//! The model lives in `somatize.foreseen` and not here — its vocabulary, its
-//! propagation and its 24 tests, one implementation rather than two that
-//! drift. This is a typed reader of what it answers.
-//!
-//! One axis is still this side's, and it is not a second model: `identity` is
-//! a class name, so `Embed(0.5)` and `Embed(0.9)` are one recipe and one AST,
-//! and `foreseen.changes` answers `{}` to that edit. The probe reads what an
-//! object was constructed with and folds it into the fingerprint before
-//! asking, so `STALE` — and the walk that turns it into `SUSPECT` — becomes
-//! true of this axis for free.
+//! What an edit did, read rather than decided: a typed reader of what
+//! `somatize.foreseen` answers, so there is one model and not two that drift.
+//! The probe folds a declaration into the fingerprint first, since `identity`
+//! is a class name and `Embed(0.5)`/`Embed(0.9)` are one recipe without it.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -25,11 +17,8 @@ pub const STALE: &str = "STALE";
 /// Something above it is `STALE`, so what reaches it is last week's answer.
 pub const SUSPECT: &str = "SUSPECT";
 
-/// The findings that mean somebody typed something here.
-///
-/// `STALE` is one of them, and it is why this list is not just `CHANGED`: a
-/// rewritten `forward` moves no name, so leaving it out would answer *nobody
-/// edited anything* to the very edit this exists to catch.
+/// The findings that mean somebody typed here. `STALE` is in because a
+/// rewritten `forward` moves no name.
 const AN_EDIT: [&str; 4] = ["CHANGED", "ADDED", "GONE", STALE];
 /// The findings a name moved by, that no code moved by.
 const NOT_A_VARIANT: [&str; 2] = [RESETTLED, SALTED];
@@ -39,9 +28,8 @@ const NOT_A_VARIANT: [&str; 2] = [RESETTLED, SALTED];
 pub struct Findings {
     /// `{node: [finding, ...]}`. A node with nothing said about it is absent.
     pub findings: BTreeMap<String, Vec<String>>,
-    /// `{node: [before, after]}` — the readable form of a declaration that
-    /// moved, so a report can print `Embed(0.5) → Embed(0.9)` rather than the
-    /// two digests the fold turned it into.
+    /// `{node: [before, after]}`, readable, so a report prints the declaration
+    /// and not the two digests the fold made of it.
     pub declared: BTreeMap<String, [String; 2]>,
 }
 
@@ -61,9 +49,6 @@ impl Findings {
     }
 
     /// Where somebody typed, with what merely inherited it left out.
-    ///
-    /// Without this separation, inserting one node in a graph of forty reports
-    /// forty changes and says nothing about which edit caused them.
     pub fn the_edit(&self) -> Vec<&str> {
         self.findings
             .iter()
@@ -72,11 +57,8 @@ impl Findings {
             .collect()
     }
 
-    /// The nodes whose numbers cannot be compared with the ones from before.
-    ///
-    /// A retrained node is not one of them, and neither is what sits under it:
-    /// its results moved without it becoming another variant, which is what a
-    /// trial is.
+    /// The nodes whose numbers cannot be compared with before. A retrained one
+    /// is not: its results moved without it becoming another variant.
     pub fn not_comparable(&self) -> Vec<&str> {
         if self.the_edit().is_empty() {
             return Vec::new();

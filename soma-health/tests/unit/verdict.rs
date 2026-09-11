@@ -11,9 +11,7 @@ fn said(seen: &Seen) -> Vec<String> {
 
 #[test]
 fn a_node_nobody_measured_is_not_called_healthy_and_is_not_flagged() {
-    // The distinction the whole crate turns on: no flags is not a clean bill.
-    // A metric nobody took cannot raise one, and it must not pass for one that
-    // was taken and came out fine.
+    // No flags is not a clean bill: a metric nobody took must not pass for a good one.
     assert!(said(&Seen::default()).is_empty());
 }
 
@@ -39,8 +37,7 @@ fn and_one_too_big_to_step_on() {
 
 #[test]
 fn a_gradient_cannot_be_both() {
-    // They are the two ends of one number, so a `match` and not two `if`s: the
-    // day somebody moves a bound, this is what stops both firing.
+    // Two ends of one number, so a `match`: moving a bound cannot fire both.
     for norm in [1e-9, 1.0, 1e5] {
         let seen = Seen {
             grad_norm: Some(norm),
@@ -52,8 +49,7 @@ fn a_gradient_cannot_be_both() {
 
 #[test]
 fn a_layer_that_dies_one_step_in_four_is_dead() {
-    // The original's finding, and the reason this reads the maximum: the mean
-    // is exactly what hides it. Four steps, one of them entirely off.
+    // Why it reads the maximum: the mean hides it. Four steps, one entirely off.
     let seen = Seen {
         zero_frac_max: Some(1.0),
         ..Seen::default()
@@ -84,8 +80,7 @@ fn a_layer_pinned_where_the_derivative_is_nothing_says_so() {
 
 #[test]
 fn a_node_moving_too_little_next_to_its_own_weights_says_so() {
-    // The cheapest signal there is, and the original measured it without ever
-    // saying anything about it.
+    // The cheapest signal there is, and the original never said anything about it.
     let seen = Seen {
         update_ratio: Some(1e-7),
         ..Seen::default()
@@ -117,8 +112,7 @@ fn a_healthy_ratio_is_near_a_thousandth_and_says_nothing() {
 
 #[test]
 fn dead_channels_are_counted_and_are_not_the_same_as_a_dead_layer() {
-    // A layer can be perfectly alive with a quarter of its width doing
-    // nothing, and that is a width problem rather than a layer problem.
+    // A width problem rather than a layer problem.
     let seen = Seen {
         dead_channels: 4,
         zero_frac_max: Some(0.25),
@@ -150,10 +144,8 @@ fn a_signal_growing_where_nothing_normalises_it_says_so() {
 
 #[test]
 fn a_signal_that_shrank_says_nothing_at_all() {
-    // Measured, and it is the finding rather than an omission: a plain stack
-    // whose output arrives five ten-thousandths of the size it went in trained
-    // as well as a healthy one, because Adam is scale-invariant per parameter.
-    // See `health/tests/normalisation.py`.
+    // Measured: a stack arriving five ten-thousandths the size trained as well, Adam
+    // being scale-invariant per parameter. See `health/tests/normalisation.py`.
     for gain in [5.5e-4, 4.0e-6, 1e-12] {
         let seen = Seen {
             signal_gain: Some(gain),
@@ -165,9 +157,7 @@ fn a_signal_that_shrank_says_nothing_at_all() {
 
 #[test]
 fn the_drift_a_residual_trunk_has_anyway_is_not_a_finding() {
-    // Eighty unnormalised residual blocks reach 3.96x, and the notebook that
-    // dropped the normalisation from three of them scored **better** for it. A
-    // bound that fires here teaches somebody else's lesson.
+    // Eighty unnormalised blocks reach 3.96x and the notebook dropping three scored better.
     for gain in [0.61, 1.01, 2.81, 3.96] {
         let seen = Seen {
             signal_gain: Some(gain),
@@ -200,9 +190,7 @@ fn and_whoever_normalises_differently_moves_the_bound() {
 
 #[test]
 fn a_probe_that_measured_no_signal_is_not_called_healthy() {
-    // The same rule as everywhere else, and it matters most here: a static
-    // probe measures three things and an audit measures fifteen, so most of a
-    // `Seen` is `None` on either side of the wall.
+    // A probe measures three things and an audit fifteen, so most of a `Seen` is `None`.
     let seen = Seen {
         jacobian_gain: Some(1e-6),
         jacobian_spread: Some(40.0),
@@ -229,10 +217,8 @@ fn two_groups_carrying_the_same_information_leak() {
 
 #[test]
 fn a_collapsing_update_says_nothing_at_the_default_bound_because_it_is_off() {
-    // Measured, and the measurement did not support it: healthy runs dipped to
-    // 0.69 of their own median and destabilised ones ranged 0.43-0.86, which
-    // overlaps in both directions. The metric is kept and drawn; the alarm is
-    // not made up.
+    // Measured and unsupported: healthy dipped to 0.69 of its median, destabilised
+    // ranged 0.43-0.86. The metric is kept and drawn; the alarm is not made up.
     let seen = Seen {
         update_rank: Some(2.0),
         update_rank_usual: Some(20.0),
@@ -259,9 +245,7 @@ fn and_says_so_for_whoever_has_a_baseline_to_set_it_against() {
 
 #[test]
 fn a_run_with_no_history_yet_is_not_said_to_have_departed_from_it() {
-    // The published monitor compares against a healthy baseline run. With one
-    // run to hand its own past is the reference, and before there is a past
-    // there is nothing to say.
+    // The published monitor needs a healthy baseline; one run's own past is all there is.
     let seen = Seen {
         update_rank: Some(2.0),
         update_rank_usual: None,
@@ -273,8 +257,7 @@ fn a_run_with_no_history_yet_is_not_said_to_have_departed_from_it() {
 
 #[test]
 fn an_update_that_is_merely_low_rank_all_along_is_not_narrowing() {
-    // Healthy updates already carry low-rank structure — it is what LoRA and
-    // the Muon family exploit. The finding is the **departure**, not the rank.
+    // Healthy updates carry low-rank structure: the finding is the departure, not the rank.
     let seen = Seen {
         update_rank: Some(2.0),
         update_rank_usual: Some(2.1),
@@ -302,8 +285,7 @@ fn losing_plasticity_needs_all_three_signs_at_once() {
 
 #[test]
 fn and_any_one_of_them_alone_is_ordinary() {
-    // A network whose weights grow is training. One with dormant units is a
-    // ReLU network. Flagging either alone is crying wolf.
+    // Growing weights is training and dormant units is a ReLU: either alone cries wolf.
     let growing = Seen {
         param_norm_slope: Some(0.01),
         eff_rank_slope: Some(0.001),
@@ -323,8 +305,7 @@ fn and_any_one_of_them_alone_is_ordinary() {
 
 #[test]
 fn what_stops_a_run_is_read_first() {
-    // A NaN makes every number below it meaningless, so it is read before them
-    // rather than sorted in beside them.
+    // A NaN makes every number below meaningless, so it is read before them.
     let seen = Seen {
         nan: true,
         grad_norm: Some(1e-9),
@@ -337,9 +318,7 @@ fn what_stops_a_run_is_read_first() {
 
 #[test]
 fn the_same_numbers_answer_differently_under_other_thresholds() {
-    // The invariant of the whole layer: a diagnosis is reproducible from the
-    // record, so an argument about a bound is settled by re-asking rather than
-    // by training again.
+    // A diagnosis is reproducible from the record, so a bound is re-asked, not retrained.
     let seen = Seen {
         grad_norm: Some(1e-8),
         ..Seen::default()

@@ -22,8 +22,7 @@ fn every_knob_is_there_and_in_the_space_order() {
 
 #[test]
 fn it_writes_itself_down_because_that_is_the_trial_name() {
-    // Derived from the values in the space's order, so two machines that never
-    // spoke file the same configuration under the same name.
+    // Derived in the space's order, so two machines file it under the same name.
     assert_eq!(point().to_string(), "lr=0.001,batch=32,opt=adam");
 }
 

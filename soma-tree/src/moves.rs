@@ -1,68 +1,40 @@
 //! The reasoning: questions, hypotheses, attempts, findings and decisions.
 //!
-//! Layer 1 — commits, snapshots, findings per node, trials — answers *what was
-//! run and what came out*. This answers *what somebody was trying to find out*,
-//! and shares none of its units: a commit is nobody's decision, a question
-//! nobody tried has no commit, and one move can produce three branches. What
-//! decides which layer something belongs to: if it can be recomputed it is
-//! record, and if somebody thought it, it is reasoning.
-//!
-//! It is a **DAG**, and one case forces it. Two live questions — does more
-//! capacity improve interpretability? does it improve performance? — one
-//! variant validating each, and then the question neither contained: what if I
-//! put them together? That attempt hangs under **both**. One parent would mean
-//! choosing, or duplicating the node, and a duplicated node is two that go out
-//! of step. Hence [`Undernath`] being multivalued, and hence refusing cycles as
-//! they are written: a walk over one does not end.
-//!
-//! Everything carries a scope, including what is said. A question is about
-//! some moves and not the whole investigation, and an answer holds **where it
-//! holds**. Without that, *validated* and *refuted* on one hypothesis look like
-//! a contradiction when normally they are two facts about two situations — A
-//! alone worked, A+B cancel out. There is a dispute only when two edges of
-//! opposite sign have scopes that **touch**.
+//! A **DAG**, since one attempt answers two live questions and a duplicated node
+//! is two that drift — hence cycles refused as they are written. Everything
+//! carries a scope, so *validated* and *refuted* are two facts unless they touch.
 
 use serde::{Deserialize, Serialize};
 use somatize_store::{Bound as Record, Digest, Meta, Store};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
-/// How many slots to try before giving up. More than one turn only when
-/// somebody claimed the same one in the same instant: a race, not a queue.
+/// Slots to try before giving up. A bound on a race, not on a queue.
 const PATIENCE: u32 = 32;
 
-/// What identifies a move. Its slot, because a move is mutable — you reword
-/// its prose — and so cannot be addressed by its content.
+/// What identifies a move: its slot, since a move is mutable and cannot be
+/// addressed by content.
 pub type MoveId = u32;
 
 /// The five kinds, and there are no more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
-    /// What is not known. It gets **answered**. The only kind that can exist
-    /// with nothing under it: a question nobody tried is work outstanding.
+    /// What is not known. The only kind that can stand with nothing under it.
     Question,
-    /// A proposed, falsifiable answer. It gets **validated** or **refuted** —
-    /// verbs a question does not have, which is why it is not a question
-    /// reworded.
+    /// A proposed, falsifiable answer: it gets validated or refuted.
     Hypothesis,
     /// What was tried, citing layer 1. The only kind that touches it.
     Attempt,
-    /// What the evidence says. The verb edges come from here, and it is the
-    /// only kind exportable to a knowledge lake.
+    /// What the evidence says, and where the verb edges come from.
     Finding,
-    /// What is done about it. Apart from the finding because two people can
-    /// agree on one and disagree on the other.
+    /// What is done about it, apart from the finding people can agree on.
     Decision,
 }
 
 impl Kind {
-    /// `a` or `an`, for reading this kind into a sentence.
-    ///
-    /// Of the five only `Attempt` takes `an`, and it is the one these messages
-    /// reach for most: the commonest of them is `go` refusing a move that cites
-    /// no commit, which only an attempt ever could. So `a attempt` was the
-    /// article almost everybody saw.
+    /// `a` or `an`. Only `Attempt` takes `an`, and it is the one these messages
+    /// reach for most, so `a attempt` was what almost everybody saw.
     pub fn article(&self) -> &'static str {
         match self {
             Self::Attempt => "an",
@@ -98,12 +70,8 @@ impl fmt::Display for Kind {
     }
 }
 
-/// What something is about: some moves and whatever hangs under them.
-///
-/// **Roots and not a free set**, which is what makes it affordable. *The whole
-/// encoder branch* is a root, *this step* is a root, the whole investigation is
-/// none. An arbitrary set would be truer and would turn *do they overlap?* into
-/// something to materialise rather than walk.
+/// What something is about: roots and whatever hangs under them. Roots and not
+/// a free set, which is what makes *do they overlap?* a walk.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Scope(pub BTreeSet<MoveId>);
@@ -135,8 +103,7 @@ impl Scope {
         reached
     }
 
-    /// Whether two scopes touch. What separates a contradiction from two facts
-    /// about two different situations.
+    /// Whether two scopes touch, which is what separates a contradiction.
     pub fn touches(&self, other: &Self, under: &Undernath) -> bool {
         // What covers everything touches everything, including another such.
         if self.is_everything() || other.is_everything() {
@@ -157,9 +124,8 @@ pub enum Says {
     Validates,
     /// Towards a hypothesis.
     Refutes,
-    /// From an attempt towards the attempts it composes. Not `under`: it says
-    /// this attempt **is** the composition of those, which is what lets *each
-    /// worked alone, together they cancel* read as what it is.
+    /// From an attempt to what it composes — not `under`, so *each worked alone,
+    /// together they cancel* reads as what it is.
     Combines,
 }
 
@@ -183,8 +149,7 @@ impl Says {
         }
     }
 
-    /// Who may say it and to whom: a `validates` pointing at an attempt means
-    /// nothing, and accepting it stores a sentence nobody can read.
+    /// Who may say it and to whom: a `validates` at an attempt means nothing.
     fn between(&self) -> (&'static [Kind], &'static [Kind]) {
         match self {
             Self::Answers => (&[Kind::Finding], &[Kind::Question]),
@@ -209,29 +174,20 @@ pub struct Said {
     /// Where it holds. Almost never everywhere, and that is the point.
     #[serde(default)]
     pub scope: Scope,
-    /// Whether it settles the question or only pushes it. *Does more capacity
-    /// help?* is not settled at once: three attempts each answer part.
+    /// Whether it settles the question or only pushes it.
     #[serde(default)]
     pub in_part: bool,
 }
 
-/// What was decided about the line a decision is about.
-///
-/// This used to be a verdict stuck on a commit — `promising`, `dead-end`,
-/// `superseded` — and it was never a property of the code. Here it has what it
-/// lacked there: a **scope** saying which line it is about, a **reason** in the
-/// prose, and a place in the DAG under the question it was answering. `invalid`
-/// is not here and will not be: that one really is the code's, and it stays in
-/// the journal.
+/// What was decided about a line. These were verdicts on a commit and were never
+/// the code's; `invalid` really is, and stays in the journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Course {
-    /// Carry on this way. The default reading of a line nobody judged, so
-    /// saying it is only needed to take an abandonment back.
+    /// Carry on this way, only needed to take an abandonment back.
     Pursue,
-    /// Explored and not worth carrying on. Kept, never deleted: a line that
-    /// did not work is the most reusable thing an investigation produces, and
-    /// the only thing that stops it being discovered again.
+    /// Explored and not worth carrying on. Kept, never deleted: it is what stops
+    /// the same dead end being discovered again.
     Abandon,
     /// Somebody did it better elsewhere. Not wrong, not the way.
     Superseded,
@@ -266,44 +222,28 @@ impl fmt::Display for Course {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     pub id: MoveId,
-    /// What its author calls it, unique within the tree.
-    ///
-    /// The id is the store's — it says what order these were written in, and
-    /// it works as an identity for exactly as long as somebody is holding it
-    /// in a variable. Picking an investigation up again is the ordinary case:
-    /// another process, a tool call, or the same person a week later, none of
-    /// whom remember that the capacity question was `7`. So a move is reached
-    /// by a word somebody chose, and that is what makes `go` possible at all.
+    /// What its author calls it, unique within the tree. The id identifies a move
+    /// only while somebody holds it in a variable, and a word is what makes `go`
+    /// possible a week later.
     pub name: String,
     pub kind: Kind,
-    /// What it is about. Only questions and hypotheses carry one; in the rest
-    /// it is everything and is not read.
+    /// What it is about. Only questions and hypotheses carry one.
     #[serde(default)]
     pub scope: Scope,
     pub prose: String,
-    /// What it cites of layer 1: commits, trials, artifacts.
-    ///
-    /// Carried by an attempt — the commit that ran, and the trials it ran — and
-    /// by a finding — the trial it was seen in. A question, a hypothesis and a
-    /// decision are about moves and not about layer-1 pieces, and letting them
-    /// cite would let a question point at a commit with nobody knowing what
-    /// that means.
+    /// What it cites of the record. Only an attempt and a finding do: the rest
+    /// are about moves, and a question pointing at a commit means nothing.
     #[serde(default)]
     pub cites: Vec<Cited>,
-    /// What was decided. Only a [`Kind::Decision`] carries one; in the rest it
-    /// is `None` and is not read.
+    /// What was decided. Only a [`Kind::Decision`] carries one.
     #[serde(default)]
     pub course: Option<Course>,
     pub who: String,
     pub when: u64,
 }
 
-/// A move somebody is writing, before the store gives it an id.
-///
-/// A struct and not seven arguments: four callers are coming — asking,
-/// trying, finding and deciding — and each cares about a different subset, so
-/// positionally they would be four call sites of `None, Vec::new(), None`
-/// where nobody can see which blank is which.
+/// A move being written, before the store gives it an id. A struct and not seven
+/// arguments, which would be four call sites of `None, Vec::new(), None`.
 pub struct Writing<'a> {
     pub kind: Kind,
     /// Unique within the tree. See [`Move::name`].
@@ -336,17 +276,13 @@ impl<'a> Writing<'a> {
 /// One piece of evidence from layer 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cited {
-    /// `commit`, `trial`, `artifact`. Open on purpose: the vocabulary is the
-    /// citer's, and this layer keeps it without learning it.
+    /// `commit`, `trial`, `artifact`. Open: this layer keeps it without learning it.
     pub what: String,
     pub id: String,
 }
 
-/// How a question stands, counting what has been said to it.
-///
-/// **Derived, never stored.** A *state* field somebody overwrites loses the
-/// previous fact, and the previous fact is what makes a hypothesis go back to
-/// open on its own when what refuted it is invalidated.
+/// How a question stands. **Derived, never stored**: the previous fact is what
+/// sends a hypothesis back to open when its refutation is invalidated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Standing {
@@ -360,15 +296,10 @@ pub enum Standing {
     PartlyValidated,
     Refuted,
     PartlyRefuted,
-    /// Edges of opposite sign reach it **with scopes that touch**. The
-    /// interesting state, and the one a field cannot express.
+    /// Opposite-sign edges with scopes that touch, which a field cannot express.
     Disputed,
-    /// Validated in some situations and refuted in others, without touching.
-    ///
-    /// Not *in part* and not a dispute: the answer **depends**. *A alone
-    /// improves, A+B cancel out* is the most informative outcome an
-    /// investigation gives, and calling it `Partly` hid it under the word for a
-    /// half-answered question.
+    /// Validated in some situations and refuted in others, without touching: the
+    /// answer **depends**, which `Partly` hid under a half-answered question.
     Depends,
 }
 
@@ -394,8 +325,7 @@ impl fmt::Display for Standing {
     }
 }
 
-/// Who hangs under whom. An index over the `under` edges, built so it can be
-/// walked up and down without scanning again.
+/// Who hangs under whom: an index over `under`, walkable both ways.
 #[derive(Debug, Default)]
 pub struct Undernath {
     over: BTreeMap<MoveId, BTreeSet<MoveId>>,
@@ -426,11 +356,8 @@ impl Undernath {
             .collect()
     }
 
-    /// Whether `maybe` is above `one`, looking upwards.
-    ///
-    /// What it takes to refuse a cycle before writing it: with `under`
-    /// multivalued the shape can no longer be trusted, and a cycle hangs every
-    /// later walk — including the one that would draw it.
+    /// Whether `maybe` is above `one`: what it takes to refuse a cycle before
+    /// writing it, since one hangs every later walk.
     pub fn is_over(&self, maybe: MoveId, one: MoveId) -> bool {
         let mut seen = HashSet::new();
         let mut asking = vec![one];
@@ -465,11 +392,8 @@ impl<'a> Moves<'a> {
         format!("exp/{}/move/{id}/{what}/{nth}", self.tree)
     }
 
-    /// Writes a new move and returns its id.
-    ///
-    /// Claims the slot exactly as a trial does: no coordinator, and whoever
-    /// finds it taken asks for the next. Two people writing at once get two
-    /// moves, not one lost.
+    /// Writes a new move, claiming its slot as a trial does: two at once get two
+    /// moves and not one lost.
     pub fn add(&self, writing: Writing<'_>) -> Result<MoveId, Trouble> {
         let Writing {
             kind,
@@ -486,16 +410,9 @@ impl<'a> Moves<'a> {
         let name = name.trim();
         let first = self.all()?.keys().copied().max().map_or(0, |last| last + 1);
 
-        // The name is claimed before anything is written, and `claim` and not
-        // read-then-write: between reading that a name is free and taking it,
-        // somebody else does the same, and two moves answer to one word while
-        // the store says nothing. It is the same primitive that hands out a
-        // trial, for the same reason.
-        //
-        // It is claimed at the id we mean to take, and rebound below if the
-        // slot loop had to move on. If that loop gives up altogether the name
-        // is left held, pointing at a move that was never written — which
-        // `went` reports as a name reaching nothing rather than as silence.
+        // `claim` and not read-then-write, or two moves answer to one word with
+        // the store saying nothing. If the slot loop gives up the name is left
+        // held, which `went` reports as reaching nothing rather than as silence.
         let held = self.holds(name, first)?;
         if let Some(by) = held {
             return Err(Trouble::NameTaken {
@@ -542,10 +459,7 @@ impl<'a> Moves<'a> {
         Err(Trouble::Crowded)
     }
 
-    /// Where a name lives, which is its own record and not a scan of the moves.
-    ///
-    /// A name is asked far more often than the whole reasoning is drawn — every
-    /// `go`, every `--under` — and answering it by walking every move would
+    /// Where a name lives: its own record, since answering it by scanning would
     /// make the cheapest question in the tool cost the most expensive read.
     fn calls(&self, name: &str) -> String {
         format!("exp/{}/named/{name}", self.tree)
@@ -609,16 +523,8 @@ impl<'a> Moves<'a> {
             .map_err(|_| Trouble::Garbled(format!("`{name}` does not name a move")))
     }
 
-    /// Rewords a move. A new slot, and the last wins: what came before is
-    /// still there, as in the journal.
-    ///
-    /// What arrives as `None` stays as it was, so correcting the prose does not
-    /// wipe the scope or the other way round. The scope **has** to be
-    /// correctable: in a decision it says which line is meant, and getting it
-    /// wrong — reaching a finding, which is not a line, instead of the attempt
-    /// it came from — leaves the decision reaching no commit at all with nothing
-    /// warning. A course changes but is never removed: a decision that decides
-    /// nothing any more is `pursue`.
+    /// Rewords a move: a new slot and the last wins. `None` leaves a field as it
+    /// was, and a scope has to be correctable or a decision reaches no commit.
     pub fn reword(
         &self,
         id: MoveId,
@@ -655,8 +561,7 @@ impl<'a> Moves<'a> {
                 ("kind".into(), body.kind.to_string()),
                 ("who".into(), who.to_string()),
             ];
-            // The same meta `add` writes and not a poorer one: a record that
-            // says less than the one before lies about what is underneath.
+            // The same meta `add` writes: a poorer record lies about what is under.
             if let Some(course) = body.course {
                 meta.push(("course".into(), course.to_string()));
             }
@@ -671,13 +576,8 @@ impl<'a> Moves<'a> {
         Err(Trouble::Crowded)
     }
 
-    /// Adds one piece of evidence to a move.
-    ///
-    /// A new drafting and the last wins, as with everything here: evidence
-    /// arrives after the attempt is written, because the trials run afterwards.
-    /// Citing the same thing twice does not duplicate it — two people looking
-    /// at one screen would ask for it, and a list with a trial twice says
-    /// nothing a list with it once does not.
+    /// Adds evidence, which arrives after the attempt because the trials run
+    /// afterwards. Citing the same thing twice does not duplicate it.
     pub fn cite(&self, id: MoveId, cited: Cited, who: &str) -> Result<u32, Trouble> {
         let known = self.all()?;
         let body = known.get(&id).ok_or(Trouble::NoSuchMove { id })?;
@@ -692,10 +592,7 @@ impl<'a> Moves<'a> {
         self.redrafted(id, body, who)
     }
 
-    /// Hangs a move under another.
-    ///
-    /// The cycle is refused here, the only place it is cheap: reading it later
-    /// means discovering it by having a walk hang.
+    /// Hangs a move under another, refusing a cycle here, where it is cheap.
     pub fn hang(&self, child: MoveId, parent: MoveId) -> Result<(), Trouble> {
         if child == parent {
             return Err(Trouble::Circular { child, parent });
@@ -753,8 +650,7 @@ impl<'a> Moves<'a> {
         let under = format!("exp/{}/move/", self.tree);
         let mut latest: BTreeMap<MoveId, (u32, Digest, u64)> = BTreeMap::new();
         for bound in self.kept.bound().map_err(Trouble::Store)? {
-            // A store holds whatever anybody put in it — a cache, another
-            // investigation, an artifact — so this is a question.
+            // A store holds whatever anybody put in it, so this is a question.
             let Some(rest) = bound.name.strip_prefix(&under) else {
                 continue;
             };
@@ -789,9 +685,8 @@ impl<'a> Moves<'a> {
     pub fn under(&self) -> Result<Undernath, Trouble> {
         let mut said = Undernath::default();
         for (child, bound) in self.records("under")? {
-            // From the record and not the name: a name's last segment is the
-            // **slot**, and reading it as the parent builds an index that looks
-            // right and points at moves that do not exist.
+            // From the record and not the name: its last segment is the slot, and
+            // reading it as the parent builds an index that points at nothing.
             if let Some(parent) = beside(&bound.meta, "parent").and_then(|one| one.parse().ok()) {
                 said.add(child, parent);
             }
@@ -799,17 +694,8 @@ impl<'a> Moves<'a> {
         Ok(said)
     }
 
-    /// Everything anybody said from one move towards another.
-    ///
-    /// The last wins per `(from, to, verb)`, the same rule a drafting follows
-    /// in `all`. Without it a scope could not be corrected: saying it again
-    /// would leave both edges and the count would take both, so widening a
-    /// scope would look like saying it twice. Saying it again **is** the gesture
-    /// for changing your mind about a scope; withdrawing the verb entirely
-    /// still has no gesture.
-    ///
-    /// The triple comes from the meta and not the body, so keeping the last one
-    /// needs no read of the earlier ones.
+    /// Everything said from one move to another, the last winning per
+    /// `(from, to, verb)`, which is the gesture for changing a scope.
     pub fn says(&self) -> Result<Vec<Said>, Trouble> {
         let under = format!("exp/{}/move/", self.tree);
         let mut latest: BTreeMap<(MoveId, String, String), (u32, Digest)> = BTreeMap::new();
@@ -849,28 +735,13 @@ impl<'a> Moves<'a> {
         Ok(said)
     }
 
-    /// What was decided about each commit, derived from the reasoning.
-    ///
-    /// The bridge between the layers, and it runs this way: a commit does not
-    /// store that it is abandoned. It is reached by going down — decision, its
-    /// scope, the attempts that scope covers, the commits those attempts cite —
-    /// so a commit made tomorrow under an abandoned line comes out abandoned
-    /// with nobody writing anything again.
-    ///
-    /// **A decision with no scope is about where it hangs**, which is where it
-    /// parts company with a question or a hypothesis, for which no scope means
-    /// about everything. In a decision that would be a quiet trap: writing
-    /// *this line is dead* while looking at one attempt would mark the whole
-    /// tree. Abandoning everything means hanging it off the root or naming it.
-    ///
-    /// The last wins: changing your mind is deciding again, and yesterday's
-    /// abandonment is still written with its reason.
+    /// What was decided about each commit, going down from a decision so one made
+    /// tomorrow comes out abandoned. **A decision with no scope is about where it
+    /// hangs**, or *this line is dead* would mark the whole tree.
     pub fn decided(&self) -> Result<BTreeMap<String, Course>, Trouble> {
         let known = self.all()?;
         let under = self.under()?;
-        // Whoever spoke last about a commit is the one that counts, and the
-        // speaker is a decision: carried through rather than left to the order
-        // the moves happen to be visited in.
+        // Whoever spoke last counts, carried through and not left to visit order.
         let mut said: BTreeMap<String, (MoveId, Course)> = BTreeMap::new();
         for (one, (by, course)) in coursed(&known, &under) {
             let Some(reached) = known.get(&one) else {
@@ -894,19 +765,14 @@ impl<'a> Moves<'a> {
             .collect())
     }
 
-    /// What was decided about each **move**, and by which decision.
-    ///
-    /// The half of [`decided`](Self::decided) that never reaches a commit, and
-    /// the one the reasoning is drawn from: an attempt nobody ran cites nothing
-    /// and is still abandoned.
+    /// What was decided about each **move**: the half that never reaches a
+    /// commit, since an attempt nobody ran is still abandoned.
     pub fn courses(&self) -> Result<BTreeMap<MoveId, (MoveId, Course)>, Trouble> {
         Ok(coursed(&self.all()?, &self.under()?))
     }
 
-    /// How each question and hypothesis stands, counting what reached it.
-    ///
-    /// What was [`withdrawn`](Self::withdrawn) does not count, which is what
-    /// makes a hypothesis go back to `open` on its own.
+    /// How each question stands. What was withdrawn does not count, which is what
+    /// sends a hypothesis back to `open` on its own.
     pub fn standing(&self) -> Result<BTreeMap<MoveId, Standing>, Trouble> {
         let known = self.all()?;
         let under = self.under()?;
@@ -925,24 +791,9 @@ impl<'a> Moves<'a> {
             .collect())
     }
 
-    /// The moves whose evidence was judged wrong, so what they said no longer
-    /// counts towards a standing.
-    ///
-    /// **This is where the two layers meet, and it only runs this way.** A
-    /// verdict is about the code — `invalid` is deliberately not a `Course` —
-    /// and a finding read off a measurement that lied has nothing behind it.
-    /// Nothing is deleted: the edge is still written and still drawn, and a
-    /// later `sound` puts it back, because the journal keeps the last word and
-    /// a standing is worked out rather than overwritten.
-    ///
-    /// The **direct** verdict only. A commit under an invalid one inherits
-    /// doubt and not a judgement — `walk` already draws that line — and
-    /// inheriting it needs an ancestry nothing here asks git for.
-    ///
-    /// It reaches **up the DAG** and not only at the move itself: a finding
-    /// usually cites the trial it was seen in and hangs under the attempt, and
-    /// it is the attempt that names the commit. Walking up can only ever pick
-    /// up an attempt or a finding, since those are the only kinds that cite.
+    /// The moves whose evidence was judged wrong, nothing deleted so a later
+    /// `sound` puts it back. The **direct** verdict only, walking **up**: a
+    /// finding cites the trial and the attempt above names the commit.
     pub fn withdrawn(&self) -> Result<BTreeSet<MoveId>, Trouble> {
         let judged = crate::journal::Journal::of(self.tree.clone(), self.kept)
             .verdicts()
@@ -982,10 +833,8 @@ impl<'a> Moves<'a> {
         self.kept.get(digest).map_err(Trouble::Store)
     }
 
-    /// The records under `exp/<tree>/move/<id>/<what>/…`, with their id.
-    ///
-    /// The whole record and not just the name: what is needed of an edge — who
-    /// it points at — is in its meta, which a scan brings back free.
+    /// The records under `exp/<tree>/move/<id>/<what>/…`, whole: what an edge
+    /// points at is in its meta, which a scan brings back free.
     fn records(&self, what: &str) -> Result<Vec<(MoveId, Record)>, Trouble> {
         let under = format!("exp/{}/move/", self.tree);
         let mark = format!("/{what}/");
@@ -1051,10 +900,8 @@ impl<'a> Moves<'a> {
     }
 }
 
-/// What each move's line was decided to be, and by which decision.
-///
-/// Oldest first, which here is the order of the ids: deciding again is how you
-/// change your mind, and the later decision is the one that counts.
+/// What each move's line was decided to be. Oldest first, so the later decision
+/// wins: deciding again is how you change your mind.
 fn coursed(
     known: &BTreeMap<MoveId, Move>,
     under: &Undernath,
@@ -1073,13 +920,8 @@ fn coursed(
     said
 }
 
-/// What a decision is about: its scope, or where it hangs when it has none.
-///
-/// Where a decision parts company with a question or a hypothesis, for which no
-/// scope means about everything. Here that would be a quiet trap: writing *this
-/// line is dead* while looking at one attempt would mark the whole tree.
-/// Abandoning everything means hanging it off the root or naming it — and a
-/// decision hanging off nothing with no scope colours no line rather than all.
+/// What a decision is about: its scope, or where it hangs when it has none —
+/// unlike a question, where no scope means everything.
 pub(crate) fn abandoning(id: MoveId, body: &Move, under: &Undernath) -> Scope {
     match body.scope.is_everything() {
         true => Scope::of(under.parents_of(id)),
@@ -1087,11 +929,8 @@ pub(crate) fn abandoning(id: MoveId, body: &Move, under: &Undernath) -> Scope {
     }
 }
 
-/// How a question stands given what has been said to it.
-///
-/// The scopes do the work: two edges of opposite sign are a contradiction only
-/// if they are about situations that touch. *A alone worked* and *A+B cancel
-/// out* are two facts, not a conflict.
+/// How a question stands. The scopes do the work: opposite signs are a
+/// contradiction only about situations that touch.
 fn stands(kind: Kind, said: &[&Said], under: &Undernath) -> Standing {
     if said.is_empty() {
         return Standing::Open;
@@ -1115,8 +954,7 @@ fn stands(kind: Kind, said: &[&Said], under: &Undernath) -> Standing {
     if yes.is_empty() && no.is_empty() {
         return Standing::Open;
     }
-    // Dispute is measured by overlap and not by presence: if nobody is talking
-    // about the same thing, there is nothing to dispute.
+    // Dispute is overlap and not presence.
     let disputed = yes
         .iter()
         .any(|a| no.iter().any(|b| a.scope.touches(&b.scope, under)));
@@ -1165,8 +1003,7 @@ impl fmt::Display for Trouble {
                 "hanging {child} under {parent} would make a cycle, and a walk over one does not end"
             ),
             Self::Nonsense { says, from, to } => {
-                // No article in front of `{says}`: it is a quoted verb, and
-                // `answers` would want `an` while `refutes` wants `a`.
+                // No article before `{says}`: `answers` wants `an`, `refutes` `a`.
                 let (a, b) = (from.article(), to.article());
                 write!(f, "`{says}` from {a} {from} to {b} {to} means nothing")
             }

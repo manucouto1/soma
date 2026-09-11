@@ -11,24 +11,15 @@ fn a_flag_that_counts_something_says_how_many() {
 
 #[test]
 fn the_name_is_stable_whatever_it_counts() {
-    // What is written down and what somebody greps for. Two runs of a
-    // diagnosis have to say the same word for the same thing, or nothing can be
-    // filtered on.
+    // What gets grepped for: two runs must say the same word or nothing filters.
     assert_eq!(Flag::DeadChannels(7).name(), Flag::DeadChannels(2).name());
 }
 
 #[test]
 fn every_flag_says_what_to_do_about_it() {
-    // Part of the flag and not of whoever draws it: the thresholds and the
-    // advice are the same opinion, and splitting them is how a dashboard ends
-    // up saying something this crate never said.
-    //
-    // The list is kept by hand and a `match` would keep itself, which is the
-    // rule everywhere else in this project. It is written out anyway because
-    // the enum carries values — `DEAD_CHANNELS(n)` — and the point of the test
-    // is that every **variant** answers, not that every value does. Adding one
-    // and not adding it here is the mistake to watch for; it had already
-    // happened twice when this comment was written.
+    // Part of the flag and not the drawer's, or a dashboard says what this never did.
+    // Written out and not a `match` because the enum carries values and the point is
+    // that every variant answers — adding one and not adding it here happened twice.
     for flag in [
         Flag::Nan,
         Flag::Inf,

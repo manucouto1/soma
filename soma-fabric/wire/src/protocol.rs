@@ -1,8 +1,5 @@
 //! What the two sides say to each other, and in what order.
 //!
-//! Two enums, together because they are a single vocabulary: a message on its
-//! own means nothing without the one that answers it.
-//!
 //! ```text
 //! → Hello { runtime, offering }        once per session
 //! ← Ready                              "I have a catalog, go ahead"
@@ -17,65 +14,27 @@
 //!   | Done { last, produced, keys } | Failed(why)
 //! ```
 //!
-//! `Saw` is the one answer that ends nothing, and it is why an execution on
-//! another machine is watchable while it happens. It needed no port and no
-//! second connection: between `Work` and `Done` the client is **already
-//! blocked** on this socket, and that idle direction is the whole mechanism.
-//! Where there is no connection — a study handed out of a folder — facts go to
-//! the store and whoever wants them scans, which is the same rule: facts follow
-//! whatever channel is already there.
-//!
-//! The `Hello` carries the artifact's **name** and not the artifact, so asking
-//! *do you have `sha256:abc…`?* is forty bytes. And the consequence is worth
-//! more than the saving: **the day a store exists the worker tries it before
-//! answering `Send`, and the protocol does not change a line.** It is git's
-//! `have`/`want` and `docker push`'s layer exchange.
-//!
-//! In bytes it is MessagePack through `serde`. An earlier version wrote them by
-//! hand, 470 lines, on the argument that a `#[derive(Serialize)]` would hide the
-//! decision about [`Value::Opaque`]; that was wrong, since an `Arc<dyn Any>`
-//! cannot be derived at all and the decision has to be written by hand either
-//! way. What the 470 lines bought was an unversioned format and an inspector.
-//! MessagePack rather than `postcard` or `bincode` was measured: `postcard`
-//! throws away the message of a custom serialization error — here the one
-//! explaining why an opaque value cannot travel — and `bincode` writes more
-//! bytes.
-//!
-//! An `Opaque` carries something that **only exists in this process**, so it
-//! fails on the way out, with the node and the host in front of you. Asked
-//! through [`Value::travels`], so the refusal is [`MessageError::Opaque`] and
-//! not whatever a serializer felt like saying; catching it at compile time
-//! cannot be done, since which value travels along an edge is a run-time matter.
-//! Mind the asymmetry: an [`Artifact`](crate::Artifact)'s bytes **do** cross
-//! unlooked-at, being a pile of bytes opaque by design, while an `Opaque` is a
-//! pointer into this process disguised as a value.
-//!
-//! And still no version: both sides are the same binary from the same
-//! `cargo build`. The day they stop being so, the place for one is the `Hello`,
-//! which already negotiates the client's *runtime*.
+//! `Saw` ends nothing, which is what makes a remote run watchable: between `Work`
+//! and `Done` the client is already blocked on this socket. The `Hello` carries the
+//! artifact's **name**, so asking *do you have it?* is forty bytes. MessagePack
+//! through `serde`, measured against `postcard` (loses custom error messages) and
+//! `bincode` (writes more). No version: both sides are the same `cargo build`.
 
 use crate::{Label, Outcome};
 use serde::{Deserialize, Serialize};
 use somatize_core::{Checked, Fact, Graph, Keys, NodeId, Plan, Value};
 use std::fmt;
 
-/// What the client says.
-///
-/// The `allow` is deliberate: `Work` is far bigger than `Hello`, and boxing it
-/// would buy an allocation on every message to save a few hundred bytes of
-/// stack on one that is about to be serialized anyway — and `Hello` is sent
-/// **once per session** while `Work` is the whole conversation.
+/// What the client says. Not boxed: `Work` is the whole conversation and `Hello`
+/// is sent once, so an allocation per message would buy nothing.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Opens the session: who I am and what I would provision you with.
     Hello {
-        /// How the client identifies itself, so the worker can say no. Opaque
-        /// here; the [`Provision`](crate::Provision) reads it.
+        /// How the client identifies itself; opaque here, read by the `Provision`.
         runtime: String,
-        /// The name of the artifact I bring, if I bring one. `None` means "you
-        /// already have your catalog", and neither kind can pretend to be the
-        /// other.
+        /// The name of the artifact I bring. `None` means you already have your catalog.
         offering: Option<Label>,
     },
     /// Here is the artifact, since you asked for it.
@@ -89,16 +48,11 @@ pub enum Request {
         plan: Plan,
         /// The graph's input.
         input: Value,
-        /// What was produced on the client that this plan reads and does not
-        /// produce.
+        /// What the client produced that this plan reads and does not produce.
         known: Vec<(NodeId, Value)>,
-        /// What each of those is called, so what runs here can name what it
-        /// produces and the chain of keys does not stop at the wire.
+        /// What each of those is called, so the chain of keys does not stop at the wire.
         keys: Vec<(NodeId, Keys)>,
-        /// The slice's nodes, whole: everything about each except what executes
-        /// it, which the far side has its own of. Already checked — it was cut
-        /// from a graph that had to be, and what carries an error does not
-        /// serialize.
+        /// The slice's nodes, whole, but for what executes them. Already checked.
         slice: Graph<Checked>,
     },
 }
@@ -110,19 +64,14 @@ pub enum Answer {
     Ready,
     /// I do not have that artifact: send it to me.
     Send,
-    /// No, and here is why. It belongs to the session, not to a job: after this
-    /// there is no conversation.
+    /// No, and here is why. Of the session, not a job: after this there is no more.
     Refused(String),
     /// Done, with what it produced.
     Done(Outcome),
-    /// What you sent failed over there. Text on purpose: what is needed here is
-    /// for whoever launched the run to **read** what happened.
+    /// What you sent failed over there. Text, so whoever launched it can read it.
     Failed(String),
-    /// Something happened over there, and the work is **not** over.
-    ///
-    /// The only non-terminal answer there is, and it costs no second connection
-    /// because the client is already blocked reading this one. Last in the enum
-    /// on purpose — the variant's index is what goes on the wire.
+    /// Something happened over there and the work is not over — the only non-terminal
+    /// answer. Last in the enum on purpose: the variant's index goes on the wire.
     Saw(Fact),
 }
 
@@ -142,8 +91,7 @@ impl Request {
 }
 
 impl Answer {
-    /// This message in bytes. Fails if the slice produced something over there
-    /// that cannot come back.
+    /// This message in bytes. Fails if something produced there cannot come back.
     pub fn to_bytes(&self) -> Result<Vec<u8>, MessageError> {
         if let Answer::Done(outcome) = self {
             travelling(
@@ -172,8 +120,7 @@ fn write<T: Serialize>(what: &T) -> Result<Vec<u8>, MessageError> {
     rmp_serde::to_vec(what).map_err(|e| MessageError::Malformed(e.to_string()))
 }
 
-/// Reads one message, and **nothing may be left over**: leftovers are as
-/// suspicious as missing bytes, and no format checks that for you.
+/// Reads one message; leftovers are as suspicious as missing bytes.
 fn read<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, MessageError> {
     let mut rest = bytes;
     let what: T =
@@ -186,11 +133,8 @@ fn read<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, MessageError>
     }
 }
 
-/// What a request looks like on the wire.
-///
-/// A mirror of [`Request`] only so that sending copies nothing: every field goes
-/// out by reference. **The variants have to stay in the same order**, since what
-/// goes on the wire is the index.
+/// A mirror of [`Request`] so sending copies nothing. **The variants stay in the
+/// same order**, since what goes on the wire is the index.
 #[allow(clippy::large_enum_variant)]
 #[derive(Serialize)]
 enum Sending<'a> {
@@ -281,8 +225,7 @@ impl From<Received> for Request {
 pub enum MessageError {
     /// A [`Value::Opaque`] cannot leave its process.
     Opaque,
-    /// These bytes are not the ones that were written: truncated, left over, or
-    /// never a message at all.
+    /// These bytes are not the ones that were written.
     Malformed(String),
 }
 

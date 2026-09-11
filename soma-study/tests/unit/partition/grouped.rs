@@ -26,9 +26,7 @@ fn a_group_never_ends_up_on_both_sides() {
 
 #[test]
 fn groups_are_placed_heaviest_first_so_the_folds_come_out_comparable() {
-    // 4-3-2-1 over two folds is 5 and 5, which greedy-by-arrival would not
-    // give. It is also why there is no seed: shuffling this only makes the
-    // folds less alike.
+    // 4-3-2-1 over two folds is 5 and 5; shuffling only makes them less alike.
     let samples = Samples::of(10)
         .in_groups(vec![1, 1, 1, 1, 2, 2, 2, 3, 3, 4])
         .unwrap();

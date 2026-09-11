@@ -1,6 +1,5 @@
-//! The family: what the enum adds over calling a scheme directly.
-//!
-//! Which is, deliberately, nothing at all as far as the verdict goes.
+//! The family: what the enum adds over calling a scheme directly, which as far
+//! as the verdict goes is nothing.
 
 mod patience;
 mod percentile;
@@ -54,8 +53,7 @@ fn going_through_the_enum_judges_exactly_the_same_as_not_going_through_it() {
 
 #[test]
 fn the_three_compare_against_three_different_things() {
-    // The whole reason there are three and not one with options: the field, a
-    // constant, and the trial itself. Same trial, three verdicts.
+    // Why three and not one with options: the field, a constant, and the trial itself.
     let mine = [1.0, 1.0, 1.0];
     let field = vec![vec![100.0; 3]; 5];
 

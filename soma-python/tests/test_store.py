@@ -1,13 +1,8 @@
 """The store, opened by hand.
 
-Until now it was a **string** you handed the engine — `forward(store=...)` — and
-a place nobody else could open. That is enough while the only thing kept is what
-the engine decided to keep, and it stops being enough the moment a training run
-has something of its own to write down and another machine has to read it.
-
 Two ways of asking and one directory: `put`/`get`/`bind`/`resolve` deal in bytes
-and are `somatize_store::Store` one for one; `keep`/`recall` deal in values,
-tensors included, and are what an export needs.
+and mirror `somatize_store::Store`; `keep`/`recall` deal in values, tensors
+included, which is what an export needs.
 """
 
 import subprocess
@@ -30,8 +25,7 @@ def test_what_it_saves_it_gives_back(store):
 
 
 def test_the_same_bytes_twice_are_the_same_bytes_once(store):
-    # What content addressing is for, and why a round of federated training that
-    # changed nothing costs nothing.
+    # Why a round of federated training that changed nothing costs nothing.
     assert store.put(b"the same") == store.put(b"the same")
 
 
@@ -93,9 +87,7 @@ def test_a_map_of_tensors_goes_in_and_comes_out_a_map_of_tensors(tmp_path):
 
 
 def test_a_bare_tensor_is_kept_although_it_would_not_cross_an_edge(tmp_path):
-    # The one difference between an edge and a store, and it is on purpose: on an
-    # edge a bare tensor is a mistake with two right answers, so refusing it makes
-    # the cost of converting visible. In a store it is bytes either way.
+    # On an edge a bare tensor has two right answers; in a store it is bytes.
     torch = pytest.importorskip("torch")
     import somatize.torch  # noqa: F401
 
@@ -139,9 +131,7 @@ def test_a_name_nobody_has_can_be_claimed_and_one_somebody_has_cannot(store):
 
 
 def test_what_bind_replaces_claim_refuses(store):
-    # Next to each other on purpose, and they are not the same question: a name
-    # whose answer can be refreshed, and a name that is a piece of work somebody
-    # took.
+    # A name whose answer refreshes, against a name that is work somebody took.
     one, other = store.put(b"one"), store.put(b"other")
 
     store.bind("latest", one)
@@ -169,10 +159,7 @@ print("won" if store.claim("one/piece/of/work", mine) else "lost")
 
 
 def test_eight_processes_at_once_and_exactly_one_of_them_wins(tmp_path):
-    # The whole point, and the only way to check it is to really race — and to
-    # race **processes**, because that is what this is for: eight Slurm tasks on
-    # a folder they all mounted. `resolve` and then `bind` passes every test
-    # above and loses this one.
+    # Real processes, because `resolve` then `bind` passes every test but this.
     where = str(tmp_path / "shared")
     Store(where)  # so that the eight of them find it made
 
@@ -195,8 +182,7 @@ def test_eight_processes_at_once_and_exactly_one_of_them_wins(tmp_path):
 
 
 def test_and_whoever_was_told_they_won_is_the_one_written_down(tmp_path):
-    # Not enough that one wins: the record has to be **that** one's, or the
-    # winner does the work and somebody else's name is on it.
+    # The record has to be the winner's, or somebody else's name is on the work.
     where = str(tmp_path / "shared")
     store = Store(where)
 
@@ -254,10 +240,7 @@ def written_by_another_process(where, name):
 
 
 def test_a_training_run_written_down_over_there_is_read_back_here(tmp_path):
-    # What this whole slice is for. One process trains and writes what it learnt;
-    # **another** — a different interpreter, nothing shared but the directory —
-    # reads it. That is a federated round's client half, and the only thing
-    # between the two is a folder both can see.
+    # Two interpreters with nothing shared but the directory: a round's client half.
     torch = pytest.importorskip("torch")
     import somatize.torch  # noqa: F401
 
@@ -272,9 +255,7 @@ def test_a_training_run_written_down_over_there_is_read_back_here(tmp_path):
 
 
 def test_and_two_processes_that_wrote_the_same_weights_wrote_them_once(tmp_path):
-    # Content addressing **across processes**: the digest is a fact about the
-    # bytes and about nothing else, so two clients that ended at the same weights
-    # cost one copy of them. It is what makes a round that changed nothing free.
+    # The digest is a fact about the bytes, so equal weights cost one copy.
     pytest.importorskip("torch")
 
     where = str(tmp_path / "shared")

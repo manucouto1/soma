@@ -1,13 +1,8 @@
 """Cutting a graph into stages.
 
-Nothing here imports torch, and that is the point being checked as much as any
-assertion: how many cuts a graph has is a fact of the **graph** — who runs where
-and who trains itself —, and it is decided before anybody talks about a loss.
-
-A cut is derived from `(host, trained)`, and the second half is **told**: which
-nodes somebody trains where they run is a fact of a training run, and this module
-is the one that does not know what a training run is. So the tests say it, with
-`stages(g, learns=…)`, and no node here has an opinion about it.
+Nothing here imports torch, and that is as much the point as any assertion: a cut
+comes from `(host, trained)`, and the second half is **told** with `learns=`,
+never asked of a node.
 """
 
 import pytest
@@ -19,8 +14,7 @@ from conftest import Add, Identity, Mean
 
 
 class Beside(Add):
-    """Whatever takes a gradient instead of an input — a trainer put next to a
-    node. `_stage` never meets anything else with a `learn` on it."""
+    """Whatever takes a gradient instead of an input: a trainer beside a node."""
 
     def learn(self, signal, ctx):
         return signal
@@ -111,8 +105,7 @@ def test_coming_back_here_cuts_again(g):
 
 
 def test_two_hosts_side_by_side_are_one_stage(g):
-    """A stage is not uniform in host: what cuts is an edge, and these two do not
-    touch. They run in one `forward`, and the wave is rebuilt inside it."""
+    """A stage is not uniform in host: what cuts is an edge, and these two do not touch."""
     g.node("a", Add(1))
     g.node("b", Add(2))
     g.place_at("a", "left")
@@ -122,8 +115,7 @@ def test_two_hosts_side_by_side_are_one_stage(g):
 
 
 def test_the_wave_is_rebuilt_inside_the_stage():
-    """What keeping the waves means: the two branches still leave at the same
-    time, inside one `forward`, without the stage knowing what a wave is."""
+    """The two branches still leave at the same time, inside one `forward`."""
     graph = Graph.somatize(Add(1) >> (Add(2).at("a") | Add(3).at("b")))
 
     _, second = stages(graph)
@@ -166,8 +158,7 @@ def test_a_hold_is_named_after_the_real_producer(g):
 
 
 def test_the_fan_in_map_is_keyed_the_same_as_in_the_whole_graph(g):
-    """What a hold is named for: `Mean` reads a map keyed by producer, and after
-    a cut the producers are holds. Rename them and the node reads another map."""
+    """What a hold is named for: rename one and `Mean` reads a different map."""
     seen = {}
 
     class Watching(Node):
@@ -186,8 +177,7 @@ def test_the_fan_in_map_is_keyed_the_same_as_in_the_whole_graph(g):
 
 
 def test_a_node_that_feeds_inside_and_outside_comes_back(g):
-    """Without a tap `run` gives back only the terminals, and `shared` is not one
-    of them: what the next stage holds would never arrive."""
+    """Without a tap `run` gives back only the terminals, and `shared` is not one."""
     g.node("shared", Add(1))
     g.node("here", Add(10))
     g.node("there", Add(100))
@@ -204,8 +194,7 @@ def test_a_node_that_feeds_inside_and_outside_comes_back(g):
 
 
 def test_a_hold_and_a_tap_are_never_placed(g):
-    """So they do not show up in `hosts()`, do not go into `_share_out` and are
-    in no artifact."""
+    """So they miss `hosts()`, `_share_out` and every artifact."""
     g.node("a", Add(1))
     g.node("b", Add(2))
     g.edge("a", "b")
@@ -233,8 +222,7 @@ def test_the_stage_keeps_everything_that_was_said_about_its_nodes(g):
 
 
 def test_the_same_objects_travel_and_not_copies(g):
-    """The state trained in a stage is the state of the graph, or a step would
-    update weights nobody executes."""
+    """The state trained in a stage is the graph's, or a step updates weights nobody runs."""
     node = Add(1)
     g.node("a", node)
 
@@ -316,9 +304,7 @@ def test_the_stages_run_to_what_the_whole_graph_runs_to(g):
 
 
 def test_a_stage_provisions_the_whole_graph_and_not_its_half(g):
-    """A worker has **one** catalog, and half of one is a different catalog: the
-    stage that holds `a` and the one that holds `c` say the same thing, and it is
-    what the whole graph would have said."""
+    """A worker has one catalog, and half of one is a different catalog."""
     g.node("a", Add(1))
     g.node("b", Add(2))
     g.node("c", Add(3))
@@ -334,8 +320,7 @@ def test_a_stage_provisions_the_whole_graph_and_not_its_half(g):
 
 
 def with_company(g):
-    """`a → b → c`, with two positions put around `b`. The `before` takes no
-    gradient, exactly as the real one does not."""
+    """`a → b → c` with two positions around `b`; the `before` takes no gradient."""
     g.node("a", Add(1))
     g.node("b", Add(2))
     g.node("c", Add(3))
@@ -345,8 +330,7 @@ def with_company(g):
 
 
 def test_around_puts_two_positions_and_leaves_the_id_on_the_last(g):
-    """What the rest of the graph calls `b` is what `b` gives out, so `c` reads a
-    map keyed the same as it always was and nobody downstream is told anything."""
+    """What the graph calls `b` is what `b` gives out, so `c` reads the map it always read."""
     running, beside = with_company(g)
 
     assert running.nodes() == ["a", "b:in", "b:computes", "b", "c"]
@@ -391,9 +375,7 @@ def test_what_was_said_about_a_node_stays_with_the_node(g):
 
 
 def test_the_transpose_keeps_only_what_takes_a_gradient(g):
-    """And walks up **through** the rest: what `b` gives back is owed to `a`, two
-    nodes above it, neither of which is transposed — handing either an envelope
-    would be handing it something it would read as an input."""
+    """Walking up through the rest: an untransposed node would read an envelope as input."""
     running, beside = with_company(g)
 
     _, middle, _ = stages(running, learns=beside)

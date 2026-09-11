@@ -1,8 +1,7 @@
 //! A slice of plan really running in another process.
 //!
-//! These tests start a separate binary and talk to it over pipes. No double
-//! will do here: what is being checked is precisely that the process exists,
-//! that the plan arrives, and that what it produces comes back.
+//! These start a separate binary and talk over pipes: no double will do when what
+//! is checked is that the process exists and that what it produces comes back.
 
 use crate::doubles::{Add, Dir, catalog};
 use somatize_core::{
@@ -30,8 +29,7 @@ fn number(v: &Value) -> f64 {
     *x
 }
 
-/// A graph built by hand, implemented from the catalog both sides know. The
-/// worker has its own copy of it: that both know who `a` is **is** the contract.
+/// A graph both sides know: that each knows who `a` is *is* the contract.
 fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph<Checked> {
     let mut g = Graph::new();
     for id in nodes {
@@ -65,8 +63,7 @@ fn run(graph: &Graph<Checked>, worker: &Worker, input: Value) -> Result<Value, R
 
 #[test]
 fn a_node_placed_away_really_runs_in_another_process() {
-    // `where` returns the pid of whoever executes it. If the distribution were
-    // a fiction and it executed here, it would return ours.
+    // `where` returns the pid of whoever executes it: ours would mean it ran here.
     let g = graph_with(&["where"], &[]);
     let g = on_hosts(g, &[("where", "worker1")]);
     let w = worker();
@@ -103,8 +100,7 @@ fn a_whole_chain_goes_away_and_comes_back_with_the_result() {
 
 #[test]
 fn what_the_worker_produces_is_read_by_whoever_comes_next_here() {
-    // The real seam: `b` runs there, `c` runs here and reads from `b`. If what
-    // was produced did not come back, `gather` would not find its input.
+    // `b` runs there and `c` reads it here: without the return trip `gather` finds nothing.
     let g = graph_with(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
     let g = on_hosts(g, &[("b", "worker1")]);
     let w = worker();
@@ -149,9 +145,7 @@ fn a_fan_in_with_one_branch_away_gives_the_same_as_all_of_it_here() {
 
 #[test]
 fn a_whole_wave_on_one_worker_goes_in_a_single_trip() {
-    // And not one per branch, which is what I took for granted: `distribute`
-    // wraps the **whole** wave, so out comes a `Remote` with the `Wave` inside.
-    // Distributing does not break the concurrency, it moves it elsewhere.
+    // Not one per branch: `distribute` wraps the whole wave, moving concurrency elsewhere.
     let g = graph_with(&["left", "right"], &[]);
     let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
@@ -210,8 +204,7 @@ fn the_same_worker_serves_several_runs() {
 
 #[test]
 fn the_node_over_there_sees_the_device_it_was_given_here() {
-    // What `placement.rs` has been promising since CU10: "the day a subgraph
-    // travels to another machine, the placement travels with it".
+    // What `placement.rs` promised since CU10: the placement travels with the subgraph.
     let g = graph_with(&["device"], &[]);
     let mut g = on_hosts(g, &[("device", "worker1")]);
     g.entry_mut(&NodeId::from("device")).unwrap().device = Some(Device::Meta);
@@ -280,8 +273,7 @@ fn an_opaque_bound_for_over_there_does_not_leave_this_process() {
 
 #[test]
 fn an_opaque_produced_over_there_does_not_come_back_either() {
-    // The other direction, and the one that would be forgotten: the worker
-    // cannot stay silent, because this side would be waiting for it forever.
+    // The worker cannot stay silent, or this side waits for it forever.
     let g = graph_with(&["opaque"], &[]);
     let g = on_hosts(g, &[("opaque", "worker1")]);
     let w = worker();
@@ -291,8 +283,7 @@ fn an_opaque_produced_over_there_does_not_come_back_either() {
     assert!(said.contains("does not cross"), "{said}");
 }
 
-/// The same one the worker runs with `--codec`: two ends that do not agree on
-/// how something is written down do not understand each other.
+/// The same codec the worker runs: two ends that disagree do not understand each other.
 struct U32s;
 
 const WRITTEN: &str = "__a_u32__";
@@ -332,8 +323,7 @@ fn worker_with_codec() -> Worker {
 
 #[test]
 fn with_a_codec_an_opaque_produced_over_there_does_come_back() {
-    // The frontier did not go away, it moved: from "an opaque" to "an opaque
-    // nobody registered a codec for".
+    // The frontier moved: from an opaque to one nobody registered a codec for.
     let g = graph_with(&["opaque"], &[]);
     let g = on_hosts(g, &[("opaque", "worker1")]);
     let w = worker_with_codec();
@@ -349,8 +339,7 @@ fn with_a_codec_an_opaque_produced_over_there_does_come_back() {
 
 #[test]
 fn and_one_bound_for_over_there_arrives_as_what_it_was() {
-    // The other direction, and the one `reads` can answer: it says `1.0` only if
-    // what it was handed is still an opaque on arrival.
+    // `reads` says `1.0` only if what it got is still an opaque on arrival.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
     let g = on_hosts(g, &[("reads", "worker1")]);
     let w = worker_with_codec();
@@ -362,11 +351,8 @@ fn and_one_bound_for_over_there_arrives_as_what_it_was() {
 
 #[test]
 fn a_codec_that_cannot_write_the_slices_own_value_refuses_in_its_own_words() {
-    // `last` is the value of the slice itself and has a reader here by
-    // definition, so there is no leaving it behind: the codec's words are the
-    // answer, and they are better than the wire's. **The words are the far
-    // end's**, which is the half of this that could not be tested in one
-    // process: the codec that failed is the one standing next to the node.
+    // `last` has a reader here by definition, so the codec's words answer — and they
+    // are the far end's, which is the half that cannot be tested in one process.
     let g = graph_with(&["unwritable"], &[]);
     let g = on_hosts(g, &[("unwritable", "worker1")]);
     let w = worker_with_codec();
@@ -382,9 +368,8 @@ fn a_codec_that_cannot_write_the_slices_own_value_refuses_in_its_own_words() {
 
 #[test]
 fn but_one_it_cannot_write_and_nobody_asked_for_stays_where_it_ran() {
-    // CU14's rule, unchanged by any of this: an intermediate value is read by
-    // the steps that ran with it, and one that cannot be written down is left
-    // behind rather than refusing the whole answer.
+    // An intermediate is read by the steps that ran with it; one that cannot be
+    // written down is left behind rather than refusing the whole answer.
     let g = graph_with(&["unwritable", "reads"], &[("unwritable", "reads")]);
     let g = on_hosts(g, &[("unwritable", "worker1"), ("reads", "worker1")]);
     let w = worker_with_codec();
@@ -396,10 +381,7 @@ fn but_one_it_cannot_write_and_nobody_asked_for_stays_where_it_ran() {
 
 #[test]
 fn a_worker_that_does_not_pack_hands_the_node_what_it_was_sent() {
-    // Both ends or neither. The client writes it down and the worker, with no
-    // codec, never reads it back — so `reads` is handed a map and says so. It is
-    // the failure this is allowed to have, and it is quiet: which is why nothing
-    // installs one end without the other.
+    // Both ends or neither: the failure this is allowed to have, and it is quiet.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
     let g = on_hosts(g, &[("reads", "worker1")]);
     let w = worker().packing(Arc::new(U32s));
@@ -411,10 +393,8 @@ fn a_worker_that_does_not_pack_hands_the_node_what_it_was_sent() {
 
 #[test]
 fn an_opaque_read_only_over_there_does_not_stop_the_slice() {
-    // CU12's debt, paid. An intermediate value of a slice is read by the steps
-    // of that slice, which ran where it did: refusing the whole answer over one
-    // was refusing the case this exists for — two steps on one host with
-    // something live in between them.
+    // Refusing the whole answer over one value refused the case this exists for:
+    // two steps on one host with something live between them.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
     let g = on_hosts(g, &[("opaque", "worker1"), ("reads", "worker1")]);
     let w = worker();
@@ -426,9 +406,7 @@ fn an_opaque_read_only_over_there_does_not_stop_the_slice() {
 
 #[test]
 fn an_id_the_worker_does_not_know_is_reported_instead_of_hanging() {
-    // The price of the catalog not travelling, said with the name in front.
-    // Implemented **here** and nowhere else: `graph_with` would refuse it,
-    // because the catalog it fills from is the one both sides share.
+    // The price of the catalog not travelling, with the name in front.
     let mut g = Graph::new();
     g.add("only_here", Arc::new(Add(1.0)), "Add").unwrap();
     let g = on_hosts(g, &[("only_here", "worker1")]);
@@ -453,10 +431,7 @@ fn the_dsl_sends_a_slice_away_without_assembling_anything_by_hand() {
 
 #[test]
 fn two_workers_really_do_run_at_the_same_time() {
-    // What having processes and not threads buys. The two nodes agree to meet
-    // in a file, so if the distribution were sequential — or if it were a
-    // fiction and both ran here — the first would wait for a second that has
-    // not started, and the deadline would fire.
+    // Two nodes meet in a file: run in sequence, the first waits out the deadline.
     let meeting = std::env::temp_dir().join(format!("soma-meeting-{}", std::process::id()));
     let _ = std::fs::remove_file(&meeting);
 
@@ -493,10 +468,7 @@ fn two_workers_really_do_run_at_the_same_time() {
 
 #[test]
 fn the_wave_that_travels_whole_runs_at_once_over_there() {
-    // The consequence of the above, and the hardest to believe without testing
-    // it: the worker receives a `Wave` and executes it **itself** on two
-    // threads. A single process on the other side, two nodes that agree to meet
-    // — and they arrive.
+    // The worker receives a `Wave` and executes it itself on two threads.
     let meeting = std::env::temp_dir().join(format!("soma-meeting-inside-{}", std::process::id()));
     let _ = std::fs::remove_file(&meeting);
 
@@ -525,10 +497,8 @@ fn the_wave_that_travels_whole_runs_at_once_over_there() {
 
 #[test]
 fn two_trips_to_the_same_worker_queue_up_without_getting_lost() {
-    // When the wave **cannot** be wrapped whole — one branch starts here — out
-    // come two `Remote`s to the same host, and two threads call `dispatch` at
-    // once. A pipe does not fit two conversations: the `Mutex` orders them.
-    // What is checked is that ordering them does not mix them up.
+    // Two `Remote`s to one host, so two threads dispatch at once: a pipe does not
+    // fit two conversations and the `Mutex` orders them without mixing them.
     let g = graph_with(&["a", "left", "right"], &[("a", "right")]);
     let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
@@ -550,9 +520,7 @@ fn two_trips_to_the_same_worker_queue_up_without_getting_lost() {
 
 #[test]
 fn something_printed_on_the_workers_stdout_is_reported_and_does_not_hang() {
-    // The cap in `frame` exists for exactly this: four ASCII characters read as
-    // a length give well over a gigabyte, and without the cap the read would
-    // wait forever for bytes that are never coming.
+    // Four ASCII characters read as a length are over a gigabyte: hence the cap.
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_test-worker"));
     cmd.arg("--noisy");
     let w = Worker::spawn(cmd).unwrap();
@@ -569,10 +537,8 @@ fn something_printed_on_the_workers_stdout_is_reported_and_does_not_hang() {
     );
 }
 
-// The other kind of worker. It starts without knowing what `x` is, and the
-// client tells it. The artifact in these tests is plain text — `x=5` — and not a
-// pickle, on purpose: what is being tested is the mechanism, and the mechanism
-// knows nothing about Python.
+// Starts not knowing what `x` is. The artifact is plain text on purpose: the
+// mechanism knows nothing about Python.
 
 use somatize_fabric_wire::Artifact;
 
@@ -599,9 +565,7 @@ fn an_empty_worker_receives_its_catalog_and_executes() {
         .unwrap()
         .carrying(adds("x=5"), "rust");
 
-    // `x` has to exist here too, because `compile` requires it. It adds
-    // something else on purpose: were it executed in this process, the result
-    // would be 1.
+    // `x` exists here for `compile`, adding something else: run here, it would be 1.
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
     let mut g = Graph::new();
@@ -618,10 +582,8 @@ fn an_empty_worker_receives_its_catalog_and_executes() {
 
 #[test]
 fn an_artifact_that_is_already_in_the_store_is_not_asked_for() {
-    // The `have`/`want` finally having a `have`, and the way to see it from
-    // outside is to make the client unable to answer: the second worker is
-    // offered the **same id** with bytes that are not a spec. If it asked for
-    // them, opening them would fail. It works, so it never asked.
+    // Seen from outside by making the client unable to answer: the second worker is
+    // offered the same id with bytes that are not a spec. It works, so it never asked.
     let shared = Dir::new();
 
     let first = Worker::spawn(empty_keeping(shared.path()))
@@ -646,8 +608,7 @@ fn an_artifact_that_is_already_in_the_store_is_not_asked_for() {
 
 #[test]
 fn without_a_store_the_next_worker_starts_from_nothing() {
-    // The other half: the same two workers with nowhere to keep it. The second
-    // one does ask, gets the bytes that are not a spec, and says so.
+    // The same two with nowhere to keep it: the second asks, gets garbage, says so.
     let first = Worker::spawn(empty())
         .unwrap()
         .carrying(adds("x=5"), "rust");
@@ -687,9 +648,7 @@ fn run_at(w: &Worker) -> Result<Value, RunError> {
 
 #[test]
 fn the_artifact_is_sent_only_once() {
-    // The `have`/`want`, observable from outside: the `times` node returns how
-    // many catalogs have been built in the worker. If the second run resent the
-    // artifact, it would go up to two.
+    // `times` counts catalogs built there: resending the artifact would take it to two.
     let w = Worker::spawn(empty())
         .unwrap()
         .carrying(adds("x=5"), "rust");
@@ -728,8 +687,7 @@ fn the_empty_worker_really_executes_in_another_process() {
 
 #[test]
 fn a_runtime_the_worker_does_not_accept_is_rejected_at_the_greeting() {
-    // The original's lesson, written as a test: it is rejected **before** trying
-    // to rebuild anything, with both sides in the message.
+    // Rejected before rebuilding anything, with both sides in the message.
     let w = Worker::spawn(empty())
         .unwrap()
         .carrying(adds("x=5"), "cpython-3.13");
@@ -814,9 +772,7 @@ fn offering_the_same_artifact_twice_does_nothing() {
 
 #[test]
 fn the_artifact_cannot_be_swapped_once_the_session_is_open() {
-    // Staying quiet would leave the client believing it sent nodes that are not
-    // there: the session opened with the first artifact and that is what the
-    // worker has.
+    // Quiet would leave the client believing it sent nodes that are not there.
     let w = Worker::spawn(empty())
         .unwrap()
         .carrying(adds("x=5"), "rust");
@@ -856,8 +812,7 @@ fn before_greeting_the_artifact_can_still_be_swapped() {
 
 #[test]
 fn offering_an_artifact_to_a_worker_that_already_has_a_catalog_is_rejected() {
-    // It is not ignored: throwing away its catalog or silently keeping it would
-    // both be silently wrong answers.
+    // Not ignored: dropping or silently keeping it are both wrong answers.
     let w = Worker::spawn(Command::new(env!("CARGO_BIN_EXE_test-worker")))
         .unwrap()
         .carrying(adds("x=5"), "rust");
@@ -884,18 +839,12 @@ fn an_empty_worker_nobody_provisions_is_rejected() {
     assert!(said.contains("starts empty"), "{said}");
 }
 
-// This is the real use case. Everything above starts the worker from the test
-// itself, so it dies with it; here the worker stands up on its own, serves
-// whoever connects, and is still alive when the client leaves.
+// The real use case: the worker stands on its own and outlives the client.
 
 use std::io::BufRead;
 
-/// A worker standing on a port, and the guarantee that it stops.
-///
-/// A `Drop` and not a `kill()` on the last line of each test: a test that fails
-/// never reaches its last line, and the orphan keeps the test binary's inherited
-/// `stderr` open — so `cargo test` waits on that pipe instead of reporting the
-/// failure, until whatever timeout is watching gives up.
+/// A worker on a port that stops on drop: a test that fails never reaches its
+/// last line, and an orphan holds `stderr` open until something times out.
 struct Standing(std::process::Child);
 
 impl Drop for Standing {
@@ -905,11 +854,8 @@ impl Drop for Standing {
     }
 }
 
-/// Stands up a standing worker and returns it and its address.
-///
-/// It reports the address on `stdout` — where there is no wire — because it is
-/// asked for port `0`: picking a fixed number in a test is asking for two
-/// concurrent runs to collide.
+/// Stands one up and returns its address, asked for on port `0` so two runs
+/// cannot collide; it reports it on `stdout`, where there is no wire.
 fn standing(empty: bool) -> (Standing, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_test-worker"));
     cmd.args(["--listen", "127.0.0.1:0"]);
@@ -948,9 +894,7 @@ fn a_standing_worker_serves_whoever_connects() {
 
 #[test]
 fn the_worker_outlives_the_client_leaving() {
-    // What separates a worker from a subprocess: two different clients, one
-    // after the other, against the same process. If dying with the first were
-    // the behaviour, the second could not even connect.
+    // Two clients one after another against the same process.
     let (_standing, addr) = standing(false);
     let g = graph_with(&["where"], &[]);
     let g = on_hosts(g, &[("where", "worker1")]);
@@ -990,9 +934,7 @@ fn a_standing_empty_worker_is_provisioned_and_executes() {
 
 #[test]
 fn the_provisioned_catalog_survives_from_one_client_to_the_next() {
-    // The `have`/`want` cache, now between clients and not only between runs:
-    // the second client announces the same artifact and the worker answers that
-    // it already has it. `times` counts how many catalogs were built there.
+    // The cache between clients: the second announces the same artifact and is told.
     let (_standing, addr) = standing(true);
     let mut c = Catalog::new();
     c.insert("times", Arc::new(Add(0.0)));
@@ -1014,10 +956,8 @@ fn the_provisioned_catalog_survives_from_one_client_to_the_next() {
 
 #[test]
 fn a_client_is_not_left_working_against_another_ones_catalog() {
-    // A worker holds **one** catalog, and two clients at once can bring
-    // different artifacts. The second replaces it, and the first has to be told
-    // — executing whatever is now there would run somebody else's
-    // implementations, and with these ids it would do it in silence.
+    // One catalog and two clients: the second replaces it and the first must be told,
+    // or it would run somebody else's implementations under these ids, in silence.
     let (_standing, addr) = standing(true);
     let first = Worker::connect(&addr)
         .unwrap()
@@ -1056,10 +996,8 @@ fn connecting_where_there_is_nobody_is_reported_straight_away() {
 
 #[test]
 fn two_simultaneous_connections_against_the_same_standing_worker() {
-    // The deadlock the integration test caught: two branches of a wave, two
-    // connections, a single worker. If it served one at a time, the second
-    // would sit in the `accept` queue waiting for the first to release its own
-    // — and the first does not release it until the `forward` finishes.
+    // The deadlock the integration test caught: served one at a time, the second sits
+    // in `accept` until the first releases, and the first holds until its forward ends.
     let (_standing, addr) = standing(false);
     let (one, other) = (
         Worker::connect(&addr).unwrap(),
@@ -1087,9 +1025,7 @@ fn two_simultaneous_connections_against_the_same_standing_worker() {
 
 #[test]
 fn what_a_worker_already_kept_is_not_run_again() {
-    // The `Keeper` reaching the far side. `counts` answers how many times it has
-    // been asked **in that process**: a second run that answers `1` did not run
-    // it, and the only way it could answer without running is out of the store.
+    // `counts` answers per process: a second run answering `1` read it from the store.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
     let g = counting();
@@ -1104,8 +1040,7 @@ fn what_a_worker_already_kept_is_not_run_again() {
 
 #[test]
 fn without_a_keeper_the_same_worker_runs_it_every_time() {
-    // The other half, and it is the one that proves the test above is not a
-    // fiction: the same worker, the same graph, no keeper.
+    // The same worker and graph with no keeper, which proves the one above is real.
     let shared = Dir::new();
     let mut without = Command::new(env!("CARGO_BIN_EXE_test-worker"));
     without.args(["--store", &shared.path().to_string_lossy()]);
@@ -1118,8 +1053,7 @@ fn without_a_keeper_the_same_worker_runs_it_every_time() {
 
 #[test]
 fn the_name_of_what_ran_over_there_comes_back() {
-    // What makes the chain carry on **below** a slice that went away: whatever
-    // reads `counts` next is named out of the name it was given over there.
+    // What carries the chain below a slice that left: the next name is built on its.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
     let g = counting();
@@ -1151,9 +1085,7 @@ fn keeping(store: &std::path::Path) -> Command {
     cmd
 }
 
-/// `counts`, as both sides know it, and what is remembered of it: settled, so
-/// keeping its output is honest, and named, or there is nothing to build a key
-/// out of. All of it on the node, which is why it is one value and not two.
+/// `counts` settled and named, all of it on the node: one value and not two.
 fn counting() -> Graph<Checked> {
     let mut g = Graph::new();
     g.add("counts", Arc::new(Add(1.0)), "Counts").unwrap();
@@ -1179,10 +1111,8 @@ fn run_counting(g: &Graph<Checked>, w: &Worker) -> Value {
 
 #[test]
 fn a_client_that_keeps_nothing_still_lets_the_worker_keep() {
-    // What is remembered belongs to the **graph**, so it travels even when
-    // whoever coordinates has nowhere to keep anything of its own. Before this,
-    // the table only went out if there was a keeper here, and a worker with a
-    // store was told nothing about the nodes and could name none of them.
+    // What is remembered is the graph's, so it travels with no keeper here — before
+    // this, a worker with a store was told nothing and could name nothing.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
     let g = counting();
@@ -1202,8 +1132,7 @@ fn a_client_that_keeps_nothing_still_lets_the_worker_keep() {
     );
 }
 
-/// Keeps every fact and **when** it arrived, measured from a start the test
-/// gives it.
+/// Keeps every fact and when it arrived, from a start the test gives it.
 struct Told {
     began: Instant,
     seen: Mutex<Vec<(Fact, Duration)>>,
@@ -1218,9 +1147,7 @@ impl Told {
     }
 
     fn kinds(&self) -> Vec<String> {
-        // Owned: a `Fact::Said` carries a kind that came off a wire, so
-        // `flattened` borrows from the fact and there is nothing static to
-        // hand back.
+        // Owned: `flattened` borrows from a fact whose kind came off a wire.
         self.seen
             .lock()
             .unwrap()
@@ -1264,9 +1191,7 @@ fn what_a_real_worker_saw_comes_back_saying_it_was_that_worker() {
         .run(&plan, Value::number(0.0))
         .unwrap();
 
-    // `machine` first: the worker says what it looks like **before** the work
-    // rather than after, because a reading taken once the slice is over is a
-    // reading of a machine that has just stopped.
+    // `machine` first: a reading after the slice is of a machine that just stopped.
     assert_eq!(told.kinds(), ["machine", "ran", "ran", "left", "finished"]);
     let seen = told.seen.lock().unwrap();
     let (_, fields) = seen[1].0.flattened();
@@ -1287,10 +1212,8 @@ fn what_a_real_worker_saw_comes_back_saying_it_was_that_worker() {
 
 #[test]
 fn a_fact_arrives_while_the_work_is_still_going_and_not_with_the_answer() {
-    // The whole point of the slice, and the only assertion that can tell the
-    // two apart: `slow` takes 300 ms, so the fact about `a` — which ran before
-    // it — has to be here long before the answer is. Batched at the end, both
-    // would land together.
+    // `slow` takes 300 ms, so the fact about `a` lands long before the answer;
+    // batched at the end, both would arrive together.
     let g = graph_with(&["a", "slow"], &[("a", "slow")]);
     let g = on_hosts(g, &[("a", "worker1"), ("slow", "worker1")]);
     let worker = worker();

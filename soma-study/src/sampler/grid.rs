@@ -4,13 +4,8 @@ use super::Sampler;
 use super::drawing::span;
 use crate::{Dimension, Point, Setting, Space};
 
-/// Walk the whole space and stop.
-///
-/// The only scheme that **runs out**: `ask` answers `None` once every
-/// combination is handed out, which is how a study written as a `for` stops
-/// without being told a number. What is continuous is cut by `steps`, and an
-/// `Int` narrower than that is taken whole. **The first dimension varies
-/// fastest**, which is worth knowing when a grid is stopped early.
+/// Walk the whole space and stop: the only scheme that **runs out**, so `ask`
+/// answers `None` and a study written as a `for` ends without being told a number.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Grid {
     /// How many values to take from each continuous knob.
@@ -18,10 +13,8 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The `trial`-th combination, or `None` when there are no more.
-    ///
-    /// It looks at neither the finished trials nor a seed: a grid is a function
-    /// of the space and the index alone.
+    /// The `trial`-th combination, or `None` when there are no more. A function of the
+    /// space and the index alone: no seed, and no look at what finished.
     pub fn ask(
         &self,
         space: &Space,
@@ -41,8 +34,7 @@ impl Grid {
         Some(Point::of(settings))
     }
 
-    /// How many combinations there are — which is how many trials a grid search
-    /// **is**, and something a caller wants before it starts one.
+    /// How many combinations there are, which is how many trials a grid search **is**.
     pub fn total(&self, space: &Space) -> usize {
         if space.is_empty() {
             return 0;
@@ -61,8 +53,7 @@ fn nth(dimension: &Dimension, which: usize, many: usize) -> Setting {
         return Setting::Choice(options[which.min(options.len() - 1)].clone());
     }
     let (from, to) = span(dimension);
-    // With a single value there is no interval to divide, and the bottom is a
-    // less surprising answer than the middle.
+    // With one value there is no interval to divide, and the bottom surprises less.
     let place = if many <= 1 {
         from
     } else {

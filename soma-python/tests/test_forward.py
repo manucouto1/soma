@@ -102,16 +102,7 @@ def test_a_key_that_is_not_text_says_so(g):
 
 
 def test_what_a_node_keeps_outlives_the_run(g):
-    # The catalog holds **the node**, not a copy per run, so its state survives a
-    # `forward`. That is not incidental — a worker keeping its catalog is what
-    # lets an activation stay alive on the far side of a cut, which is what
-    # `Split` is built on.
-    #
-    # The other face is a trap, and this is where it is written down: a node that
-    # counts answers the second run differently from the first, and nothing
-    # warns. The engine promises the same **plan**, not that a node without
-    # memory is the only kind there is. What a node keeps is its own business,
-    # and now that it runs to the end on its own it is entirely so.
+    # The catalog holds the node and not a copy, so its state survives a `forward`.
     class Counts(Node):
         def __init__(self):
             self.times = 0

@@ -5,24 +5,19 @@ use super::{Pruner, Reason, Verdict};
 use crate::Goal;
 use std::fmt;
 
-/// Prune what is doing worse at this step than `p` percent of the others.
-///
-/// **The median pruner is `p = 50`**, which is why there is no `Median` scheme —
-/// [`median`](Percentile::median) is a constructor. What is compared is each
-/// trial's **best so far** and not its latest: one bad epoch is noise.
+/// Prune what is doing worse at this step than `p` percent of the others, so
+/// **the median pruner is `p = 50`** and needs no scheme of its own. Compares
+/// each trial's **best so far**, never its latest: one bad epoch is noise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Percentile {
-    /// Between `0` and `100`, and **the share that is kept** — a smaller one
-    /// prunes more, the way round optuna reads it. At `50` the better half
-    /// survives; at `0` everything but the best does not.
+    /// `0`..`100`, and **the share kept** — smaller prunes more, as optuna reads it.
     pub p: f64,
     /// Which way is better.
     pub goal: Goal,
-    /// No verdict before this many reports, however bad it looks. What buys a
-    /// slow starter the epochs it needs.
+    /// No verdict before this many reports, which buys a slow starter its epochs.
     pub warmup: usize,
-    /// No verdict until this many other trials have reached this step. Without
-    /// it the first trial to finish becomes the bar for everybody.
+    /// No verdict until this many others reached this step, or the first to finish
+    /// becomes the bar.
     pub startup: usize,
 }
 
@@ -49,8 +44,7 @@ impl Percentile {
             return Verdict::Continue;
         }
 
-        // Only the ones that got this far: a trial that stopped at step 2 says
-        // nothing about what is good at step 7.
+        // Only the ones that got this far: step 2 says nothing about step 7.
         let mut bar: Vec<f64> = others
             .iter()
             .filter(|curve| curve.len() > at)
@@ -61,8 +55,7 @@ impl Percentile {
         }
         bar.sort_by(|one, other| one.total_cmp(other));
 
-        // From the good end, whichever end that is: at `p = 50` both readings
-        // are the median, and the two directions stay symmetric away from it.
+        // From the good end, whichever it is, so the two directions stay symmetric.
         let bar = quantile(
             &bar,
             match self.goal {

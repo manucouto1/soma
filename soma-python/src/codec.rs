@@ -1,33 +1,16 @@
-//! Turning what only exists in this process into bytes, and back.
-//!
-//! `Opaque` was the one thing that could not leave. That frontier does not
-//! disappear here, it **moves**: from *the variant* to *the variant nobody
-//! registered a codec for*.
+//! Turning what only exists in this process into bytes, and back — so the frontier
+//! moves from *the opaque variant* to *the one nobody registered a codec for*.
 //!
 //! ```python
 //! codec("torch.Tensor", torch.Tensor, dump=..., load=...)
 //! ```
 //!
-//! What this crate fills is [`Codecs`], and that is all — opaques out on the way
-//! in, opaques back on the way out, so the wire never learns what one carries. A
-//! **store** wants the same two passes and gets the same answer: what a tensor
-//! weighs written down is one question. So there is no second type for it, and
-//! `somatize_store` still never learns Python exists.
-//!
-//! The shape of a packed opaque lives in the core, beside the trait, so that what
-//! this side writes and what `data/` writes are the same thing:
-//!
 //! ```text
 //! {"__soma_opaque__": "torch.Tensor", "bytes": b"..."}
 //! ```
 //!
-//! A user whose own map has that exact key gets it read back as an opaque. Known
-//! and accepted: the alternative is a variant in the core's `Value` that exists
-//! only because Python is behind it.
-//!
-//! What `load` gives back is a **leaf**: the graph that produced it is gone. That
-//! is why a cached prefix has to be frozen, checked before running rather than
-//! discovered as a net that quietly stopped training.
+//! What `load` gives back is a **leaf**: the graph that produced it is gone, which
+//! is why a cached prefix has to be frozen.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -37,21 +20,16 @@ use somatize_core::Value;
 use somatize_core::{Codec, CodecError, anything_written, as_written, written_down};
 use somatize_data::{Frame, Ipc};
 
-/// What is registered, by the name it was registered under: `kind → (type,
-/// dump, load)`. A Python dict, because it holds Python objects and because it
-/// is walked in registration order — the first type that matches wins, which is
-/// what makes registering a subclass after its base work.
+/// What is registered, `kind → (type, dump, load)`. Walked in registration order,
+/// so a subclass registered after its base wins.
 static CODECS: GILOnceCell<Py<PyDict>> = GILOnceCell::new();
 
 fn codecs(py: Python<'_>) -> &Bound<'_, PyDict> {
     CODECS.get_or_init(py, || PyDict::new(py).unbind()).bind(py)
 }
 
-/// Says how objects of a type are written down and read back.
-///
-/// `dump(obj) -> bytes` and `load(bytes) -> obj`. The `kind` is what gets
-/// written beside the bytes, so it is what a store keeps forever: name it after
-/// the type, not after the run.
+/// How objects of a type are written down and read back. The `kind` is what a store
+/// keeps forever: name it after the type, not after the run.
 #[pyfunction]
 #[pyo3(signature = (kind, of_type, *, dump, load))]
 pub fn codec(
@@ -75,8 +53,7 @@ pub fn codecs_registered(py: Python<'_>) -> Vec<String> {
         .collect()
 }
 
-/// The same two passes, for a wire instead of a store. Nothing of its own: a
-/// unit struct, because the registry it reads is the process's.
+/// The same two passes for a wire. A unit struct: the registry is the process's.
 pub struct Codecs;
 
 impl Codec for Codecs {
@@ -89,8 +66,7 @@ impl Codec for Codecs {
     }
 }
 
-/// Every opaque in there, written down. Whatever carries none comes back
-/// untouched and without the GIL ever being taken.
+/// Every opaque in there, written down, without taking the GIL if there are none.
 pub(crate) fn pack(value: &Value) -> Result<Value, String> {
     if value.travels() {
         return Ok(value.clone());
@@ -100,10 +76,8 @@ pub(crate) fn pack(value: &Value) -> Result<Value, String> {
 
 fn written(py: Python<'_>, value: &Value) -> PyResult<Value> {
     Ok(match value {
-        // Not everything opaque came from Python. A frame did not, and it does
-        // not need a registry: what it weighs is Arrow IPC and `data/` says so.
-        // Two codecs in one process is what a graph carrying tensors **and**
-        // rows is, and this is the one that asks each in turn.
+        // Not everything opaque came from Python: a frame weighs Arrow IPC, and a graph
+        // carrying tensors **and** rows asks each codec in turn.
         Value::Opaque(_) if Frame::of(value).is_some() => Ipc
             .packed(value)
             .map_err(|e| PyValueError::new_err(e.to_string()))?,
@@ -153,11 +127,7 @@ fn codec_for<'py>(
     if let Some(found) = matching(py, obj)? {
         return Ok(found);
     }
-    // The same second chance as reading back, asked the other way round: there
-    // no object had arrived and the `kind` was the only name; here the object is
-    // in hand and its type is the name. That the two meet is not luck — a kind
-    // is named after the type, which is what makes a record readable by hand
-    // years later.
+    // The same second chance, the other way round: a kind is named after the type.
     for name in type_names(obj)? {
         summon(py, &name);
     }
@@ -182,9 +152,7 @@ pub(crate) fn unpack(value: &Value) -> Result<Value, String> {
 
 fn read(py: Python<'_>, value: &Value) -> PyResult<Value> {
     if let Some((kind, bytes)) = as_written(value) {
-        // Asked before the registry and not after: the format is ours, and a
-        // user who registered something under this name would be overriding
-        // what a frame is rather than adding to it.
+        // Before the registry: the format is ours, and a user would be overriding it.
         if kind == Frame::KIND {
             return Ipc
                 .unpacked(value)
@@ -215,11 +183,8 @@ fn read(py: Python<'_>, value: &Value) -> PyResult<Value> {
 fn named<'py>(py: Python<'py>, kind: &str) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     let entry = match codecs(py).get_item(kind)? {
         Some(entry) => Some(entry),
-        // Nothing registers it **yet**. What wrote these bytes may be a codec
-        // this library ships and this process never had a reason to import —
-        // a worker being the case, since it starts empty. Asked here and not on
-        // standing up, because here it is known to be needed: something written
-        // by it has just arrived.
+        // Nothing registers it **yet**: a worker starts empty, and what wrote these bytes
+        // may be a codec this process never imported.
         None => {
             summon(py, kind);
             codecs(py).get_item(kind)?
@@ -249,9 +214,7 @@ fn matching<'py>(
     Ok(None)
 }
 
-/// What this object's type is called, and every type it inherits from, the way a
-/// codec would have been named after it. The whole line, so an `nn.Parameter`
-/// finds the codec registered for a tensor.
+/// Its type and everything it inherits, so an `nn.Parameter` finds a tensor's codec.
 fn type_names(obj: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let mut names = Vec::new();
     for class in obj.get_type().mro().iter() {
@@ -268,10 +231,8 @@ fn type_names(obj: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     Ok(names)
 }
 
-/// Imports whoever registers this kind, if it is one of this library's.
-///
-/// Says nothing when it cannot: the caller is about to fail with the name of
-/// what is missing, and that message is the better one.
+/// Imports whoever registers this kind. Silent on failure: the caller's message
+/// names what is missing and reads better.
 fn summon(py: Python<'_>, kind: &str) {
     let _ = py
         .import("somatize._codecs")

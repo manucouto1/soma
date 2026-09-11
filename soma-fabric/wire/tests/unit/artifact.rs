@@ -1,8 +1,7 @@
 //! What an empty worker is provisioned with.
 //!
-//! There is little to check because this crate does not interpret the bytes.
-//! What does get pinned down is the split between the cheap half — the name —
-//! and the heavy one, which is what makes the `have`/`want` worth having.
+//! Little to check: the split between the cheap half — the name — and the heavy
+//! one is what makes the `have`/`want` worth having.
 
 use somatize_fabric_wire::{Artifact, Label};
 
@@ -17,8 +16,7 @@ fn an_artifact_is_a_kind_an_identity_and_some_bytes() {
 
 #[test]
 fn the_label_is_the_name_without_the_weight() {
-    // The cheap half of the greeting: asking "do you have it?" must not put a
-    // single byte of the catalog on the wire.
+    // Asking "do you have it?" must not put a byte of the catalog on the wire.
     let a = Artifact::new("pickle", "sha256:abc", vec![0xff; 10_000]);
 
     assert_eq!(
@@ -32,9 +30,7 @@ fn the_label_is_the_name_without_the_weight() {
 
 #[test]
 fn two_artifacts_with_the_same_name_and_different_bytes_share_a_label() {
-    // The consequence of the id being set by whoever produces the artifact:
-    // here we only compare strings, and saying two are the same one is their
-    // call, not ours.
+    // The id is the producer's: saying two are the same one is their call.
     let a = Artifact::new("pickle", "v1", vec![1]);
     let b = Artifact::new("pickle", "v1", vec![2]);
 

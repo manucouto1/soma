@@ -1,5 +1,4 @@
-//! Groups whole, and among the ways of doing that the one that leaves the
-//! classes most even.
+//! Groups whole, and of those the cut leaving the classes most even.
 
 use super::dealing::{assemble, checked, grouped_by, heaviest_first, in_order};
 use super::{Fold, Partition, PartitionError};
@@ -7,14 +6,8 @@ use crate::Samples;
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// The two constraints at once, which is where they stop composing cleanly:
-/// with the groups kept whole, exact strata are usually **not reachable at
-/// all**. So this is greedy and approximate, and says so — sklearn's
-/// `StratifiedGroupKFold` is greedy for the same reason, because the exact
-/// problem is a bin packing.
-///
-/// Needs both [`by_class`](Samples::by_class) and
-/// [`in_groups`](Samples::in_groups).
+/// Both constraints at once, where they stop composing: with groups kept whole,
+/// exact strata are usually **unreachable**, so this is greedy and says so.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StratifiedGrouped {
     /// How many folds.
@@ -72,8 +65,7 @@ fn tally(indices: &[usize], strata: &[u32], classes: &[u32]) -> Vec<usize> {
     counts
 }
 
-/// The fold where putting this group leaves the classes most evenly spread.
-/// Decided once per group and never revisited.
+/// The fold where this group leaves the classes most even, decided once.
 fn evenest(carried: &[Vec<usize>], mine: &[usize], classes: usize) -> usize {
     let mut best = 0;
     let mut best_spread = f64::MAX;
@@ -98,8 +90,7 @@ fn evenest(carried: &[Vec<usize>], mine: &[usize], classes: usize) -> usize {
     best
 }
 
-/// How far from equal a spread is. Standard deviation, unnormalised: only its
-/// ordering is used.
+/// How far from equal a spread is; unnormalised, since only its order is used.
 fn deviation(values: &[f64]) -> f64 {
     let mean = values.iter().sum::<f64>() / values.len() as f64;
     (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt()

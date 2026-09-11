@@ -1,8 +1,4 @@
-"""Fake nodes, shared by every test.
-
-None of them declares what "kind" it is: what tells them apart is the transition
-they return.
-"""
+"""Fake nodes, shared by every test. None of them declares what kind it is."""
 
 import pytest
 

@@ -1,9 +1,7 @@
 //! What somebody said, against a store in a temporary directory.
 //!
-//! A real `Local` and not a double: what is being defended is that nothing is
-//! ever lost and that the last word wins, and both of those are claims about
-//! how a store behaves under two writers. A double would agree with the belief
-//! rather than with the store.
+//! A real `Local` and not a double: what is defended is how a store behaves under
+//! two writers, and a double would agree with the belief instead.
 
 use somatize_store::Local;
 use somatize_tree::journal::{Journal, Verdict};
@@ -24,8 +22,7 @@ fn a_commit_nobody_judged_has_no_verdict() {
 
 #[test]
 fn what_a_verdict_is_means_the_last_one_anybody_claimed() {
-    // The whole reason this is append-only. Changing your mind is saying
-    // something else, not editing what you said.
+    // Why it is append-only: changing your mind is saying something else.
     let (_at, kept) = somewhere();
     let journal = Journal::of("t", &kept);
 
@@ -49,8 +46,7 @@ fn what_a_verdict_is_means_the_last_one_anybody_claimed() {
 
 #[test]
 fn and_the_one_before_it_is_still_there() {
-    // An `invalid` that turned out to be a misreading is the most instructive
-    // thing in an investigation. Overwriting it would throw that away.
+    // A mistaken `invalid` is the most instructive thing here; overwriting loses it.
     let (_at, kept) = somewhere();
     let journal = Journal::of("t", &kept);
     journal
@@ -91,8 +87,7 @@ fn a_note_does_not_overwrite_a_verdict() {
 
 #[test]
 fn nobody_saying_something_at_the_same_time_loses_it() {
-    // The property the store's `claim` is for, and the reason this is not a
-    // row somebody updates: two machines on one NFS mount both get heard.
+    // What `claim` is for: two machines on one NFS mount both get heard.
     let (_at, kept) = somewhere();
     let kept = &kept;
 
@@ -121,8 +116,7 @@ fn nobody_saying_something_at_the_same_time_loses_it() {
 
 #[test]
 fn two_investigations_in_one_store_do_not_see_each_other() {
-    // A store holds whatever anybody put in it, which is why `tree` is in the
-    // name and why reading is a question rather than an assumption.
+    // A store holds whatever anybody put there, so reading is a question.
     let (_at, kept) = somewhere();
     Journal::of("one", &kept)
         .say("abc", Some(Verdict::Invalid), "me", "mine")
@@ -147,10 +141,8 @@ fn a_verdict_nobody_defined_is_refused_rather_than_guessed_at() {
 
 #[test]
 fn a_withdrawn_word_leaves_the_prose_and_loses_only_the_verdict() {
-    // The whole of the migration. An old record saying `verdict=dead-end` no
-    // longer reads as a verdict, so it comes back as a note — with the writing
-    // intact, which was always the part worth keeping — rather than breaking
-    // the reading or, worse, slipping through as if it still meant something.
+    // An old `verdict=dead-end` comes back as a note, writing intact, rather than
+    // breaking the reading or slipping through as if it still meant something.
     for withdrawn in ["promising", "dead-end", "superseded"] {
         assert_eq!(
             Verdict::read(withdrawn),

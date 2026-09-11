@@ -1,20 +1,14 @@
 //! Where a node runs.
 //!
-//! An enum and not a validated `String` so that a typo is an error **at
-//! declaration time**: `.on("cude:0")` fails where it was written, instead of
-//! turning into a torch `RuntimeError` halfway through a run.
-//!
-//! The price is that the vocabulary becomes ours rather than torch's, and it can
-//! be paid because **the core does not `match` on a `Device` anywhere else** —
-//! it only carries it to the node. Adding a variant is three lines and nowhere
-//! else stops compiling. Only the ones with a consumer today are here.
+//! An enum so a typo fails where it was written, not as a torch `RuntimeError`
+//! halfway through a run. Nothing in the core matches on one, so adding a
+//! variant breaks nothing.
 
 use std::fmt;
 use std::str::FromStr;
 
-/// The place where a node executes. It travels **as text**, through
-/// [`Display`](fmt::Display) and [`FromStr`]: a variant number would break
-/// silently the day the enum grows in the middle.
+/// The place where a node executes. Travels as text, since a variant number
+/// would break the day the enum grows in the middle.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(
     feature = "serde",
@@ -24,19 +18,16 @@ use std::str::FromStr;
 pub enum Device {
     /// The processor.
     Cpu,
-    /// A CUDA GPU, by index. Mandatory: bare `"cuda"` is thread state in torch,
-    /// and to whoever is placing that is not a placement.
+    /// A CUDA GPU, by index — mandatory, since bare `"cuda"` is thread state.
     Cuda(usize),
-    /// Torch's `meta` device: shape and dtype, without memory or compute. The
-    /// only one that proves a placement is obeyed on any machine.
+    /// Shape and dtype without memory: the one that proves placement anywhere.
     Meta,
 }
 
 impl FromStr for Device {
     type Err = DeviceError;
 
-    /// `cpu`, `cuda:0`, `meta`. Exactly as torch writes them, so what reaches
-    /// the node can be handed to `.to()` without translating anything.
+    /// `cpu`, `cuda:0`, `meta` — as torch writes them, so `.to()` takes them.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         if s.is_empty() {
             return Err(DeviceError::Malformed(s.to_string()));

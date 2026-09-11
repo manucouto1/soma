@@ -1,8 +1,7 @@
 //! A temporary directory, without a dependency for it.
 //!
-//! Shared by whoever needs a store of their own: everything about a store is
-//! tested against a real directory, because what is being tested is precisely
-//! that two processes could share it.
+//! Everything about a store is tested against a real one, because what is tested
+//! is that two processes could share it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

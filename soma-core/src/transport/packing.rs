@@ -2,14 +2,8 @@
 
 use crate::{Codec, Keeper, KeeperError, Kept, Key, Value};
 
-/// Whatever a [`Codec`] can write down, kept — by a [`Keeper`] that never finds
-/// out any of it was ever anything but bytes.
-///
-/// A store and a wire ask an opaque value the same question, so the pair
-/// `(keeper, codec)` is wired up once here rather than once per tenant. What is
-/// decided here is that the directions are **not** symmetrical: failing to
-/// *name* a value costs the name and the run goes on, while failing to keep it
-/// or to read it back is the keeper's error.
+/// Whatever a [`Codec`] can write down, kept by a [`Keeper`] that only ever sees
+/// bytes. Failing to *name* costs the name; failing to keep is an error.
 pub struct Packing<'a> {
     inner: &'a dyn Keeper,
     codec: &'a dyn Codec,
@@ -31,8 +25,7 @@ impl Keeper for Packing<'_> {
         self.inner.combine(parts)
     }
 
-    /// Straight through: whether something is kept is a question about names,
-    /// and a codec has nothing to say about a name.
+    /// Straight through: a codec has nothing to say about a name.
     fn present(&self, keys: &[&Key]) -> Result<Vec<bool>, KeeperError> {
         self.inner.present(keys)
     }

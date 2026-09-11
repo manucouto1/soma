@@ -1,7 +1,5 @@
-//! A store that is a directory. The one that works today, with no dependencies
-//! beyond hashing and a text format, because a shared folder is what there
-//! already is. [`Bucket`](crate::Bucket) is the other one and lays its bytes out
-//! exactly like this, so one can be copied onto the other.
+//! A store that is a directory, laid out exactly as [`Bucket`](crate::Bucket) lays
+//! a bucket, so one can be copied onto the other.
 //!
 //! ```text
 //! <root>/blobs/ab/sha256_abc…    the bytes, named by their content
@@ -9,10 +7,8 @@
 //! <root>/tmp/…                   where a write lands before its rename
 //! ```
 //!
-//! The two directory characters come from the **hash** and not the front of the
-//! digest, which is the same in all of them. A record's file is named by the
-//! digest **of the name**: no filesystem takes every string a caller can invent,
-//! and the name itself is inside the record, so `grep` still finds it.
+//! A record's file is named by the digest **of the name**: no filesystem takes
+//! every string a caller can invent, and the name is inside the record anyway.
 
 use crate::store::{read_record, record};
 use crate::{Bound, Digest, Meta, Store, StoreError};
@@ -21,9 +17,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// So no two writes of this process pick the same landing spot. A counter and
-/// not a clock: the pid separates processes, but two threads can read the same
-/// nanosecond, and then one of them lands on the other's bytes.
+/// So no two writes pick one landing spot. A counter, not a clock: two threads can
+/// read the same nanosecond.
 static LANDINGS: AtomicU64 = AtomicU64::new(0);
 
 /// A store kept in a directory.
@@ -51,9 +46,7 @@ impl Local {
         self.root.join("names").join(head).join(rest)
     }
 
-    /// Writes it somewhere else and moves it into place, which is what makes a
-    /// half-written file impossible to read: a rename either happened or did
-    /// not.
+    /// Writes elsewhere and moves it in: a rename either happened or did not.
     fn land(&self, at: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         if let Some(directory) = at.parent() {
             fs::create_dir_all(directory).map_err(io_error)?;
@@ -63,9 +56,8 @@ impl Local {
         fs::rename(&landing, at).map_err(io_error)
     }
 
-    /// A path nobody else is writing to: this process, and a number that only
-    /// goes up. Inside the store's own `tmp`, so that landing it is a move
-    /// within one filesystem and never a copy.
+    /// A path nobody else is writing to, inside the store's own `tmp` so landing it is
+    /// a move and never a copy.
     fn landing(&self) -> PathBuf {
         self.root.join("tmp").join(format!(
             "{}-{}",
@@ -106,10 +98,8 @@ impl Store for Local {
         let written = record(name, digest, meta)?;
         let landing = self.landing();
         fs::write(&landing, &written).map_err(io_error)?;
-        // **`link` and not `rename`**, which is the whole difference: a rename
-        // replaces what is there and would hand the same work to everybody, and
-        // `link` fails when the name is taken. It is also the one that has
-        // always been trusted over NFS, where `O_EXCL` has not.
+        // `link` and not `rename`: a rename replaces and would hand the same work to
+        // everybody. It is also what has always been trusted over NFS, where `O_EXCL` has not.
         let taken = match fs::hard_link(&landing, &at) {
             Ok(()) => true,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
@@ -118,8 +108,7 @@ impl Store for Local {
                 return Err(io_error(e));
             }
         };
-        // The temporary is the second name for the same bytes, and one name is
-        // enough. Failing to tidy up is not failing to claim.
+        // One name for these bytes is enough; failing to tidy is not failing to claim.
         let _ = fs::remove_file(&landing);
         Ok(taken)
     }
@@ -140,8 +129,7 @@ impl Store for Local {
                 all.push(read_record(&fs::read(record).map_err(io_error)?)?);
             }
         }
-        // By time, and by name within the same second, so two runs of this see
-        // the same thing.
+        // By time, and by name within a second, so two runs see the same thing.
         all.sort_by(|a, b| (a.when, &a.name).cmp(&(b.when, &b.name)));
         Ok(all)
     }

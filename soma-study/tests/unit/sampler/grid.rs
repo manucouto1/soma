@@ -19,8 +19,7 @@ fn space() -> Space {
 
 #[test]
 fn how_many_combinations_there_are_is_askable_before_starting() {
-    // Which is how many trials a grid search *is*, and a caller wants it before
-    // it opens the loop.
+    // How many trials a grid search *is*, wanted before the loop opens.
     assert_eq!(Grid { steps: 3 }.total(&space()), 6);
     assert_eq!(Grid { steps: 3 }.total(&Space::new()), 0);
 }
@@ -72,8 +71,7 @@ fn both_ends_of_a_range_are_taken_and_not_just_the_inside() {
 
 #[test]
 fn the_first_knob_varies_fastest() {
-    // Worth knowing when a grid is stopped early: consecutive trials differ in
-    // the knob declared first.
+    // Stopped early, consecutive trials differ in the knob declared first.
     let grid = Grid { steps: 3 };
     let space = space();
     let opt = |trial| grid.ask(&space, trial, &[]).unwrap().get("opt").cloned();

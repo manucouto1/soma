@@ -1,24 +1,9 @@
-//! A broker inside the client's own process.
+//! A broker inside the client's own process: the deployment that needs no
+//! platform and no head node, on the same path as the others.
 //!
-//! The first of the three deployments and the one that makes soma work with no
-//! platform, no head node and no internet: a client that has no session falls
-//! back to this and the graph runs on whatever workers it can reach. Not a
-//! degraded mode with its own code — the same path with another broker.
-//!
-//! It is a thread and the messages are really serialized, and neither is waste.
-//! What crosses here is a rendezvous: a run with four workers is nine messages,
-//! a few tens of microseconds all told, once, outside the loop. **The broker is
-//! in the control route and steps out of the cargo one**, so the price of being
-//! honest here is not measurable there — and being honest buys the messages
-//! being exercised for real from the first day, by a round trip that actually
-//! happens.
-//!
-//! One thread, and it must not become a hang. The failure this type exists not
-//! to have is a client blocked forever on an answer that is never coming, so
-//! every channel operation maps to [`Unanswered::Gone`] and never to an
-//! `unwrap`, pinned by a test — which is why [`Embedded::served_by`] is public:
-//! without a way to stand up a desk that fails, the one failure mode worth
-//! testing is the one that cannot be.
+//! One thread, and it must not become a hang — every channel operation maps to
+//! `Unanswered::Gone` and never an `unwrap`, which is why `served_by` is public:
+//! the one failure worth testing needs a desk that fails.
 
 use crate::{Ask, Host, Path, Reply, Unreadable};
 use std::collections::BTreeMap;
@@ -29,59 +14,42 @@ use std::thread::JoinHandle;
 
 /// A broker running on a thread of this process.
 pub struct Embedded {
-    /// The way in, behind a lock for the same reason the wire's `Worker` holds
-    /// one: this has to be `Sync` so two branches of a wave can reach it at
-    /// once, and one channel does not fit two conversations halfway through.
-    ///
-    /// `Option` so that [`Drop`] can let it go **before** joining: the thread
-    /// ends when its end of the channel closes, and joining first would wait
-    /// for something that is waiting for us.
+    /// The way in, locked so a wave's branches do not share a conversation. `Option`
+    /// so `Drop` releases it **before** joining, or each waits for the other.
     desk: Mutex<Option<Sender<Errand>>>,
-    /// Whether the session has been opened. **Once per broker and not once per
-    /// host**: a greeting belongs to the conversation, and a run across four
-    /// workers that sent four of them would be asking one question four times.
+    /// Whether the session is open. Once per broker, not per host: a greeting belongs
+    /// to the conversation.
     greeted: Mutex<bool>,
-    /// So the thread is joined rather than left behind. `Option` for the same
-    /// reason: `Drop` has to take it.
+    /// So the thread is joined rather than left behind; `Option` so `Drop` can take it.
     thread: Option<JoinHandle<()>>,
 }
 
-/// One question and where its answer goes. Bytes in both directions, because
-/// the point is that this is the same conversation a socket will carry.
+/// One question and where its answer goes, in bytes, as a socket would carry it.
 struct Errand {
     asked: Vec<u8>,
     back: Sender<Vec<u8>>,
 }
 
 impl Embedded {
-    /// A broker that knows where these hosts are.
-    ///
-    /// The listing is fixed when the broker opens and the thread owns it, which
-    /// is why there is no lock around it and no way for two threads to disagree
-    /// about where `w1` is. A host that has to be added is a broker that has to
-    /// be opened.
+    /// A broker that knows where these hosts are. The listing is fixed at opening and
+    /// owned by the thread, so nothing locks it and nothing can disagree.
     pub fn open(listing: impl IntoIterator<Item = (Host, Path)>) -> Self {
         let listing: BTreeMap<Host, Path> = listing.into_iter().collect();
         Self::served_by(move |ask| answer(&listing, ask))
     }
 
-    /// A broker whose answers come from `desk`.
-    ///
-    /// Public for one reason, and a present one: the worst thing this type can
-    /// do is turn a panic into a hang, and there is no way to test that a desk
-    /// which fails is reported as a failure without being able to stand one up.
+    /// A broker whose answers come from `desk`. Public so a desk that fails can be
+    /// stood up: the worst this type can do is turn a panic into a hang.
     pub fn served_by(mut desk: impl FnMut(Ask) -> Reply + Send + 'static) -> Self {
         let (to_desk, errands) = channel::<Errand>();
         let thread = std::thread::Builder::new()
             .name("soma-broker".into())
             .spawn(move || {
-                // Ends when the last sender goes, which is this broker being
-                // dropped. No stop message and nothing to forget to send.
+                // Ends when the last sender goes: no stop message to forget to send.
                 for errand in errands {
                     let reply = match Ask::from_bytes(&errand.asked) {
                         Ok(ask) => desk(ask),
-                        // Not a panic: somebody spoke a language this does not
-                        // read, and saying so is the answer.
+                        // Not a panic: somebody spoke a language this does not read.
                         Err(why) => Reply::Refused(why.to_string()),
                     };
                     let said = reply
@@ -99,11 +67,8 @@ impl Embedded {
         }
     }
 
-    /// Opens the session, if it was not open.
-    ///
-    /// Idempotent on purpose: whoever needs a rendezvous calls this first and
-    /// does not have to know whether somebody else already did. A refusal is a
-    /// refusal of the **session**, which is why it is not swallowed and retried.
+    /// Opens the session if it was not open. Idempotent, so whoever needs a rendezvous
+    /// calls it without knowing who else did.
     pub fn greet(&self) -> Result<(), Unanswered> {
         let mut greeted = match self.greeted.lock() {
             Ok(greeted) => greeted,
@@ -124,12 +89,8 @@ impl Embedded {
         }
     }
 
-    /// Says something and waits for the answer.
-    ///
-    /// Every message has exactly one answer except [`Ask::Done`], which has
-    /// none — use [`Embedded::done`] for that one. Asking it here is refused
-    /// rather than waited on, because the alternative is the hang this type is
-    /// built not to have.
+    /// Says something and waits for the answer. `Ask::Done` has none and is refused
+    /// rather than waited on, which would be the hang this type avoids.
     pub fn ask(&self, ask: &Ask) -> Result<Reply, Unanswered> {
         if let Ask::Done { .. } = ask {
             return Err(Unanswered::NoAnswerToThat);
@@ -140,11 +101,8 @@ impl Embedded {
         Reply::from_bytes(&said).map_err(Unanswered::Garbled)
     }
 
-    /// Lets a rendezvous go. Nothing answers, and nothing is waited for.
-    ///
-    /// An embedded broker holds nothing, so nothing is released. It is sent
-    /// anyway because the same client code talks to a broker that does hold
-    /// things.
+    /// Lets a rendezvous go. Nothing here holds anything; sent anyway, since the same
+    /// client code talks to a broker that does.
     pub fn done(&self, host: &Host) -> Result<(), Unanswered> {
         let (back, _) = channel();
         self.post(&Ask::Done { host: host.clone() }, back)
@@ -154,8 +112,7 @@ impl Embedded {
         let asked = ask.to_bytes().map_err(Unanswered::Garbled)?;
         let desk = match self.desk.lock() {
             Ok(desk) => desk,
-            // A poisoned lock is a panic somebody already heard about. The
-            // channel underneath is still a channel.
+            // A poisoned lock is a panic somebody already heard about.
             Err(poisoned) => poisoned.into_inner(),
         };
         desk.as_ref()
@@ -165,10 +122,7 @@ impl Embedded {
     }
 }
 
-/// What an embedded broker answers, given what it knows.
-///
-/// A free function and not a method so that it is the thread's: the listing
-/// moves in when the broker opens and never comes back out.
+/// What an embedded broker answers. A free function, so the listing is the thread's.
 fn answer(listing: &BTreeMap<Host, Path>, ask: Ask) -> Reply {
     match ask {
         Ask::Hello { protocol, .. } => Reply::to_greeting(protocol),
@@ -178,8 +132,7 @@ fn answer(listing: &BTreeMap<Host, Path>, ask: Ask) -> Reply {
                 // No policy here, so nothing is taking it back.
                 good_for: None,
             },
-            // Naming what it does know, because the usual cause is a typo in an
-            // `.at()` and the list is three names long.
+            // Naming what it knows: the usual cause is a typo in an `.at()`.
             None => Reply::Unreachable(match listing.is_empty() {
                 true => format!(
                     "the graph sends work to `{host}` and this broker has no hosts listed at all"
@@ -201,9 +154,8 @@ fn answer(listing: &BTreeMap<Host, Path>, ask: Ask) -> Reply {
     }
 }
 
-/// The last resort when even the refusal will not encode. It cannot happen with
-/// today's messages, but the alternative is an `unwrap` on the one thread whose
-/// panic is a client that waits forever.
+/// The last resort when even the refusal will not encode, since an `unwrap` here
+/// is a client that waits forever.
 fn unanswerable(why: &str) -> Vec<u8> {
     Reply::Refused(format!(
         "the broker could not put its own answer into bytes: {why}"
@@ -213,13 +165,9 @@ fn unanswerable(why: &str) -> Vec<u8> {
 }
 
 impl Drop for Embedded {
-    /// Lets the channel go, then waits for the thread. In that order: the
-    /// thread's loop ends when the last sender is dropped, so joining first
-    /// would be waiting for something that is waiting for us.
+    /// Releases the channel, then joins. In that order, or each waits for the other.
     fn drop(&mut self) {
-        // The same shape as everywhere else a lock is taken here: a poisoned
-        // one is a panic somebody already heard about, and the channel under it
-        // is still a channel. `take` drops the sender there and then.
+        // A poisoned lock is a panic somebody already heard about.
         let mut desk = match self.desk.lock() {
             Ok(desk) => desk,
             Err(poisoned) => poisoned.into_inner(),
