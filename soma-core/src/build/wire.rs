@@ -31,24 +31,11 @@ struct Parts {
     edges: Vec<(NodeId, NodeId)>,
     heads: Vec<NodeId>,
     terminals: Vec<NodeId>,
-    /// The ones that already have a device. An id appears at most once.
     devices: HashMap<NodeId, Device>,
-    /// The ones that already have a host. Separate from the devices so that
-    /// `.on(...)` does not shadow an inner `.at(...)`, or the other way round.
     hosts: HashMap<NodeId, Host>,
-    /// What implements each one. Filled where the concrete type is still known,
-    /// which is [`node`] and nowhere else: from there on it is an `Arc<dyn
-    /// Node>` and the name is gone.
     identities: HashMap<NodeId, String>,
-    /// The ones settled, each with the digest of the state they are settled at —
-    /// never one here, because hashing weights is torch's job and this is the
-    /// core.
     frozen: HashMap<NodeId, Option<String>>,
-    /// The ones worth keeping, each with its salt — likewise never one here:
-    /// telling apart two runs the key cannot is a knob for whoever runs them,
-    /// and it is [`Memory::cache`] for anyone who wants it.
     cached: HashMap<NodeId, Option<String>>,
-    /// The ones that map over the items of their input.
     mapped: Vec<NodeId>,
 }
 
