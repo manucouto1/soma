@@ -4,8 +4,8 @@ use crate::counting::Counting;
 use crate::frame::batch;
 use crate::parquet::{holding, numbers, reading};
 use crate::tempdir;
-use somatize_core::{Codec, Packing};
-use somatize_core::{Executor, Value, compile};
+use somatize_core::{Codec, Packing, Plan};
+use somatize_core::{Executor, Value};
 use somatize_data::{Frame, Ipc, Parquet, Span};
 use somatize_store::{Cache, Local};
 use std::sync::Arc;
@@ -80,7 +80,7 @@ fn a_kept_frame_means_the_dataset_is_not_opened_again() {
     let asked = || {
         let source = Parquet::at(store.clone(), "data/numbers").unwrap();
         let (graph, rows) = reading(source, true);
-        let plan = compile(&graph).unwrap();
+        let plan = Plan::of(&graph).unwrap();
         let cache = Cache::over(store.as_ref());
         let packing = Packing::over(&cache, &Ipc);
         let out = Executor::new(&graph)

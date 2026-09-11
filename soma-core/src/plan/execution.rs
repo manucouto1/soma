@@ -142,7 +142,7 @@ impl<'a> Executor<'a> {
         let last = self.walk(plan, &input, &mut produced, &mut keys, &unneeded)?;
 
         // A graph's output is its leaves': one gives a value, several a map.
-        let leaves = terminals(plan);
+        let leaves = plan.terminals();
         Ok(match leaves.as_slice() {
             [] | [_] => last,
             many => Value::map(
@@ -471,7 +471,7 @@ impl<'a> Executor<'a> {
             .map(|(_, transport)| *transport)
             .ok_or_else(|| RunError::NoTransport(host.clone()))?;
 
-        let reads = needs(inner);
+        let reads = inner.needs();
         let known: Vec<(NodeId, Value)> = reads
             .iter()
             .filter_map(|id| produced.get(id).map(|value| (id.clone(), value.clone())))
@@ -634,23 +634,7 @@ impl<'a> Executor<'a> {
             .map(|((node, _), _)| node)
             .collect();
 
-        let mut needed: HashSet<NodeId> = HashSet::new();
-        let mut asking: Vec<NodeId> = terminals(plan);
-        while let Some(node) = asking.pop() {
-            if !needed.insert(node.clone()) || kept.contains(&node) {
-                continue;
-            }
-            for step in plan.steps().filter(|step| *step.node == node) {
-                asking.extend(step.from.iter().cloned());
-            }
-        }
-        let unneeded = plan
-            .steps()
-            .map(|step| step.node)
-            .filter(|node| !needed.contains(*node))
-            .cloned()
-            .collect();
-        (named, unneeded)
+        (named, plan.unneeded(&kept))
     }
 
     /// What is kept under this node's name. A keeper that cannot answer recomputes.
@@ -760,7 +744,7 @@ impl Watcher for Attributed<'_> {
 }
 
 /// Why the execution stopped: the implementations' failures, the structural ones
-/// having been ruled out in [`compile`](crate::compile).
+/// having been ruled out in [`Plan::of`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
     /// The plan names a node nobody said what implements.
@@ -903,26 +887,4 @@ fn fingerprint(kept: &Kept) -> Option<&str> {
         .iter()
         .find(|(what, _)| what == FINGERPRINT)
         .map(|(_, written)| written.as_str())
-}
-
-/// What this plan reads and does not produce: what has to travel with it.
-fn needs(plan: &Plan) -> Vec<NodeId> {
-    let produced: Vec<&NodeId> = plan.steps().map(|step| step.node).collect();
-    let mut out: Vec<NodeId> = Vec::new();
-    for id in plan.steps().flat_map(|step| step.from) {
-        if !produced.contains(&id) && !out.contains(id) {
-            out.push(id.clone());
-        }
-    }
-    out
-}
-
-/// The plan's nodes whose output no other node reads: the leaves.
-fn terminals(plan: &Plan) -> Vec<NodeId> {
-    let consumed: Vec<&NodeId> = plan.steps().flat_map(|step| step.from).collect();
-    plan.steps()
-        .map(|step| step.node)
-        .filter(|node| !consumed.contains(node))
-        .cloned()
-        .collect()
 }

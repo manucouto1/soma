@@ -3,7 +3,7 @@
 //! The two maps are two fields of the node now; what is asked is the same.
 
 use crate::doubles::Add;
-use somatize_core::{Checked, Device, Graph, Host, NodeId, compile, node};
+use somatize_core::{Checked, Device, Graph, Host, NodeId, Plan, node};
 
 /// What was said about one node.
 fn device_of<'g>(graph: &'g Graph<Checked>, id: &str) -> Option<&'g Device> {
@@ -122,7 +122,7 @@ fn placing_does_not_change_the_plan() {
         4,
         "all four have a place"
     );
-    assert_eq!(compile(&plain).unwrap(), compile(&placed).unwrap());
+    assert_eq!(Plan::of(&plain).unwrap(), Plan::of(&placed).unwrap());
 }
 
 #[test]
@@ -323,5 +323,5 @@ fn sending_away_changes_neither_the_topology_nor_what_compile_produces() {
         away.edges().collect::<Vec<_>>()
     );
     assert!(!away.is_local());
-    assert_eq!(compile(&plain).unwrap(), compile(&away).unwrap());
+    assert_eq!(Plan::of(&plain).unwrap(), Plan::of(&away).unwrap());
 }

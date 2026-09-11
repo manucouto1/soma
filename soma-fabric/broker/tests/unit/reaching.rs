@@ -4,8 +4,7 @@
 //! wrong; the end-to-end one opens a real wire, which none of the others would.
 
 use somatize_core::{
-    Ctx, Executor, Host as CoreHost, Node, NodeError, NodeId, Plan, Transport, Value, compile,
-    distribute, node,
+    Ctx, Executor, Host as CoreHost, Node, NodeError, NodeId, Plan, Transport, Value, node,
 };
 use somatize_fabric_broker::{
     Ask, Embedded, Endpoint, Host, Needs, PROTOCOL, Path, Reaching, Reply, Session, SlotId,
@@ -63,7 +62,7 @@ fn run_through(host: &str, transport: &dyn Transport, input: f64) -> Result<Valu
     // The client's `x` adds one. If the answer is anything else, it ran there.
     let mut graph = node("x", Add(1.0)).checked().unwrap();
     graph.entry_mut(&NodeId::from("x")).unwrap().host = Some(CoreHost::new(host));
-    let plan = distribute(&compile(&graph).unwrap(), &graph);
+    let plan = Plan::of(&graph).unwrap().distributed(&graph);
     assert!(
         matches!(plan, Plan::Remote { .. }),
         "the point of this test is a slice that leaves"

@@ -26,7 +26,7 @@ use pyo3::types::{PyDict, PyTuple};
 // `--no-default-features`, which is what that build exists to prove.
 use somatize_core::{
     CacheError, Checked, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host,
-    Keys, NodeEntry, NodeId, Packing, RunError, compile, distribute,
+    Keys, NodeEntry, NodeId, Packing, Plan, RunError,
 };
 use somatize_store::Cache;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -299,16 +299,13 @@ impl PyGraph {
 
     /// How this graph will be walked: the decided shape, already distributed.
     fn plan(&self) -> PyResult<String> {
-        let plan = compile(&self.graph).map_err(compile_err)?;
-        Ok(format!("{:?}", distribute(&plan, &self.graph)))
+        Ok(format!("{:?}", self.planned()?))
     }
 
     /// The same shape as data, for whoever draws it: parsing a `Debug` is how a
     /// renderer starts lying.
     fn plan_json(&self) -> PyResult<String> {
-        let plan = compile(&self.graph).map_err(compile_err)?;
-        serde_json::to_string(&distribute(&plan, &self.graph))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+        serde_json::to_string(&self.planned()?).map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// What each node's output will be called, with nothing executed. A `.mapped()` node
@@ -323,8 +320,7 @@ impl PyGraph {
             Some(obj) => value::from_py(obj)?,
             None => somatize_core::Value::Null,
         };
-        let plan = compile(&self.graph).map_err(compile_err)?;
-        let plan = distribute(&plan, &self.graph);
+        let plan = self.planned()?;
 
         let kept = store::opened(store)?;
         let cache = kept.as_ref().map(|kept| Cache::over(&**kept));
@@ -360,8 +356,7 @@ impl PyGraph {
             Some(obj) => value::from_py(obj)?,
             None => somatize_core::Value::Null,
         };
-        let plan = compile(&self.graph).map_err(compile_err)?;
-        let plan = distribute(&plan, &self.graph);
+        let plan = self.planned()?;
 
         // The broker's own handle: a second one would carry a catalog nobody dispatches.
         #[cfg(feature = "remote")]
@@ -447,6 +442,14 @@ impl PyGraph {
 }
 
 impl PyGraph {
+    /// How this graph is walked, placement and all: nobody here wants one without
+    /// the other.
+    fn planned(&self) -> PyResult<Plan> {
+        Ok(Plan::of(&self.graph)
+            .map_err(compile_err)?
+            .distributed(&self.graph))
+    }
+
     /// Reads `(obj)` or `(id, obj)`; without an id, `CleanText` → `clean_text`.
     fn name_and_object<'py>(
         &self,

@@ -33,8 +33,7 @@ pub use graph::{
 pub use memory::{Keeper, KeeperError, Kept, Key, Keys};
 pub use placement::{Device, DeviceError, Host};
 pub use plan::{
-    CompileError, Destination, Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, Plan, RunError,
-    Step, compile, distribute,
+    CompileError, Destination, Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, Plan, RunError, Step,
 };
 pub use transport::{
     Cargo, Codec, CodecError, Outcome, Packing, Transport, TransportError, Watcher,

@@ -6,7 +6,7 @@
 use crate::doubles::{Add, Dir, catalog};
 use somatize_core::{
     Cached, Checked, Device, Executor, Fact, Frozen, Graph, Host, NodeId, Plan, RunError, Value,
-    Watcher, compile, distribute, node,
+    Watcher, node,
 };
 use somatize_core::{Codec, CodecError};
 use somatize_fabric_wire::Catalog;
@@ -55,7 +55,7 @@ fn on_hosts(mut graph: Graph<Checked>, hosts: &[(&str, &str)]) -> Graph<Checked>
 }
 
 fn run(graph: &Graph<Checked>, worker: &Worker, input: Value) -> Result<Value, RunError> {
-    let plan = distribute(&compile(graph).unwrap(), graph);
+    let plan = Plan::of(graph).unwrap().distributed(graph);
     Executor::new(graph)
         .reaching("worker1", worker)
         .run(&plan, input)
@@ -82,7 +82,7 @@ fn a_node_placed_away_really_runs_in_another_process() {
 fn the_same_graph_undistributed_runs_here() {
     // The other half: what changes is the placement, not the graph.
     let g = graph_with(&["where"], &[]);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let output = Executor::new(&g).run(&plan, Value::Null).unwrap();
 
@@ -150,7 +150,7 @@ fn a_whole_wave_on_one_worker_goes_in_a_single_trip() {
     let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
 
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     assert!(
         matches!(&plan, Plan::Remote { inner, .. } if matches!(**inner, Plan::Wave(_))),
         "expected one trip with the wave inside: {plan:?}"
@@ -172,7 +172,7 @@ fn two_workers_are_two_hosts_and_two_processes() {
     let g = on_hosts(g, &[("left", "one"), ("right", "two")]);
 
     let (a, b) = (worker(), worker());
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let output = Executor::new(&g)
         .reaching("one", &a)
         .reaching("two", &b)
@@ -227,7 +227,7 @@ fn without_a_device_the_node_over_there_sees_none_either() {
 fn a_name_nobody_resolves_is_not_executed_here_just_in_case() {
     let g = graph_with(&["a"], &[]);
     let g = on_hosts(g, &[("a", "the_one_that_is_not_there")]);
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let w = worker();
 
     let err = Executor::new(&g)
@@ -446,7 +446,7 @@ fn two_workers_really_do_run_at_the_same_time() {
     let g = graph_with(&["meet_one", "meet_two"], &[]);
     let g = on_hosts(g, &[("meet_one", "one"), ("meet_two", "two")]);
 
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let output = Executor::new(&g)
         .reaching("one", &one)
         .reaching("two", &two)
@@ -503,7 +503,7 @@ fn two_trips_to_the_same_worker_queue_up_without_getting_lost() {
     let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
 
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let Plan::Wave(branches) = &plan else {
         panic!("a wave was expected: {plan:?}")
     };
@@ -555,7 +555,7 @@ fn adds(spec: &str) -> Artifact {
 }
 
 fn run_provisioned(g: &Graph<Checked>, w: &Worker, input: Value) -> Result<Value, RunError> {
-    let plan = distribute(&compile(g).unwrap(), g);
+    let plan = Plan::of(g).unwrap().distributed(g);
     Executor::new(g).reaching("worker1", w).run(&plan, input)
 }
 
@@ -1007,7 +1007,7 @@ fn two_simultaneous_connections_against_the_same_standing_worker() {
     let g = graph_with(&["left", "right"], &[]);
     let g = on_hosts(g, &[("left", "w1"), ("right", "w2")]);
 
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let output = Executor::new(&g)
         .reaching("w1", &one)
         .reaching("w2", &other)
@@ -1061,7 +1061,7 @@ fn the_name_of_what_ran_over_there_comes_back() {
     let store = Local::at(here.path()).unwrap();
     let cache = Cache::over(&store);
 
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let outcome = Executor::new(&g)
         .keeping(&cache)
         .reaching("worker1", &w)
@@ -1100,7 +1100,7 @@ fn run_counting(g: &Graph<Checked>, w: &Worker) -> Value {
     let here = Dir::new();
     let store = Local::at(here.path()).unwrap();
     let cache = Cache::over(&store);
-    let plan = distribute(&compile(g).unwrap(), g);
+    let plan = Plan::of(g).unwrap().distributed(g);
 
     Executor::new(g)
         .keeping(&cache)
@@ -1116,7 +1116,7 @@ fn a_client_that_keeps_nothing_still_lets_the_worker_keep() {
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
     let g = counting();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let run = || {
         Executor::new(&g)
             .reaching("worker1", &w)
@@ -1182,7 +1182,7 @@ fn what_a_real_worker_saw_comes_back_saying_it_was_that_worker() {
     let g = graph_with(&["a", "b"], &[("a", "b")]);
     let g = on_hosts(g, &[("a", "worker1"), ("b", "worker1")]);
     let worker = worker();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let told = Told::new();
 
     Executor::new(&g)
@@ -1217,7 +1217,7 @@ fn a_fact_arrives_while_the_work_is_still_going_and_not_with_the_answer() {
     let g = graph_with(&["a", "slow"], &[("a", "slow")]);
     let g = on_hosts(g, &[("a", "worker1"), ("slow", "worker1")]);
     let worker = worker();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let told = Told::new();
 
     let began = Instant::now();

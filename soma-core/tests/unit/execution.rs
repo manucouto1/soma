@@ -6,7 +6,7 @@ use crate::doubles::{
 };
 use somatize_core::{
     Cached, Checked, Ctx, Device, Executor, Frozen, Graph, Host, Key, Keys, Node, NodeError,
-    NodeId, Outcome, Plan, RunError, Value, compile, distribute, node,
+    NodeId, Outcome, Plan, RunError, Value, node,
 };
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ fn a_chain_chains_the_outputs() {
     g.add_edge("a", "b").unwrap();
     g.add_edge("b", "c").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     assert_eq!(number(&out), 111.0);
 }
@@ -48,7 +48,7 @@ fn several_leaves_come_out_as_a_map_keyed_by_name() {
     g.add_edge("source", "left").unwrap();
     g.add_edge("source", "right").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
 
     // source leaves 1.0, and each branch starts from there.
@@ -72,7 +72,7 @@ fn a_node_with_two_inputs_receives_a_map() {
     g.add_edge("left", "join").unwrap();
     g.add_edge("right", "join").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     assert_eq!(number(&out), 55.0);
 }
@@ -93,7 +93,7 @@ fn a_diamond_comes_back_round() {
         g.add_edge(a, b).unwrap();
     }
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // source leaves 1.0; branches 11.0 and 101.0; mean 56.0.
     assert_eq!(number(&out), 56.0);
@@ -104,7 +104,7 @@ fn a_filters_failure_says_which_node_it_was() {
     let mut g = Graph::new();
     g.add("bomb", Arc::new(Fail), "Fail").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let err = Executor::new(&g).run(&plan, Value::Null).unwrap_err();
     assert!(matches!(err, RunError::Node { ref node, .. } if node.as_str() == "bomb"));
     assert!(err.to_string().contains("I broke"));
@@ -132,7 +132,7 @@ fn what_a_node_kept_is_still_there_the_next_time_the_graph_runs() {
         "Counts",
     )
     .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let once = Executor::new(&g).run(&plan, Value::Null).unwrap();
     let twice = Executor::new(&g).run(&plan, Value::Null).unwrap();
@@ -159,7 +159,7 @@ fn run_noting(
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let output = Executor::new(&g).run(&plan, Value::Null);
     (journal, output)
 }
@@ -243,7 +243,7 @@ fn the_branches_of_a_wave_really_do_run_at_the_same_time() {
         )
         .unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert!(
         matches!(plan, Plan::Wave(_)),
         "two unrelated nodes are a wave"
@@ -270,7 +270,7 @@ fn three_branches_also_go_at_once() {
         .unwrap();
         g.add_edge("source", id).unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 }
 
@@ -287,7 +287,7 @@ fn the_diamond_gives_the_same_result_with_a_wave_as_without_one() {
     g.add_edge("left", "join").unwrap();
     g.add_edge("right", "join").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // 0 → 1 → {11, 101} → mean 56
     assert_eq!(number(&out), 56.0);
@@ -318,7 +318,7 @@ fn what_each_branch_produces_reaches_whoever_reads_it() {
         g.add_edge(from, to).unwrap();
     }
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // 0 → 1 → branch b: 11, 31 · branch c: 101, 301 → mean 166
     assert_eq!(number(&out), 166.0);
@@ -344,7 +344,7 @@ fn two_failing_branches_always_give_the_first_ones_error() {
         )
         .unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let RunError::Node { node, source } = Executor::new(&g).run(&plan, Value::Null).unwrap_err()
     else {
@@ -361,7 +361,7 @@ fn one_branchs_failure_does_not_hide_the_others_if_that_one_comes_first() {
     g.add("right", Arc::new(Fail), "Fail").unwrap();
     g.add("left", Arc::new(Fail), "Fail").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let RunError::Node { node, .. } = Executor::new(&g).run(&plan, Value::Null).unwrap_err() else {
         panic!("expected a node failure");
     };
@@ -375,7 +375,7 @@ fn a_panic_inside_a_branch_is_not_swallowed() {
     g.add("healthy", Arc::new(Immediate), "Immediate").unwrap();
     g.add("bad", Arc::new(Panics), "Panics").unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let _ = Executor::new(&g).run(&plan, Value::Null);
 }
 
@@ -385,7 +385,7 @@ fn a_wave_that_is_the_whole_plan_returns_the_map_of_its_leaves() {
     for (id, how_much) in [("one", 1.0), ("other", 2.0)] {
         g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let out = Executor::new(&g).run(&plan, Value::number(10.0)).unwrap();
 
     assert_eq!(
@@ -409,7 +409,7 @@ fn a_graph_that_is_not_series_parallel_still_executes_correctly() {
         g.add_edge(from, to).unwrap();
     }
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert!(
         !format!("{plan:?}").contains("Wave"),
         "the N has no series-parallel tree"
@@ -440,7 +440,7 @@ fn without_a_placement_the_node_sees_no_device() {
     let ledger = Ledger::new();
     let g = witnesses(&["a"], &ledger);
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), None);
@@ -452,7 +452,7 @@ fn the_node_sees_where_it_was_told_to_run() {
     let mut g = witnesses(&["a"], &ledger);
     g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cuda(1));
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), Some(Device::Cuda(1)));
@@ -468,7 +468,7 @@ fn each_node_sees_its_own_and_only_its_own() {
     g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cpu);
     g.entry_mut(&NodeId::from("c")).unwrap().device = Some(Device::Meta);
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), Some(Device::Cpu));
@@ -487,7 +487,7 @@ fn the_branches_of_a_wave_see_different_devices_each_on_its_own_thread() {
     g.entry_mut(&NodeId::from("left")).unwrap().device = Some(Device::Cuda(0));
     g.entry_mut(&NodeId::from("right")).unwrap().device = Some(Device::Cuda(1));
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert!(format!("{plan:?}").contains("Wave"));
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 
@@ -503,7 +503,7 @@ fn a_place_cannot_be_given_to_someone_who_is_not_there() {
 
     assert!(g.entry_mut(&NodeId::from("other")).is_none());
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), None);
@@ -519,7 +519,7 @@ fn placing_does_not_change_what_the_graph_produces() {
     g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Meta);
     g.entry_mut(&NodeId::from("b")).unwrap().device = Some(Device::Cuda(3));
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let without = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     let with = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
 
@@ -532,7 +532,7 @@ fn a_slice_on_another_host_without_a_transport_stops_saying_which() {
     let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
         .checked()
         .unwrap();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     let err = Executor::new(&g)
         .run(&plan, Value::number(0.0))
@@ -551,7 +551,7 @@ fn without_distributing_the_same_graph_runs_as_always() {
     let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
         .checked()
         .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     assert_eq!(
         number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
@@ -565,7 +565,7 @@ fn what_runs_away_still_counts_as_a_leaf() {
     let g = (node("a", Add(1.0)).at("w1") | node("b", Add(2.0)))
         .checked()
         .unwrap();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     // Both branches are leaves; the first is away and fails first.
     assert_eq!(
@@ -607,7 +607,7 @@ fn the_transport_is_sent_only_what_the_slice_needs() {
     );
     let g = away(g, &["c"]);
     let mirror = Mirror::new();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     let output = Executor::new(&g)
         .reaching("there", &mirror)
@@ -629,7 +629,7 @@ fn a_slice_that_reads_nothing_from_here_travels_without_cargo() {
     let g = both_sides(&[("a", 1.0)], &[]);
     let g = away(g, &["a"]);
     let mirror = Mirror::new();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     Executor::new(&g)
         .reaching("there", &mirror)
@@ -653,7 +653,7 @@ fn what_comes_back_is_read_by_whoever_comes_next() {
     );
     let g = away(g, &["b"]);
     let mirror = Mirror::new();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     assert_eq!(
         number(
@@ -672,7 +672,7 @@ fn the_placement_travels_with_the_slice() {
     let mut g = away(g, &["a"]);
     g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Meta);
     let mirror = Mirror::new();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     Executor::new(&g)
         .reaching("there", &mirror)
@@ -690,7 +690,7 @@ fn whatever_the_transport_says_is_attributed_to_the_host() {
     let g = both_sides(&[("a", 1.0)], &[]);
     let g = away(g, &["a"]);
     let cable = Cable("the network went down");
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
 
     let err = Executor::new(&g)
         .reaching("there", &cable)
@@ -724,7 +724,7 @@ fn distributed_or_not_the_result_is_the_same() {
     }
 
     let whole = Executor::new(&g)
-        .run(&compile(&g).unwrap(), Value::number(0.0))
+        .run(&Plan::of(&g).unwrap(), Value::number(0.0))
         .unwrap();
 
     for sent_away in [
@@ -735,7 +735,7 @@ fn distributed_or_not_the_result_is_the_same() {
     ] {
         let spread = away(g.clone(), &sent_away);
         let mirror = Mirror::new();
-        let plan = distribute(&compile(&spread).unwrap(), &spread);
+        let plan = Plan::of(&spread).unwrap().distributed(&spread);
         let distributed = Executor::new(&spread)
             .reaching("there", &mirror)
             .run(&plan, Value::number(0.0))
@@ -801,7 +801,7 @@ fn resume_returns_what_was_produced_ordered_by_id() {
     for id in ["z", "a", "m"] {
         g.add(id, Arc::new(Add(1.0)), "Add").unwrap();
     }
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let outcome = Executor::new(&g)
         .resume(&plan, Value::number(0.0), Vec::new(), Vec::new())
@@ -902,7 +902,7 @@ fn the_graph_input_is_weighed_once_and_not_once_more_for_the_root() {
     // The one toll naming cannot argue away: CU24 measured 121 ms for a 19 MB batch,
     // and weighing it twice pays it twice — a regression every other test passes either way.
     let (g, _journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let once = || {
@@ -921,7 +921,7 @@ fn the_graph_input_is_weighed_once_and_not_once_more_for_the_root() {
 #[test]
 fn what_is_kept_is_not_computed_again() {
     let (g, journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let first = Executor::new(&g)
@@ -951,7 +951,7 @@ fn what_is_kept_is_not_computed_again() {
 fn a_different_input_is_a_different_name_and_the_node_runs() {
     // Why a root hashes content: a cache that answers the same for two inputs is none.
     let (g, journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     for input in [1.0, 2.0] {
@@ -976,7 +976,7 @@ fn what_is_above_names_what_is_below() {
         g.entry_mut(&NodeId::from("encoder")).unwrap().frozen = Some(Frozen {
             state: Some(state.to_string()),
         });
-        let plan = compile(&g).unwrap();
+        let plan = Plan::of(&g).unwrap();
         let notebook = Notebook::new();
         Executor::new(&g)
             .keeping(&notebook)
@@ -995,7 +995,7 @@ fn what_is_above_names_what_is_below() {
 fn the_fingerprint_of_the_code_is_not_part_of_the_name() {
     // The fingerprint sits beside the value, so a cosmetic refactor invalidates nothing.
     let (g, journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let mut written_yesterday = g.clone();
@@ -1045,7 +1045,7 @@ fn a_node_that_keeps_nothing_still_passes_its_name_on() {
             .cached())
     .checked()
     .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
@@ -1082,7 +1082,7 @@ fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
         .cached()
         .checked()
         .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
@@ -1100,7 +1100,7 @@ fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
 fn nothing_is_named_without_somebody_to_hash_it() {
     // All of it is behind `keeping`: no keeper, and it runs as it always did.
     let (g, journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     for _ in 0..2 {
         Executor::new(&g).run(&plan, Value::number(7.0)).unwrap();
@@ -1152,7 +1152,7 @@ fn the_names_and_what_is_remembered_cross_to_the_other_side() {
         >> node("head", Add(1.0)).frozen().cached().at("worker1"))
     .checked()
     .unwrap();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let notebook = Notebook::new();
     let mirror = Mirror::new();
 
@@ -1192,7 +1192,7 @@ fn what_is_remembered_travels_with_nobody_here_to_keep_anything() {
         .at("worker1")
         .checked()
         .unwrap();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let mirror = Mirror::new();
 
     Executor::new(&g)
@@ -1237,7 +1237,7 @@ fn each(out: &Value) -> Vec<f64> {
 #[test]
 fn a_node_that_maps_answers_one_for_each_item() {
     let (g, _) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let out = Executor::new(&g)
         .keeping(&Notebook::new())
@@ -1251,7 +1251,7 @@ fn a_node_that_maps_answers_one_for_each_item() {
 fn and_it_maps_with_nobody_keeping_anything_at_all() {
     // `.mapped()` is a contract before an optimization: a list in, a list as long out.
     let (g, _) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let out = Executor::new(&g).run(&plan, documents(&[4.0])).unwrap();
 
@@ -1261,7 +1261,7 @@ fn and_it_maps_with_nobody_keeping_anything_at_all() {
 #[test]
 fn the_second_run_looks_at_nothing() {
     let (g, journal) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let run = || {
         Executor::new(&g)
@@ -1286,7 +1286,7 @@ fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
     // One name per node and a new document misses all; per item, the old ones read back
     // — and the answer keeps the input's order, not the order things were computed.
     let (g, journal) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
         Executor::new(&g)
@@ -1310,7 +1310,7 @@ fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
 fn an_item_is_named_after_itself_and_not_after_where_it_sits() {
     // A name built out of a position would miss on all four.
     let (g, journal) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
         Executor::new(&g)
@@ -1329,7 +1329,7 @@ fn an_item_is_named_after_itself_and_not_after_where_it_sits() {
 #[test]
 fn what_is_not_a_list_is_refused_with_the_node_and_what_arrived() {
     let (g, _) = mapping();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let said = Executor::new(&g)
         .keeping(&Notebook::new())
@@ -1344,7 +1344,7 @@ fn what_is_not_a_list_is_refused_with_the_node_and_what_arrived() {
 #[test]
 fn and_so_is_an_answer_with_the_wrong_number_of_items() {
     let g = node("miscounts", Miscounts).mapped().checked().unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let said = Executor::new(&g)
         .run(&plan, documents(&[1.0, 2.0, 3.0]))
@@ -1368,7 +1368,7 @@ fn what_reads_a_mapped_node_is_named_after_the_whole_list() {
             .cached())
     .checked()
     .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
         Executor::new(&g)
@@ -1405,7 +1405,7 @@ fn under_a_kept_head() -> (Arc<Journal>, Graph<Checked>) {
 fn what_only_fed_an_answer_that_was_kept_is_not_run() {
     // The expensive half is the top: this stops it running to be dropped a moment later.
     let (journal, g) = under_a_kept_head();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
@@ -1421,7 +1421,7 @@ fn what_only_fed_an_answer_that_was_kept_is_not_run() {
 #[test]
 fn and_the_answer_is_still_the_answer() {
     let (_, g) = under_a_kept_head();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let asked = || {
         Executor::new(&g)
@@ -1437,7 +1437,7 @@ fn and_the_answer_is_still_the_answer() {
 fn and_it_says_so_rather_than_leaving_a_hole_in_the_record() {
     // A node simply absent cannot be told from one never in the graph.
     let (_, g) = under_a_kept_head();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let told = Told::new();
     for _ in 0..2 {
@@ -1474,7 +1474,7 @@ fn but_what_somebody_else_still_reads_is_run() {
     g.add_edge("encoder", "other").unwrap();
     g.entry_mut(&NodeId::from("head")).unwrap().cached = Some(Cached::default());
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     for _ in 0..2 {
         Executor::new(&g)
@@ -1517,7 +1517,7 @@ fn a_node_that_maps_keeps_everything_above_it() {
     each.mapped = true;
     each.cached = Some(Cached::default());
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let items = Value::list(vec![Value::number(1.0), Value::number(2.0)]);
     for _ in 0..2 {
@@ -1550,7 +1550,7 @@ fn and_a_slice_nobody_needs_is_not_sent_at_all() {
     }
     g.entry_mut(&NodeId::from("b")).unwrap().cached = Some(Cached::default());
     let mirror = Mirror::new();
-    let plan = distribute(&compile(&g).unwrap(), &g);
+    let plan = Plan::of(&g).unwrap().distributed(&g);
     let notebook = Notebook::new();
 
     for _ in 0..2 {
@@ -1587,7 +1587,7 @@ fn only_name(named: &std::collections::HashMap<NodeId, Keys>, id: &str) -> Key {
 fn the_names_foreseen_are_the_names_things_are_kept_under() {
     // What the cold pass says a node will be called is what the run calls it.
     let g = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let executor = Executor::new(&g).keeping(&notebook);
 
@@ -1604,7 +1604,7 @@ fn nothing_ran_to_find_out() {
         .checked()
         .unwrap();
     g.entry_mut(&NodeId::from("b")).unwrap().cached = Some(Cached::default());
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let (named, _) = Executor::new(&g)
@@ -1620,7 +1620,7 @@ fn a_changed_recipe_renames_what_is_under_it_and_nothing_above() {
     // tells an edit that invalidated an encoder from one that touched the head.
     let plain = a_chain_kept_in_the_middle(None);
     let salted = a_chain_kept_in_the_middle(Some("a100-fp16"));
-    let plan = compile(&plain).unwrap();
+    let plan = Plan::of(&plain).unwrap();
     let notebook = Notebook::new();
     let names = |g: &Graph<Checked>| {
         Executor::new(g)
@@ -1650,7 +1650,7 @@ fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
     let g = (node("a", Add(1.0)).mapped() >> node("b", Mean))
         .checked()
         .unwrap();
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let (named, _) = Executor::new(&g)
@@ -1665,7 +1665,7 @@ fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
 fn without_a_keeper_nothing_is_named() {
     // No algorithm to hash with, so a forgotten store gets an empty answer, not a wrong one.
     let g = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
 
     let (named, unneeded) = Executor::new(&g).foreseen(&plan, &Value::number(0.0));
 
@@ -1676,7 +1676,7 @@ fn without_a_keeper_nothing_is_named() {
 fn what_a_node_was_built_with_is_in_its_name() {
     // The other half of what implements a node: `Embed(512)` and `Embed(64)` are two answers.
     let g = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
     let names = |g: &Graph<Checked>| {
         Executor::new(g)
@@ -1702,7 +1702,7 @@ fn what_a_node_was_built_with_is_in_its_name() {
 fn and_nobody_saying_what_built_it_is_not_a_reason_to_refuse_a_name() {
     // Refusing is `cacheable`'s side of it; here there is still a name.
     let g = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     let (named, _) = Executor::new(&g)
@@ -1716,7 +1716,7 @@ fn and_nobody_saying_what_built_it_is_not_a_reason_to_refuse_a_name() {
 fn what_the_graph_was_fed_is_written_beside_what_it_produced() {
     // A key does not run backwards, and only a keeper can hash a value.
     let (g, _journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     Executor::new(&g)
@@ -1735,7 +1735,7 @@ fn what_the_graph_was_fed_is_written_beside_what_it_produced() {
 fn a_stamp_is_written_beside_everything_the_run_keeps() {
     // An environment and a commit are facts outside a graph: text in, untouched out.
     let (g, _journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     Executor::new(&g)
@@ -1762,7 +1762,7 @@ fn a_stamp_is_written_beside_everything_the_run_keeps() {
 fn a_stamp_cannot_overwrite_what_the_engine_knows() {
     // Dropped, not put last: turning pairs into a map takes the last one.
     let (g, _journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     Executor::new(&g)
@@ -1789,7 +1789,7 @@ fn a_stamp_cannot_overwrite_what_the_engine_knows() {
 fn a_slice_does_not_claim_to_know_what_the_graph_was_fed() {
     // A worker gets a slice's input, not a graph's, so stamping it would be a lie.
     let (g, _journal) = watched("encoder");
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     let notebook = Notebook::new();
 
     Executor::new(&g)

@@ -7,7 +7,7 @@ use arrow_array::{Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::ArrowWriter;
 use parquet::file::properties::WriterProperties;
-use somatize_core::{Cached, Checked, Executor, Frozen, Graph, Node, NodeId, Value, compile};
+use somatize_core::{Cached, Checked, Executor, Frozen, Graph, Node, NodeId, Plan, Value};
 use somatize_data::{Frame, Parquet, Span};
 use somatize_store::{Cache, Digest, Local, Meta, Store};
 use std::sync::Arc;
@@ -257,7 +257,7 @@ fn a_source_is_a_node_and_the_graph_is_handed_a_span() {
     holding(store.as_ref(), "data/numbers", &numbers(1000, 100));
     let (graph, ..) = reading(Parquet::at(store, "data/numbers").unwrap(), false);
 
-    let plan = compile(&graph).unwrap();
+    let plan = Plan::of(&graph).unwrap();
     let out = Executor::new(&graph)
         .run(&plan, Span::new(0, 64).value())
         .unwrap();
@@ -277,7 +277,7 @@ fn the_second_run_finds_the_answer_under_a_name_it_could_work_out() {
     let asked = |store: Arc<Counting>| {
         let source = Parquet::at(store.clone(), "data/numbers").unwrap();
         let (graph, rows) = reading(source, false);
-        let plan = compile(&graph).unwrap();
+        let plan = Plan::of(&graph).unwrap();
         let cache = Cache::over(store.as_ref());
         let out = Executor::new(&graph)
             .keeping(&cache)

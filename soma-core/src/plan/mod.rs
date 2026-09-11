@@ -1,7 +1,9 @@
+mod decompose;
+mod distribute;
 mod execution;
 mod fact;
-mod pipeline;
+mod shape;
 
 pub use self::execution::{Executor, FINGERPRINT, INPUT, NODE, OURS, RunError};
 pub use self::fact::Fact;
-pub use self::pipeline::{CompileError, Destination, Plan, Step, compile, distribute};
+pub use self::shape::{CompileError, Destination, Plan, Step};

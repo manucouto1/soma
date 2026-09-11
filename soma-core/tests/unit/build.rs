@@ -1,7 +1,7 @@
 //! The DSL: declaring the graph as an expression.
 
 use crate::doubles::{Add, Immediate, Mean};
-use somatize_core::{Executor, GraphError, IntoGraph, NodeId, Plan, Value, compile, node};
+use somatize_core::{Executor, GraphError, IntoGraph, NodeId, Plan, Value, node};
 
 fn number(v: &Value) -> f64 {
     let Value::Number(x) = v else {
@@ -18,7 +18,7 @@ fn a_chain() {
 
     assert_eq!(g.len(), 2);
     assert_eq!(g.edges().count(), 1);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert_eq!(
         number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
         11.0
@@ -35,7 +35,7 @@ fn a_diamond_reads_at_a_glance() {
 
     assert_eq!(g.len(), 4);
     assert_eq!(g.edges().count(), 4);
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert_eq!(
         number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
         56.0
@@ -60,7 +60,7 @@ fn a_node_that_asks_for_turns_and_one_that_does_not_mix_just_the_same() {
         .checked()
         .unwrap();
 
-    let plan = compile(&g).unwrap();
+    let plan = Plan::of(&g).unwrap();
     assert_eq!(
         number(&Executor::new(&g).run(&plan, Value::number(41.0)).unwrap()),
         42.0
@@ -136,7 +136,7 @@ fn execute(id: &str, from: &[&str]) -> Plan {
 macro_rules! plan_of {
     ($expression:expr) => {{
         let g = ($expression).checked().unwrap();
-        compile(&g).unwrap()
+        Plan::of(&g).unwrap()
     }};
 }
 
