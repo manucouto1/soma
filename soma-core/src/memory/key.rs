@@ -44,7 +44,7 @@ impl fmt::Display for Key {
 
 /// What a node's output is called: one name, or one per item.
 ///
-/// The second is what a [`.mapped()`](crate::Memory::map) node produces: with
+/// The second is what a [`.mapped()`](crate::Graph::mapped) node produces: with
 /// one name per node, adding a document to a list of a thousand misses all
 /// thousand; with one per item, the thousand hit and the new one runs.
 #[derive(Debug, Clone, PartialEq, Eq)]

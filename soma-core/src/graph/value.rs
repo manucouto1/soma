@@ -1,14 +1,15 @@
 //! What travels along an edge.
 //!
 //! The price of the core doing the executing: if the engine is in Rust, the data
-//! has to have a shape Rust understands. Five variants are data the core
-//! understands and can compare — no `Json`, which would pull in `serde_json`,
-//! and no shaped `Tensor`, which nobody produces.
+//! has to have a shape Rust understands. Five variants are data it understands
+//! and can compare — no `Json`, which would pull in `serde_json`, and no shaped
+//! `Tensor`, which nobody produces — and a sixth, [`Value::Map`], is what a node
+//! with several incoming edges receives.
 //!
-//! The sixth, [`Value::Opaque`], is of another nature: it carries something the
-//! core **does not look at**. It exists because some values cannot be converted
-//! without being destroyed — a torch tensor mid-autograd-graph round-tripped
-//! through numbers comes back without its `grad_fn`.
+//! The seventh, [`Value::Opaque`], is of another nature: it carries something
+//! the core **does not look at**. It exists because some values cannot be
+//! converted without being destroyed — a torch tensor mid-autograd-graph
+//! round-tripped through numbers comes back without its `grad_fn`.
 
 use std::any::Any;
 use std::fmt;
