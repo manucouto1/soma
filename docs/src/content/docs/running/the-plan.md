@@ -12,8 +12,7 @@ spread.plan_json()   # the same, as JSON — what the figure reads
 spread                # in a notebook: the plan drawn
 ```
 
-In Rust they are `compile(&graph, &catalog)` and then
-`distribute(&plan, &placement)`.
+In Rust they are `compile(&graph)` and then `distribute(&plan, &graph)`.
 
 There is no compiler object and no optimiser pass. The pages this replaces
 described a compiler that validated types, planned distribution, detected
@@ -139,19 +138,20 @@ nesting to read, and the figure does not invent any.
 ## Then it is cut a second time
 
 ```rust
-pub fn distribute(plan: &Plan, placement: &Placement) -> Plan
+pub fn distribute(plan: &Plan, graph: &Graph) -> Plan
 ```
 
-`compile` never sees the `Placement`. `distribute` does, and it wraps
+`compile` never looks at where anything runs. `distribute` does, and it wraps
 everything that runs elsewhere in `Remote`, grouping as much as it can and
 descending only where a slice is spread across places. It is idempotent, and a
-plan with no hosts comes out unchanged.
+plan with no hosts comes out unchanged — which `graph.is_local()` answers
+without a walk.
 
-Two steps, and the reason is the asymmetry between the two halves of a
-placement: **a device is inert for the traversal and a host is not.** Putting a
-node on `cuda:0` changes nothing about who waits for whom; putting it on
-`worker1` changes the shape of the walk. So the device never enters the plan,
-and the host enters it in a pass of its own.
+Two steps, and the reason is the asymmetry between the two things a node can be
+told about where it runs: **a device is inert for the traversal and a host is
+not.** Putting a node on `cuda:0` changes nothing about who waits for whom;
+putting it on `worker1` changes the shape of the walk. So the device never
+enters the plan, and the host enters it in a pass of its own.
 
 ## The only way it can fail
 
@@ -168,8 +168,9 @@ shapes rather than a schema somebody declared.
 
 ## What runs it
 
-`Executor` walks the plan, and it is where the fifth fact arrives: before
-attempting a node's work it derives that node's key and asks the `Keeper`
+`Executor::new(&graph)` walks the plan, and what it walks it with is the graph
+itself — there is nothing else to hand it. Before attempting a node's work it
+derives that node's key from what the node remembers and asks the `Keeper`
 whether the answer is already kept. Since CU25 it does that for the **whole
 plan first**, with nothing executed, and works backwards from the leaves — a
 node whose answer is kept does not need its inputs, so a slice nobody needs is

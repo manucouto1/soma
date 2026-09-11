@@ -10,9 +10,9 @@ embed.cached()    # the answer is worth keeping
 embed.frozen()    # this node's state does not change while the graph runs
 ```
 
-They are two of the four maps in `Memory`, the fifth of
-[the five facts](/soma/model/overview/), and they are independent: a node can
-be frozen without being cached, or named without being frozen.
+They are two of the things a node remembers about itself — fields of its entry
+in [the graph](/soma/model/overview/) — and they are independent: a node can be
+frozen without being cached, or named without being frozen.
 
 ## The key
 
@@ -65,9 +65,11 @@ See [what an edit did](/soma/tutorials/11-what-an-edit-did/).
 > A node's output can be kept if nothing upstream of it can change — itself
 > included.
 
-`cacheable(graph, memory)` checks it, and it is a free function rather than a
-method for the same reason `compile` is one: it needs the graph **and** the
-table.
+`graph.cacheable()` checks it. It was a free function taking a graph **and** a
+table, on the argument that needing two things is what makes something a
+function rather than a method — and the other reading of that signal turned out
+to be the right one: an operation that needs two of your types may be telling
+you the types are cut wrong. There is no table now, so it is a method.
 
 Freezing the node alone is not enough, and the reason is a bug that is silent
 in exactly the worst way: what is restored from a store is a **leaf**, so the

@@ -12,7 +12,7 @@
 //! → Provision { bytes }                only if it answered Send
 //! ← Ready | Refused(why)
 //!
-//! → Work { plan, input, known, keys, placement, memory }     n times
+//! → Work { plan, input, known, keys, slice }                  n times
 //! ← Saw(fact)                                                any number, and not the end
 //!   | Done { last, produced, keys } | Failed(why)
 //! ```
@@ -56,7 +56,7 @@
 
 use crate::{Label, Outcome};
 use serde::{Deserialize, Serialize};
-use somatize_core::{Device, Fact, Keys, Memory, NodeId, Placement, Plan, Value};
+use somatize_core::{Fact, Graph, Keys, NodeId, Plan, Value};
 use std::fmt;
 
 /// What the client says.
@@ -95,11 +95,9 @@ pub enum Request {
         /// What each of those is called, so what runs here can name what it
         /// produces and the chain of keys does not stop at the wire.
         keys: Vec<(NodeId, Keys)>,
-        /// Where each node of this slice runs.
-        placement: Placement,
-        /// What is remembered about the nodes of this slice: what implements
-        /// each, which are settled, which are worth keeping.
-        memory: Memory,
+        /// The slice's nodes, whole: everything about each except what executes
+        /// it, which the far side has its own of.
+        slice: Graph,
     },
 }
 
@@ -188,16 +186,9 @@ fn read<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, MessageError>
 
 /// What a request looks like on the wire.
 ///
-/// A mirror of [`Request`], and not the type itself, because of the fields
-/// `serde` cannot decide on its own: the **placement** and the **memory**. Only
-/// what belongs to *this plan's* nodes travels — sending the whole thing would
-/// put on the wire where nodes that do not exist there run — and of the
-/// placement the **host** half does not travel at all, having done its job when
-/// it decided this slice would leave. `serde` sees one field at a time, so
-/// those transformations live here.
-///
-/// Two mirrors and not one so that sending copies nothing. **Their variants
-/// have to stay in the same order**: what goes on the wire is the index.
+/// A mirror of [`Request`] only so that sending copies nothing: every field goes
+/// out by reference. **The variants have to stay in the same order**, since what
+/// goes on the wire is the index.
 #[allow(clippy::large_enum_variant)]
 #[derive(Serialize)]
 enum Sending<'a> {
@@ -213,8 +204,7 @@ enum Sending<'a> {
         input: &'a Value,
         known: &'a [(NodeId, Value)],
         keys: &'a [(NodeId, Keys)],
-        devices: Vec<(&'a NodeId, &'a Device)>,
-        memory: Memory,
+        slice: &'a Graph,
     },
 }
 
@@ -233,8 +223,7 @@ enum Received {
         input: Value,
         known: Vec<(NodeId, Value)>,
         keys: Vec<(NodeId, Keys)>,
-        devices: Vec<(NodeId, Device)>,
-        memory: Memory,
+        slice: Graph,
     },
 }
 
@@ -251,15 +240,13 @@ impl<'a> From<&'a Request> for Sending<'a> {
                 input,
                 known,
                 keys,
-                placement,
-                memory,
+                slice,
             } => Sending::Work {
                 plan,
                 input,
                 known,
                 keys,
-                devices: devices_in(plan, placement),
-                memory: memory_in(plan, memory),
+                slice,
             },
         }
     }
@@ -275,59 +262,16 @@ impl From<Received> for Request {
                 input,
                 known,
                 keys,
-                devices,
-                memory,
-            } => {
-                let mut placement = Placement::new();
-                for (id, device) in devices {
-                    placement.place(id, device);
-                }
-                Request::Work {
-                    plan,
-                    input,
-                    known,
-                    keys,
-                    placement,
-                    memory,
-                }
-            }
+                slice,
+            } => Request::Work {
+                plan,
+                input,
+                known,
+                keys,
+                slice,
+            },
         }
     }
-}
-
-/// The device of each node of this plan that has one.
-fn devices_in<'a>(plan: &'a Plan, placement: &'a Placement) -> Vec<(&'a NodeId, &'a Device)> {
-    plan.steps()
-        .filter_map(|step| placement.of(step.node).map(|device| (step.node, device)))
-        .collect()
-}
-
-/// What is remembered about each node of this plan, and about no other.
-///
-/// **Written out one fact at a time, which is a hole with a name on it**: a new
-/// thing to remember that is not added here does not fail — it simply stops
-/// being true on the other side of the wire, which is the worst way for
-/// anything to be wrong.
-fn memory_in(plan: &Plan, memory: &Memory) -> Memory {
-    let mut mine = Memory::new();
-    for id in plan.steps().map(|step| step.node) {
-        if let Some(what) = memory.identity_of(id) {
-            mine.identify(id.clone(), what);
-        }
-        if memory.is_frozen(id) {
-            mine.freeze(id.clone(), memory.state_of(id).map(str::to_string));
-        }
-        if memory.is_cached(id) {
-            mine.cache(id.clone(), memory.salt_of(id).map(str::to_string));
-        }
-        if memory.is_mapped(id) {
-            mine.map(id.clone());
-        }
-        if let Some(written) = memory.fingerprint_of(id) {
-            mine.written_as(id.clone(), written);
-        }
-    }
-    mine
 }
 
 /// Why a message could not be put on the wire, or taken off it.

@@ -52,8 +52,9 @@ above is spent again.
 
 Against a `Store` that costs nothing: a name resolves to a digest, and the
 digest **is** the hash of the content. So `Parquet::version` is one `resolve`
-and no bytes, through `Memory::freeze` — which is the call made twice on
-purpose.
+and no bytes, written onto the node's `frozen` — which is the statement made
+twice on purpose: `.frozen()` says a node is settled, and whoever can hash what
+it settled at says it again with the digest.
 
 That closed a silent bug. A source declared `.frozen()` looked exactly like a
 tokenizer, so its version stayed out of the key and **two different datasets

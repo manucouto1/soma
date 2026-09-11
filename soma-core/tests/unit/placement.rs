@@ -1,172 +1,221 @@
 //! Where each node runs, and what placing **does not** touch.
+//!
+//! This used to test a `Placement`: two maps from id to place, beside the
+//! graph. The maps are now two fields of the node, so what is asked here is
+//! asked of the graph — but *what* is asked is the same, down to the
+//! counterexamples that decided the shape.
 
 use crate::doubles::Add;
-use somatize_core::{Device, Host, Placement, compile, node};
+use somatize_core::{Device, Graph, Host, NodeId, compile, node};
+
+/// What was said about one node, for the assertions that read like the old
+/// `placement.of(&id)` did.
+fn device_of<'g>(graph: &'g Graph, id: &str) -> Option<&'g Device> {
+    graph.entry(&NodeId::from(id))?.device.as_ref()
+}
+
+fn host_of<'g>(graph: &'g Graph, id: &str) -> Option<&'g Host> {
+    graph.entry(&NodeId::from(id))?.host.as_ref()
+}
+
+/// A graph of loose nodes, for the questions that are about the places alone.
+fn loose(ids: &[&str]) -> Graph {
+    let mut graph = Graph::new();
+    for id in ids {
+        graph.add_node(*id).unwrap();
+    }
+    graph
+}
+
+fn place(graph: &mut Graph, id: &str, device: Device) -> Option<Device> {
+    graph
+        .entry_mut(&NodeId::from(id))
+        .expect("a node of this graph")
+        .device
+        .replace(device)
+}
+
+fn place_at(graph: &mut Graph, id: &str, host: Host) -> Option<Host> {
+    graph
+        .entry_mut(&NodeId::from(id))
+        .expect("a node of this graph")
+        .host
+        .replace(host)
+}
 
 #[test]
-fn a_map_from_node_to_place() {
-    let mut placement = Placement::new();
-    assert!(placement.is_empty());
+fn a_node_knows_where_it_runs() {
+    let mut graph = loose(&["a"]);
+    assert!(device_of(&graph, "a").is_none());
 
-    assert_eq!(placement.place("a", Device::Cuda(0)), None);
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.len(), 1);
+    assert_eq!(place(&mut graph, "a", Device::Cuda(0)), None);
+    assert_eq!(device_of(&graph, "a"), Some(&Device::Cuda(0)));
 }
 
 #[test]
 fn placing_again_returns_where_it_was() {
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cpu);
-    assert_eq!(placement.place("a", Device::Cuda(0)), Some(Device::Cpu));
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
+    let mut graph = loose(&["a"]);
+    place(&mut graph, "a", Device::Cpu);
+    assert_eq!(place(&mut graph, "a", Device::Cuda(0)), Some(Device::Cpu));
+    assert_eq!(device_of(&graph, "a"), Some(&Device::Cuda(0)));
 }
 
 #[test]
 fn unplaced_is_not_the_same_as_on_cpu() {
     // "Wherever it already is" and "move it to the cpu" are different orders,
-    // which is why `of` returns an `Option` instead of a default `Device::Cpu`.
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cpu);
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cpu));
-    assert_eq!(placement.of(&"b".into()), None);
+    // which is why the field is an `Option` and not a `Device::Cpu` default.
+    let mut graph = loose(&["a", "b"]);
+    place(&mut graph, "a", Device::Cpu);
+    assert_eq!(device_of(&graph, "a"), Some(&Device::Cpu));
+    assert_eq!(device_of(&graph, "b"), None);
 }
 
 #[test]
 fn on_places_the_whole_piece() {
-    let (_, _, placement, _) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).on(Device::Cuda(0)))
-        .somatize()
+    let g = ((node("a", Add(1.0)) >> node("b", Add(1.0))).on(Device::Cuda(0)))
+        .checked()
         .unwrap();
 
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.of(&"b".into()), Some(&Device::Cuda(0)));
+    assert_eq!(device_of(&g, "a"), Some(&Device::Cuda(0)));
+    assert_eq!(device_of(&g, "b"), Some(&Device::Cuda(0)));
 }
 
 #[test]
 fn the_innermost_one_wins() {
-    let (_, _, placement, _) = ((node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0)))
-        .on(Device::Meta))
-    .somatize()
-    .unwrap();
+    let g = ((node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0))).on(Device::Meta))
+        .checked()
+        .unwrap();
 
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.of(&"b".into()), Some(&Device::Meta));
+    assert_eq!(device_of(&g, "a"), Some(&Device::Cuda(0)));
+    assert_eq!(device_of(&g, "b"), Some(&Device::Meta));
 }
 
 #[test]
 fn each_branch_in_its_own_place() {
-    let (_, _, placement, _) = (node("source", Add(1.0))
+    let g = (node("source", Add(1.0))
         >> (node("left", Add(1.0)).on(Device::Cuda(0)) | node("right", Add(1.0)).on(Device::Cpu)))
-    .somatize()
+    .checked()
     .unwrap();
 
-    assert_eq!(placement.of(&"left".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.of(&"right".into()), Some(&Device::Cpu));
-    assert_eq!(placement.of(&"source".into()), None, "nobody placed it");
+    assert_eq!(device_of(&g, "left"), Some(&Device::Cuda(0)));
+    assert_eq!(device_of(&g, "right"), Some(&Device::Cpu));
+    assert_eq!(device_of(&g, "source"), None, "nobody placed it");
 }
 
 #[test]
 fn what_is_not_placed_stays_unplaced() {
-    let (_, _, placement, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)))
-        .somatize()
+    let g = (node("a", Add(1.0)) >> node("b", Add(1.0)))
+        .checked()
         .unwrap();
-    assert!(placement.is_empty());
+    assert!(g.entries().all(|e| e.device.is_none() && e.host.is_none()));
 }
 
 #[test]
 fn placing_does_not_change_the_plan() {
-    // It is true by construction — `compile` does not see the placement — and it
-    // is written down so it shows the day someone tries to put it in the plan.
+    // It is true by construction — `compile` does not look at where anything
+    // runs — and it is written down so it shows the day someone puts it in the
+    // plan.
     let expression = || {
         node("source", Add(1.0))
             >> (node("left", Add(1.0)) | node("right", Add(1.0)))
             >> node("join", Add(1.0))
     };
 
-    let (g, c, _, _) = expression().somatize().unwrap();
-    let (g_placed, c_placed, placement, _) = expression().on(Device::Cuda(0)).somatize().unwrap();
+    let plain = expression().checked().unwrap();
+    let placed = expression().on(Device::Cuda(0)).checked().unwrap();
 
-    assert_eq!(placement.len(), 4, "all four have a place");
     assert_eq!(
-        compile(&g, &c).unwrap(),
-        compile(&g_placed, &c_placed).unwrap()
+        placed.entries().filter(|e| e.device.is_some()).count(),
+        4,
+        "all four have a place"
+    );
+    assert_eq!(compile(&plain).unwrap(), compile(&placed).unwrap());
+}
+
+#[test]
+fn placing_touches_nothing_structural() {
+    // This used to read `assert_eq!(g, g_placed)`, on the premise that a
+    // `Graph` was topology only. It is not any more — the device is a field of
+    // the node — so what is asserted is the half that premise was there to
+    // protect: placing adds no node, no edge and no direction.
+    let plain = (node("a", Add(1.0)) >> node("b", Add(1.0)))
+        .checked()
+        .unwrap();
+    let placed = ((node("a", Add(1.0)) >> node("b", Add(1.0))).on(Device::Cuda(0)))
+        .checked()
+        .unwrap();
+
+    assert_eq!(
+        plain.nodes().collect::<Vec<_>>(),
+        placed.nodes().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        plain.edges().collect::<Vec<_>>(),
+        placed.edges().collect::<Vec<_>>()
     );
 }
 
 #[test]
-fn placing_does_not_change_the_graph() {
-    // `Graph` is still topology only, so two equal graphs placed differently are
-    // equal **as graphs**.
-    let (g, _, _, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)))
-        .somatize()
-        .unwrap();
-    let (g_placed, _, _, _) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).on(Device::Cuda(0)))
-        .somatize()
-        .unwrap();
-
-    assert_eq!(g, g_placed);
-}
-
-#[test]
 fn a_node_can_go_to_a_host() {
-    let mut placement = Placement::new();
-    assert_eq!(placement.place_at("a", Host::new("w1")), None);
-    assert_eq!(placement.host_of(&"a".into()), Some(&Host::new("w1")));
+    let mut graph = loose(&["a"]);
+    assert_eq!(place_at(&mut graph, "a", Host::new("w1")), None);
+    assert_eq!(host_of(&graph, "a"), Some(&Host::new("w1")));
 }
 
 #[test]
 fn sending_it_again_returns_where_it_was() {
-    let mut placement = Placement::new();
-    placement.place_at("a", Host::new("w1"));
+    let mut graph = loose(&["a"]);
+    place_at(&mut graph, "a", Host::new("w1"));
     assert_eq!(
-        placement.place_at("a", Host::new("w2")),
+        place_at(&mut graph, "a", Host::new("w2")),
         Some(Host::new("w1"))
     );
 }
 
 #[test]
 fn the_two_halves_do_not_shadow_each_other() {
-    // What lets them be written in any order, and the reason they are two maps
-    // and not a pair.
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cuda(0));
-    placement.place_at("a", Host::new("w1"));
+    // What lets them be written in any order, and the reason they are two
+    // fields and not a pair.
+    let mut graph = loose(&["a"]);
+    place(&mut graph, "a", Device::Cuda(0));
+    place_at(&mut graph, "a", Host::new("w1"));
 
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.host_of(&"a".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.len(), 1, "it is one node, not two");
+    assert_eq!(device_of(&graph, "a"), Some(&Device::Cuda(0)));
+    assert_eq!(host_of(&graph, "a"), Some(&Host::new("w1")));
+    assert_eq!(graph.len(), 1, "it is one node, not two");
 }
 
 #[test]
 fn the_hosts_it_names_come_back_once_each() {
     // A host named by three nodes is one rendezvous, not three.
-    let mut placement = Placement::new();
-    placement.place_at("a", Host::new("w1"));
-    placement.place_at("b", Host::new("w1"));
-    placement.place_at("c", Host::new("w2"));
+    let mut graph = loose(&["a", "b", "c"]);
+    place_at(&mut graph, "a", Host::new("w1"));
+    place_at(&mut graph, "b", Host::new("w1"));
+    place_at(&mut graph, "c", Host::new("w2"));
 
-    assert_eq!(placement.hosts(), vec![&Host::new("w1"), &Host::new("w2")]);
+    assert_eq!(graph.hosts(), vec![&Host::new("w1"), &Host::new("w2")]);
 }
 
 #[test]
-fn a_placement_that_sends_nothing_away_names_no_hosts() {
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cuda(0));
+fn a_graph_that_sends_nothing_away_names_no_hosts() {
+    let mut graph = loose(&["a"]);
+    place(&mut graph, "a", Device::Cuda(0));
 
-    assert!(placement.hosts().is_empty(), "a device is not a machine");
-    assert!(placement.is_local());
+    assert!(graph.hosts().is_empty(), "a device is not a machine");
+    assert!(graph.is_local());
 }
 
 #[test]
 fn the_order_does_not_depend_on_the_order_they_were_placed_in() {
-    // Not tidiness: these come out of a `HashMap`, so without sorting the order
-    // rendezvous are asked for changes between two runs of the same graph.
-    let mut one = Placement::new();
+    // Not tidiness: without sorting, the order rendezvous are asked for
+    // changes between two runs of the same graph.
+    let mut one = loose(&["a", "b", "c"]);
     for (id, host) in [("a", "w3"), ("b", "w1"), ("c", "w2")] {
-        one.place_at(id, Host::new(host));
+        place_at(&mut one, id, Host::new(host));
     }
-    let mut other = Placement::new();
+    let mut other = loose(&["c", "a", "b"]);
     for (id, host) in [("c", "w2"), ("a", "w3"), ("b", "w1")] {
-        other.place_at(id, Host::new(host));
+        place_at(&mut other, id, Host::new(host));
     }
 
     assert_eq!(one.hosts(), other.hosts());
@@ -178,57 +227,57 @@ fn the_order_does_not_depend_on_the_order_they_were_placed_in() {
 
 #[test]
 fn moving_a_node_elsewhere_leaves_no_ghost_behind() {
-    // `place_at` replaces, so the host it left has to stop being named — a
-    // client would otherwise ask a broker for a rendezvous nothing needs.
-    let mut placement = Placement::new();
-    placement.place_at("a", Host::new("w1"));
-    placement.place_at("a", Host::new("w2"));
+    // Sending it again replaces, so the host it left has to stop being named —
+    // a client would otherwise ask a broker for a rendezvous nothing needs.
+    let mut graph = loose(&["a"]);
+    place_at(&mut graph, "a", Host::new("w1"));
+    place_at(&mut graph, "a", Host::new("w2"));
 
-    assert_eq!(placement.hosts(), vec![&Host::new("w2")]);
+    assert_eq!(graph.hosts(), vec![&Host::new("w2")]);
 }
 
 #[test]
 fn having_a_host_does_not_require_a_device_or_the_other_way_round() {
-    let mut placement = Placement::new();
-    placement.place_at("host_only", Host::new("w1"));
-    placement.place("device_only", Device::Cpu);
+    let mut graph = loose(&["host_only", "device_only"]);
+    place_at(&mut graph, "host_only", Host::new("w1"));
+    place(&mut graph, "device_only", Device::Cpu);
 
-    assert_eq!(placement.of(&"host_only".into()), None);
-    assert_eq!(placement.host_of(&"device_only".into()), None);
-    assert_eq!(placement.len(), 2);
+    assert_eq!(device_of(&graph, "host_only"), None);
+    assert_eq!(host_of(&graph, "device_only"), None);
+    assert_eq!(graph.len(), 2);
 }
 
 #[test]
-fn without_hosts_the_placement_is_local() {
+fn without_hosts_the_graph_is_local() {
     // It is what allows skipping `distribute` entirely without walking the plan.
-    let mut placement = Placement::new();
-    assert!(placement.is_local());
+    let mut graph = loose(&["a"]);
+    assert!(graph.is_local());
 
-    placement.place("a", Device::Cuda(0));
-    assert!(placement.is_local(), "a device sends nobody away");
+    place(&mut graph, "a", Device::Cuda(0));
+    assert!(graph.is_local(), "a device sends nobody away");
 
-    placement.place_at("a", Host::new("w1"));
-    assert!(!placement.is_local());
+    place_at(&mut graph, "a", Host::new("w1"));
+    assert!(!graph.is_local());
 }
 
 #[test]
 fn at_sends_the_whole_piece() {
-    let (_, _, placement, _) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).at("w1"))
-        .somatize()
+    let g = ((node("a", Add(1.0)) >> node("b", Add(1.0))).at("w1"))
+        .checked()
         .unwrap();
 
-    assert_eq!(placement.host_of(&"a".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.host_of(&"b".into()), Some(&Host::new("w1")));
+    assert_eq!(host_of(&g, "a"), Some(&Host::new("w1")));
+    assert_eq!(host_of(&g, "b"), Some(&Host::new("w1")));
 }
 
 #[test]
 fn with_hosts_the_innermost_one_wins_too() {
-    let (_, _, placement, _) = ((node("a", Add(1.0)).at("w1") >> node("b", Add(1.0))).at("w2"))
-        .somatize()
+    let g = ((node("a", Add(1.0)).at("w1") >> node("b", Add(1.0))).at("w2"))
+        .checked()
         .unwrap();
 
-    assert_eq!(placement.host_of(&"a".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.host_of(&"b".into()), Some(&Host::new("w2")));
+    assert_eq!(host_of(&g, "a"), Some(&Host::new("w1")));
+    assert_eq!(host_of(&g, "b"), Some(&Host::new("w2")));
 }
 
 #[test]
@@ -236,15 +285,14 @@ fn an_inner_device_does_not_stop_the_outer_host_from_arriving() {
     // The counterexample that split the list in two: with one, `.at` would have
     // skipped `a` for already having a place, and it would have ended up
     // without a host for having asked for a GPU.
-    let (_, _, placement, _) = ((node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0)))
-        .at("w1"))
-    .somatize()
-    .unwrap();
+    let g = ((node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0))).at("w1"))
+        .checked()
+        .unwrap();
 
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(0)));
-    assert_eq!(placement.host_of(&"a".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.host_of(&"b".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.of(&"b".into()), None, "nobody gave it a device");
+    assert_eq!(device_of(&g, "a"), Some(&Device::Cuda(0)));
+    assert_eq!(host_of(&g, "a"), Some(&Host::new("w1")));
+    assert_eq!(host_of(&g, "b"), Some(&Host::new("w1")));
+    assert_eq!(device_of(&g, "b"), None, "nobody gave it a device");
 }
 
 #[test]
@@ -252,47 +300,44 @@ fn the_order_of_on_and_at_does_not_matter() {
     let first = (node("a", Add(1.0)) >> node("b", Add(1.0)))
         .on(Device::Cuda(0))
         .at("w1")
-        .somatize()
-        .unwrap()
-        .2;
+        .checked()
+        .unwrap();
     let afterwards = (node("a", Add(1.0)) >> node("b", Add(1.0)))
         .at("w1")
         .on(Device::Cuda(0))
-        .somatize()
-        .unwrap()
-        .2;
+        .checked()
+        .unwrap();
 
     assert_eq!(first, afterwards);
 }
 
 #[test]
 fn each_branch_to_its_own_host() {
-    let (_, _, placement, _) = (node("source", Add(1.0))
+    let g = (node("source", Add(1.0))
         >> (node("left", Add(1.0)).at("w1") | node("right", Add(1.0)).at("w2")))
-    .somatize()
+    .checked()
     .unwrap();
 
-    assert_eq!(placement.host_of(&"left".into()), Some(&Host::new("w1")));
-    assert_eq!(placement.host_of(&"right".into()), Some(&Host::new("w2")));
-    assert_eq!(
-        placement.host_of(&"source".into()),
-        None,
-        "nobody sent the source away"
-    );
+    assert_eq!(host_of(&g, "left"), Some(&Host::new("w1")));
+    assert_eq!(host_of(&g, "right"), Some(&Host::new("w2")));
+    assert_eq!(host_of(&g, "source"), None, "nobody sent the source away");
 }
 
 #[test]
-fn sending_away_changes_neither_the_graph_nor_what_compile_produces() {
+fn sending_away_changes_neither_the_topology_nor_what_compile_produces() {
     // As for devices: `compile` sees none of this. What changes is what comes
     // out of `distribute`, tested in `plan.rs`.
-    let (g, c, _, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)))
-        .somatize()
+    let plain = (node("a", Add(1.0)) >> node("b", Add(1.0)))
+        .checked()
         .unwrap();
-    let (g_away, c_away, placement, _) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).at("w1"))
-        .somatize()
+    let away = ((node("a", Add(1.0)) >> node("b", Add(1.0))).at("w1"))
+        .checked()
         .unwrap();
 
-    assert_eq!(g, g_away);
-    assert!(!placement.is_local());
-    assert_eq!(compile(&g, &c).unwrap(), compile(&g_away, &c_away).unwrap());
+    assert_eq!(
+        plain.edges().collect::<Vec<_>>(),
+        away.edges().collect::<Vec<_>>()
+    );
+    assert!(!away.is_local());
+    assert_eq!(compile(&plain).unwrap(), compile(&away).unwrap());
 }

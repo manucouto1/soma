@@ -1,3 +1,3 @@
-mod wire;
+mod dsl;
 
-pub use self::wire::{Wire, node};
+pub use dsl::{IntoGraph, node};

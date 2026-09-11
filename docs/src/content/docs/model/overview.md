@@ -1,45 +1,60 @@
 ---
 title: Overview
-description: Five orthogonal facts, five holes the core provides and fills none of, and three levels none of which knows the one above exists.
+description: Three facts, five holes the core provides and fills none of, and three levels none of which knows the one above exists.
 ---
 
 There are three things to hold, and everything else follows from them.
 
-## Five facts, and confusing them is the easy mistake
+## Three facts, and they were five
 
 | | says | lives in |
 |---|---|---|
-| `Graph` | **what** exists | `soma-core/src/graph.rs` |
-| `Catalog` | **who** executes it | `soma-core/src/catalog.rs` |
-| `Placement` | **where** | `soma-core/src/placement.rs` |
-| `Plan` | **when** | `soma-core/src/plan.rs` |
-| `Memory` | **what is remembered** of each node | `soma-core/src/memory.rs` |
+| `Graph` | **what** exists, **where** each node runs, **what is remembered** of it and **who** executes it | `soma-core/src/graph/` |
+| `Plan` | **when** | `soma-core/src/plan/pipeline.rs` |
+| `Catalog` | what implements a node, for whoever has no graph | `soma-fabric/wire/src/catalog.rs` |
 
-They are five types and not one struct with five fields, and each separation
-was forced by something.
+For a long time there were five: `Graph` was topology only, and a `Catalog`, a
+`Placement` and a `Memory` sat beside it keyed by node id. Each separation had
+a reason, and the reasons were sound in isolation. What they never had was a
+consumer.
 
-**`Graph` is topology only** — identities and edges, nothing about what a node
-does. That is why it is *data*: it serialises, it compares, it gets sent
-somewhere else. Creating a graph does not need to know what any node does, so
-it does not know, and **that is the reason the core depends on nothing**.
+**The orthogonality was declared and never used.** No function anywhere held
+one of those tables without the graph beside it; every real consumer took three
+or four of the five at once, and every loop over the topology existed to feed a
+lookup into one of the side tables. `for id in graph.nodes() { placement.host_of(id) }`
+appeared five times in the Python bindings alone, and naming one node meant
+hashing its id eight separate times.
 
-**`Catalog` is the half that is not data.** An implementation does not
-serialise and does not travel. What joins the two is the node id and nothing
-else. When a subgraph goes to another machine, the graph travels and the
-implementations do not — which is exactly why they had to be apart.
+**And the split had already cost something.** A slice travelling to another
+machine cannot take the whole graph, so the tables were projected onto it **a
+field at a time** — and one of those writings forgot `declaration`. A key
+computed on the client and again on a worker disagreed in silence, which is
+exactly the failure [the declaration](/soma/running/what-is-remembered/#the-key)
+exists to prevent, walking in through the door that check does not cover.
 
-**`Placement` is two maps and not a pair**, because the two halves are obeyed
-by different people. `distribute` reads the **host** when deciding the shape of
-the plan; the node reads the **device** through `ctx.device` when executing. A
-node can have either, both, or neither.
+So the facts a node carries are now fields of the node. `NodeEntry` holds its
+device, its host, its identity and declaration, whether it is frozen, cached or
+mapped, the fingerprint it was written against, and what implements it. Reading
+one is `graph.entry(&id)`; writing one is `graph.entry_mut(&id)`. Cutting a
+slice is `graph.slice(ids)`, which copies **whole entries** — there is no list
+of facts left for anybody to project five sixths of.
 
-**`Plan` says when**, and it deliberately does not carry the device. A device
-is inert for the traversal — it changes nothing about who waits for whom — and
-crossing a wire is not, so crossing a wire is a named step and a device is not.
+**One field is still not like the others.** An implementation does not
+serialise and does not travel, so it is the one thing `#[serde(skip)]` sits on,
+and on the far side of a wire it arrives as `None`. That is right rather than
+unfortunate: the worker has its own.
 
-**`Memory` is four maps**, independent of one another: a node can be frozen
-without being cached, named without being frozen, and any combination of the
-rest. What it settles is the key:
+**Which is what `Catalog` survived for.** It is the one place with a real use
+for a map from id to implementation — a worker holds implementations and no
+graph, and joins them to an arriving slice by id. It lives in the wire, where
+that happens, and the core no longer has it.
+
+**`Plan` still says when**, and it deliberately does not carry the device. A
+device is inert for the traversal — it changes nothing about who waits for whom
+— and crossing a wire is not, so crossing a wire is a named step and a device is
+not.
+
+What the graph settles, through what its nodes remember, is the key:
 
 ```text
 key(root) = H(content)                    ← the only place data is hashed
@@ -118,6 +133,6 @@ cost the version before this one.
 
 ## Next
 
-[The plan](/soma/running/the-plan/) is where the five facts turn into an
-execution: what `compile` does, why it decomposes rather than flattens, and
-what `distribute` adds afterwards.
+[The plan](/soma/running/the-plan/) is where the graph turns into an execution:
+what `compile` does, why it decomposes rather than flattens, and what
+`distribute` adds afterwards.

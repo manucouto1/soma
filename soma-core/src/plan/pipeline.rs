@@ -33,11 +33,11 @@
 //! 1982. The image of the DSL is **exactly** the series-parallel graphs, so the
 //! N is only reachable through `node()`/`edge()` and falls to the last case.
 //!
-//! [`compile`] does not see the [`Placement`]; [`distribute`] does, and wraps
-//! what runs elsewhere in [`Plan::Remote`]. Two steps because a
+//! [`compile`] does not look at where anything runs; [`distribute`] does, and
+//! wraps what runs elsewhere in [`Plan::Remote`]. Two steps because a
 //! [`Device`](crate::Device) is inert for the traversal and a [`Host`] is not.
 
-use crate::{Catalog, Graph, Host, NodeId, Placement};
+use crate::{Graph, Host, NodeId};
 use std::fmt;
 
 /// How a graph is walked.
@@ -72,17 +72,16 @@ pub enum Plan {
     },
 }
 
-/// Decides how this graph is walked. The catalog is only consulted to check
-/// that every node has an implementation: the shape does not depend on what
-/// each one is.
-pub fn compile(graph: &Graph, catalog: &Catalog) -> Result<Plan, CompileError> {
+/// Decides how this graph is walked. What each node *is* only gets consulted to
+/// check that it has an implementation at all: the shape does not depend on it.
+pub fn compile(graph: &Graph) -> Result<Plan, CompileError> {
     if graph.is_empty() {
         return Ok(Plan::Empty);
     }
 
     let order = graph.topological_sort();
     for node in &order {
-        if catalog.get(node).is_none() {
+        if graph.implementation(node).is_none() {
             return Err(CompileError::NoImplementation((*node).clone()));
         }
     }
@@ -102,7 +101,7 @@ pub struct Step<'p> {
 /// What decides where one part of a plan runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination<'p> {
-    /// A node, whose host — if it has one — the [`Placement`] knows.
+    /// A node, whose host — if it has one — the graph knows.
     Node(&'p NodeId),
     /// A slice that already says where it goes.
     Away(&'p Host),
@@ -172,11 +171,11 @@ impl<'p> Iterator for Destinations<'p> {
 /// Wraps the slices that run on another host in [`Plan::Remote`], grouping as
 /// much as it can and descending only where a slice is spread across places.
 /// Idempotent; a plan with no hosts comes out unchanged.
-pub fn distribute(plan: &Plan, placement: &Placement) -> Plan {
-    if placement.is_local() {
+pub fn distribute(plan: &Plan, graph: &Graph) -> Plan {
+    if graph.is_local() {
         return plan.clone();
     }
-    wrap(plan, placement)
+    wrap(plan, graph)
 }
 
 /// Where everything inside a plan runs.
@@ -189,23 +188,21 @@ enum Where {
     Mixed,
 }
 
-fn wrap(plan: &Plan, placement: &Placement) -> Plan {
+fn wrap(plan: &Plan, graph: &Graph) -> Plan {
     if matches!(plan, Plan::Remote { .. }) {
         return plan.clone();
     }
-    match uniform(plan, placement) {
+    match uniform(plan, graph) {
         Where::All(Some(host)) => Plan::Remote {
             host,
             inner: Box::new(plan.clone()),
         },
         Where::All(None) | Where::Nothing => plan.clone(),
         Where::Mixed => match plan {
-            Plan::Sequence(plans) => Plan::Sequence(runs(plans, placement)),
+            Plan::Sequence(plans) => Plan::Sequence(runs(plans, graph)),
             // One by one, without regrouping two of the same host: that would
             // change their declaration order, which is observable.
-            Plan::Wave(branches) => {
-                Plan::Wave(branches.iter().map(|p| wrap(p, placement)).collect())
-            }
+            Plan::Wave(branches) => Plan::Wave(branches.iter().map(|p| wrap(p, graph)).collect()),
             Plan::Empty | Plan::Execute { .. } | Plan::Remote { .. } => plan.clone(),
         },
     }
@@ -213,7 +210,7 @@ fn wrap(plan: &Plan, placement: &Placement) -> Plan {
 
 /// The steps of a sequence, merging **consecutive** runs bound for the same
 /// host — consecutive only, because the order is the topological one.
-fn runs(plans: &[Plan], placement: &Placement) -> Vec<Plan> {
+fn runs(plans: &[Plan], graph: &Graph) -> Vec<Plan> {
     let mut out: Vec<Plan> = Vec::new();
     let mut run: Vec<Plan> = Vec::new();
     let mut destination: Option<Host> = None;
@@ -221,7 +218,7 @@ fn runs(plans: &[Plan], placement: &Placement) -> Vec<Plan> {
     for plan in plans {
         let here = match plan {
             Plan::Remote { .. } => None,
-            _ => match uniform(plan, placement) {
+            _ => match uniform(plan, graph) {
                 Where::All(Some(host)) => Some(host),
                 Where::All(None) | Where::Nothing | Where::Mixed => None,
             },
@@ -232,7 +229,7 @@ fn runs(plans: &[Plan], placement: &Placement) -> Vec<Plan> {
         }
         match destination {
             Some(_) => run.push(plan.clone()),
-            None => out.push(wrap(plan, placement)),
+            None => out.push(wrap(plan, graph)),
         }
     }
     close(&mut out, &mut run, destination);
@@ -255,11 +252,11 @@ fn close(out: &mut Vec<Plan>, run: &mut Vec<Plan>, destination: Option<Host>) {
 }
 
 /// Whether the whole plan lands in the same place. `None` means "here".
-fn uniform(plan: &Plan, placement: &Placement) -> Where {
+fn uniform(plan: &Plan, graph: &Graph) -> Where {
     let places: Vec<Option<Host>> = plan
         .destinations()
         .map(|destination| match destination {
-            Destination::Node(node) => placement.host_of(node).cloned(),
+            Destination::Node(node) => graph.entry(node).and_then(|e| e.host.clone()),
             Destination::Away(host) => Some(host.clone()),
         })
         .collect();
@@ -305,7 +302,7 @@ fn decompose<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Plan {
 fn step(graph: &Graph, node: &NodeId) -> Plan {
     Plan::Execute {
         node: node.clone(),
-        from: graph.predecessors(node).into_iter().cloned().collect(),
+        from: graph.predecessors(node).cloned().collect(),
     }
 }
 
@@ -341,7 +338,7 @@ fn components<'g>(graph: &'g Graph, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>
 
 /// Whether there is an edge between the two, in either direction.
 fn adjacent(graph: &Graph, a: &NodeId, b: &NodeId) -> bool {
-    graph.successors(a).contains(&b) || graph.successors(b).contains(&a)
+    graph.successors(a).any(|s| s == b) || graph.successors(b).any(|s| s == a)
 }
 
 /// Where the sequence splits: the smallest series cut, if there is one.
@@ -355,26 +352,25 @@ fn is_series_cut(graph: &Graph, before: &[&NodeId], after: &[&NodeId]) -> bool {
     let sinks: Vec<&NodeId> = before
         .iter()
         .copied()
-        .filter(|node| !graph.successors(node).iter().any(|s| before.contains(s)))
+        .filter(|node| !graph.successors(node).any(|s| before.contains(&s)))
         .collect();
     let sources: Vec<&NodeId> = after
         .iter()
         .copied()
-        .filter(|node| !graph.predecessors(node).iter().any(|p| after.contains(p)))
+        .filter(|node| !graph.predecessors(node).any(|p| after.contains(&p)))
         .collect();
 
     let crosses_outside_the_ends = before.iter().any(|node| {
         graph
             .successors(node)
-            .iter()
-            .any(|succ| after.contains(succ) && !(sinks.contains(node) && sources.contains(succ)))
+            .any(|succ| after.contains(&succ) && !(sinks.contains(node) && sources.contains(&succ)))
     });
     if crosses_outside_the_ends {
         return false;
     }
 
     sinks.iter().all(|sink| {
-        let onward = graph.successors(sink);
+        let onward: Vec<&NodeId> = graph.successors(sink).collect();
         sources.iter().all(|source| onward.contains(source))
     })
 }

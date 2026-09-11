@@ -6,28 +6,39 @@
 
 use crate::doubles::Add;
 use somatize_core::{
-    Catalog, CompileError, Destination, Device, Graph, Host, NodeId, Placement, Plan, compile,
-    distribute, node,
+    CompileError, Destination, Device, Graph, Host, NodeId, Plan, compile, distribute, node,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
 
 /// A graph with these nodes and these edges, all with an implementation.
-fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> (Graph, Catalog) {
+fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for id in nodes {
-        g.add_node(*id).unwrap();
-        c.insert(*id, Arc::new(Add(1.0)));
+        g.add(*id, Arc::new(Add(1.0)), "Add").unwrap();
     }
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
-    (g, c)
+    g
 }
 
-fn with_filters(ids: &[&str]) -> (Graph, Catalog) {
+fn with_filters(ids: &[&str]) -> Graph {
     graph_with(ids, &[])
+}
+
+/// A graph of loose nodes, each sent to a host.
+///
+/// `distribute` reads one thing off a graph — where each node it is about was
+/// sent — so a graph of exactly these ids says exactly what the old bare map
+/// said, down to how it answers about an id it does not know: nowhere.
+fn placed(hosts: &[(&str, &str)]) -> Graph {
+    let mut g = Graph::new();
+    for (id, host) in hosts {
+        g.add_node(*id).unwrap();
+        g.entry_mut(&NodeId::from(*id)).expect("just added").host = Some(Host::new(*host));
+    }
+    g
 }
 
 fn execute(node: &str, from: &[&str]) -> Plan {
@@ -38,22 +49,18 @@ fn execute(node: &str, from: &[&str]) -> Plan {
 }
 
 fn plan_of(nodes: &[&str], edges: &[(&str, &str)]) -> Plan {
-    let (g, c) = graph_with(nodes, edges);
-    compile(&g, &c).unwrap()
+    compile(&graph_with(nodes, edges)).unwrap()
 }
 
 #[test]
 fn an_empty_graph_compiles_to_nothing() {
-    assert_eq!(
-        compile(&Graph::new(), &Catalog::new()).unwrap(),
-        Plan::Empty
-    );
+    assert_eq!(compile(&Graph::new()).unwrap(), Plan::Empty);
 }
 
 #[test]
 fn a_single_filter_is_not_wrapped_in_a_sequence() {
-    let (g, c) = with_filters(&["a"]);
-    assert_eq!(compile(&g, &c).unwrap(), execute("a", &[]));
+    let g = with_filters(&["a"]);
+    assert_eq!(compile(&g).unwrap(), execute("a", &[]));
 }
 
 #[test]
@@ -89,7 +96,7 @@ fn a_node_without_an_implementation_never_gets_to_execute() {
     let mut g = Graph::new();
     g.add_node("orphan").unwrap();
     assert_eq!(
-        compile(&g, &Catalog::new()).unwrap_err(),
+        compile(&g).unwrap_err(),
         CompileError::NoImplementation("orphan".into())
     );
 }
@@ -429,8 +436,8 @@ fn no_node_executes_twice_or_is_left_out() {
     // The invariant `Plan::Parallel` broke: on a diamond it executed the join
     // node twice because its branches overlapped.
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        let executed: Vec<NodeId> = steps(&compile(&g, &c).unwrap())
+        let g = graph_with(&nodes, &edges);
+        let executed: Vec<NodeId> = steps(&compile(&g).unwrap())
             .into_iter()
             .map(|(node, _)| node)
             .collect();
@@ -454,8 +461,8 @@ fn the_order_the_plan_dictates_respects_the_edges() {
     // That a node does not execute before its predecessors is what makes its
     // input exist by the time it goes looking for it.
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        let order: Vec<NodeId> = steps(&compile(&g, &c).unwrap())
+        let g = graph_with(&nodes, &edges);
+        let order: Vec<NodeId> = steps(&compile(&g).unwrap())
             .into_iter()
             .map(|(node, _)| node)
             .collect();
@@ -478,9 +485,9 @@ fn the_order_the_plan_dictates_respects_the_edges() {
 #[test]
 fn every_step_declares_exactly_its_predecessors_in_the_graph() {
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        for (node, from) in steps(&compile(&g, &c).unwrap()) {
-            let expected: Vec<NodeId> = g.predecessors(&node).into_iter().cloned().collect();
+        let g = graph_with(&nodes, &edges);
+        for (node, from) in steps(&compile(&g).unwrap()) {
+            let expected: Vec<NodeId> = g.predecessors(&node).cloned().collect();
             assert_eq!(from, expected, "`{name}`: wrong `from` for {node}");
         }
     }
@@ -510,8 +517,8 @@ fn the_branches_of_a_wave_share_no_node() {
         }
     }
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        check(&compile(&g, &c).unwrap(), name);
+        let g = graph_with(&nodes, &edges);
+        check(&compile(&g).unwrap(), name);
     }
 }
 
@@ -519,20 +526,12 @@ fn the_branches_of_a_wave_share_no_node() {
 fn the_same_graph_always_compiles_the_same() {
     // Without this, `plan()` would be useless and so would whatever cache comes.
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        let first = compile(&g, &c).unwrap();
+        let g = graph_with(&nodes, &edges);
+        let first = compile(&g).unwrap();
         for _ in 0..5 {
-            assert_eq!(compile(&g, &c).unwrap(), first, "`{name}` is not stable");
+            assert_eq!(compile(&g).unwrap(), first, "`{name}` is not stable");
         }
     }
-}
-
-fn placed(hosts: &[(&str, &str)]) -> Placement {
-    let mut placement = Placement::new();
-    for (id, host) in hosts {
-        placement.place_at(*id, Host::new(*host));
-    }
-    placement
 }
 
 fn distributed(nodes: &[&str], edges: &[(&str, &str)], hosts: &[(&str, &str)]) -> Plan {
@@ -552,10 +551,10 @@ fn without_any_host_the_plan_comes_out_identical() {
     // What separating `compile` from `distribute` buys: with nobody placing a
     // host, the second step does not exist. Over the battery, not one case.
     for Topology { name, nodes, edges } in battery() {
-        let (g, c) = graph_with(&nodes, &edges);
-        let plan = compile(&g, &c).unwrap();
+        let g = graph_with(&nodes, &edges);
+        let plan = compile(&g).unwrap();
         assert_eq!(
-            distribute(&plan, &Placement::new()),
+            distribute(&plan, &Graph::new()),
             plan,
             "`{name}` changes shape without anyone having sent it anywhere"
         );
@@ -566,13 +565,12 @@ fn without_any_host_the_plan_comes_out_identical() {
 fn placing_devices_only_distributes_nothing_either() {
     // The CU10 invariant is still alive: a device is inert as far as the
     // traversal goes. Only a host moves anything.
-    let (g, c, placement, _) = (node("a", Add(1.0)).on(Device::Cuda(0))
-        >> node("b", Add(1.0)).on(Device::Cpu))
-    .somatize()
-    .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let g = (node("a", Add(1.0)).on(Device::Cuda(0)) >> node("b", Add(1.0)).on(Device::Cpu))
+        .checked()
+        .unwrap();
+    let plan = compile(&g).unwrap();
 
-    assert_eq!(distribute(&plan, &placement), plan);
+    assert_eq!(distribute(&plan, &g), plan);
 }
 
 #[test]
@@ -738,11 +736,14 @@ fn distributing_twice_gives_the_same_thing() {
 }
 
 #[test]
-fn placing_a_node_that_is_not_there_distributes_nothing() {
-    // A `Placement` is a bare map: it does not check that the ids exist, and
-    // naming a stranger cannot change the plan of those that are there.
+fn sending_away_a_node_this_plan_is_not_about_distributes_nothing() {
+    // This used to say that a bare map does not check its ids. There is no bare
+    // map any more — a host is a field of a node, so an id that names nothing
+    // cannot be given one — and what the test was protecting is the half that
+    // survives: `distribute` is about the nodes **this plan** names, and a host
+    // on any other is none of its business.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
-    assert_eq!(distribute(&plan, &placed(&[("ghost", "w1")])), plan);
+    assert_eq!(distribute(&plan, &placed(&[("stranger", "w1")])), plan);
 }
 
 #[test]
@@ -811,9 +812,7 @@ fn the_steps_of_a_distributed_plan_are_the_same_steps() {
     // What a plan **does** does not depend on where it does it, which is why
     // this walk enters a `Remote` and the other one does not.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
-    let mut placement = Placement::new();
-    placement.place_at(NodeId::from("b"), Host::from("gpu"));
-    let spread = distribute(&plan, &placement);
+    let spread = distribute(&plan, &placed(&[("b", "gpu")]));
 
     assert_ne!(spread, plan, "it did travel");
     assert_eq!(
@@ -833,9 +832,7 @@ fn destinations_stop_where_a_slice_already_says_where_it_goes() {
     // The one line the two walks differ in, and what makes `distribute`
     // idempotent: a plan that has already travelled is not opened up again.
     let plan = plan_of(&["a", "b"], &[("a", "b")]);
-    let mut placement = Placement::new();
-    placement.place_at(NodeId::from("b"), Host::from("gpu"));
-    let spread = distribute(&plan, &placement);
+    let spread = distribute(&plan, &placed(&[("b", "gpu")]));
 
     let seen: Vec<Destination<'_>> = spread.destinations().collect();
     assert_eq!(seen.len(), 2, "{spread:?}");
@@ -859,10 +856,10 @@ fn a_device_is_not_a_destination_because_it_is_not_a_place_to_send_to() {
     // `.on("cuda:0")` says where inside a machine, `.at("gpu")` says which
     // machine. Only the second decides what travels.
     let plan = plan_of(&["a"], &[]);
-    let mut placement = Placement::new();
-    placement.place(NodeId::from("a"), Device::Cuda(0));
+    let mut only_a_device = graph_with(&["a"], &[]);
+    only_a_device.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cuda(0));
 
-    assert_eq!(distribute(&plan, &placement), plan);
+    assert_eq!(distribute(&plan, &only_a_device), plan);
     assert!(matches!(
         plan.destinations().next(),
         Some(Destination::Node(_))

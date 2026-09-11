@@ -1,7 +1,7 @@
 //! The DSL: declaring the graph as an expression.
 
 use crate::doubles::{Add, Immediate, Mean};
-use somatize_core::{Executor, GraphError, NodeId, Plan, Value, cacheable, compile, node};
+use somatize_core::{Executor, GraphError, IntoGraph, NodeId, Plan, Value, compile, node};
 
 fn number(v: &Value) -> f64 {
     let Value::Number(x) = v else {
@@ -12,65 +12,96 @@ fn number(v: &Value) -> f64 {
 
 #[test]
 fn a_chain() {
-    let (g, c, _, _) = (node("a", Add(1.0)) >> node("b", Add(10.0)))
-        .somatize()
+    let g = (node("a", Add(1.0)) >> node("b", Add(10.0)))
+        .checked()
         .unwrap();
 
     assert_eq!(g.len(), 2);
-    assert_eq!(g.edges().len(), 1);
-    let plan = compile(&g, &c).unwrap();
+    assert_eq!(g.edges().count(), 1);
+    let plan = compile(&g).unwrap();
     assert_eq!(
-        number(&Executor::new(&c).run(&plan, Value::number(0.0)).unwrap()),
+        number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
         11.0
     );
 }
 
 #[test]
 fn a_diamond_reads_at_a_glance() {
-    let (g, c, _, _) = (node("source", Add(1.0))
+    let g = (node("source", Add(1.0))
         >> (node("left", Add(10.0)) | node("right", Add(100.0)))
         >> node("join", Mean))
-    .somatize()
+    .checked()
     .unwrap();
 
     assert_eq!(g.len(), 4);
-    assert_eq!(g.edges().len(), 4);
-    let plan = compile(&g, &c).unwrap();
+    assert_eq!(g.edges().count(), 4);
+    let plan = compile(&g).unwrap();
     assert_eq!(
-        number(&Executor::new(&c).run(&plan, Value::number(0.0)).unwrap()),
+        number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
         56.0
     );
 }
 
 #[test]
 fn branches_can_have_their_own_length() {
-    let (g, _, _, _) = (node("source", Add(1.0))
+    let g = (node("source", Add(1.0))
         >> ((node("left", Add(1.0)) >> node("left2", Add(1.0))) | node("right", Add(1.0))))
-    .somatize()
+    .checked()
     .unwrap();
 
     assert_eq!(g.len(), 4);
     // source→left, left→left2, source→right
-    assert_eq!(g.edges().len(), 3);
+    assert_eq!(g.edges().count(), 3);
 }
 
 #[test]
 fn a_node_that_asks_for_turns_and_one_that_does_not_mix_just_the_same() {
-    let (g, c, _, _) = (node("add", Add(1.0)) >> node("echo", Immediate))
-        .somatize()
+    let g = (node("add", Add(1.0)) >> node("echo", Immediate))
+        .checked()
         .unwrap();
 
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     assert_eq!(
-        number(&Executor::new(&c).run(&plan, Value::number(41.0)).unwrap()),
+        number(&Executor::new(&g).run(&plan, Value::number(41.0)).unwrap()),
         42.0
     );
 }
 
 #[test]
+fn two_nodes_of_a_class_get_two_derived_names() {
+    let graph = (Add(1.0) >> Add(2.0)).checked().unwrap();
+    let ids: Vec<String> = graph.nodes().map(NodeId::to_string).collect();
+    assert_eq!(ids, ["add", "add_2"]);
+    assert_eq!(
+        graph.predecessors(&"add_2".into()).collect::<Vec<_>>(),
+        [&NodeId::from("add")]
+    );
+}
+
+#[test]
+fn a_name_that_was_asked_for_is_never_renumbered() {
+    // The same collision as above, and the opposite answer, because this one
+    // was written down by somebody.
+    let err = (node("a", Add(1.0)) >> node("a", Add(2.0)))
+        .checked()
+        .unwrap_err();
+    assert_eq!(err, GraphError::DuplicateNode("a".into()));
+}
+
+#[test]
+fn naming_a_derived_node_makes_its_name_asked_for() {
+    // `.named()` is how a derived name becomes a given one, so from here on it
+    // refuses to renumber like any other.
+    let err = (Add(1.0).named("a") >> Add(2.0).named("a"))
+        .checked()
+        .unwrap_err();
+    assert_eq!(err, GraphError::DuplicateNode("a".into()));
+}
+
+#[test]
 fn a_repeated_id_is_caught_at_materialization() {
     let err = (node("a", Add(1.0)) >> node("a", Add(1.0)))
-        .somatize()
+        .checked()
         .unwrap_err();
     assert_eq!(err, GraphError::DuplicateNode("a".into()));
 }
@@ -78,7 +109,7 @@ fn a_repeated_id_is_caught_at_materialization() {
 #[test]
 fn the_failure_survives_whatever_you_glue_on_afterwards() {
     let broken = node("a", Add(1.0)) >> node("a", Add(1.0));
-    let err = (broken >> node("b", Add(1.0))).somatize().unwrap_err();
+    let err = (broken >> node("b", Add(1.0))).checked().unwrap_err();
     assert_eq!(err, GraphError::DuplicateNode("a".into()));
 }
 
@@ -91,9 +122,9 @@ fn execute(id: &str, from: &[&str]) -> Plan {
 
 /// The plan of an expression, to compare against its tree.
 macro_rules! plan_of {
-    ($wire:expr) => {{
-        let (g, c, _, _) = ($wire).somatize().unwrap();
-        compile(&g, &c).unwrap()
+    ($expression:expr) => {{
+        let g = ($expression).checked().unwrap();
+        compile(&g).unwrap()
     }};
 }
 
@@ -257,9 +288,15 @@ fn a_branch_that_opens_and_closes_inside_itself() {
 fn every_node_is_named_after_what_implements_it() {
     // The last place that knows the type: one line later there is only an
     // `Arc<dyn Node>`, and the name is half of what a key is made of.
-    let (_, _, _, memory) = (node("a", Add(1.0)) >> node("b", Mean)).somatize().unwrap();
+    let g = (node("a", Add(1.0)) >> node("b", Mean)).checked().unwrap();
 
-    let name_of = |id: &str| memory.identity_of(&id.into()).unwrap().to_string();
+    let name_of = |id: &str| {
+        g.entry(&id.into())
+            .unwrap()
+            .identity
+            .clone()
+            .expect("every node knows what implements it")
+    };
     assert!(name_of("a").ends_with("Add"), "{}", name_of("a"));
     assert!(name_of("b").ends_with("Mean"), "{}", name_of("b"));
     assert_ne!(name_of("a"), name_of("b"));
@@ -269,38 +306,38 @@ fn every_node_is_named_after_what_implements_it() {
 fn a_whole_piece_settles_at_once_and_that_does_not_keep_anything() {
     // Independent, like the device and the host: settled without being worth
     // keeping, and the other way round is what `cacheable` refuses.
-    let (_, _, _, memory) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).frozen()
-        >> node("c", Add(1.0)))
-    .somatize()
-    .unwrap();
+    let g = ((node("a", Add(1.0)) >> node("b", Add(1.0))).frozen() >> node("c", Add(1.0)))
+        .checked()
+        .unwrap();
 
-    assert!(memory.is_frozen(&"a".into()));
-    assert!(memory.is_frozen(&"b".into()));
-    assert!(!memory.is_frozen(&"c".into()));
-    assert!(!memory.is_cached(&"a".into()));
+    let said = |id: &str| g.entry(&id.into()).unwrap();
+    assert!(said("a").frozen.is_some());
+    assert!(said("b").frozen.is_some());
+    assert!(said("c").frozen.is_none());
+    assert!(said("a").cached.is_none());
 }
 
 #[test]
 fn a_whole_piece_is_kept_at_once_and_that_settles_nothing() {
-    let (_, _, _, memory) = ((node("a", Add(1.0)) >> node("b", Add(1.0))).cached()
-        >> node("c", Add(1.0)))
-    .somatize()
-    .unwrap();
+    let g = ((node("a", Add(1.0)) >> node("b", Add(1.0))).cached() >> node("c", Add(1.0)))
+        .checked()
+        .unwrap();
 
-    assert!(memory.is_cached(&"a".into()));
-    assert!(memory.is_cached(&"b".into()));
-    assert!(!memory.is_cached(&"c".into()));
-    assert!(!memory.is_frozen(&"a".into()));
+    let said = |id: &str| g.entry(&id.into()).unwrap();
+    assert!(said("a").cached.is_some());
+    assert!(said("b").cached.is_some());
+    assert!(said("c").cached.is_none());
+    assert!(said("a").frozen.is_none());
 }
 
 #[test]
 fn what_is_declared_and_what_it_is_worth_are_two_questions() {
     // Declaring a cache does not make it honest: `cacheable` answers that, and
-    // it needs the graph as well as the table.
-    let (graph, _, _, memory) = (node("a", Add(1.0)) >> node("b", Add(1.0)).cached())
-        .somatize()
+    // it is the graph's own question now that there is no second table.
+    let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).cached())
+        .checked()
         .unwrap();
 
-    assert!(memory.is_cached(&"b".into()));
-    assert!(cacheable(&graph, &memory).is_err());
+    assert!(g.entry(&"b".into()).unwrap().cached.is_some());
+    assert!(g.cacheable().is_err());
 }

@@ -4,8 +4,9 @@
 //! you do not need a worker to find out. What does need testing here and nowhere
 //! else is what **does not** cross.
 
-use somatize_core::{Device, Host, Key, Keys, Memory, NodeId, Outcome, Placement, Plan, Value};
+use somatize_core::{Cached, Device, Frozen, Graph, Host, Key, Keys, NodeId, Outcome, Plan, Value};
 use somatize_fabric_wire::{Answer, Label, MessageError, Request};
+use std::sync::Arc;
 
 fn work(input: Value) -> Request {
     Request::Work {
@@ -13,9 +14,27 @@ fn work(input: Value) -> Request {
         input,
         known: Vec::new(),
         keys: Vec::new(),
-        placement: Placement::new(),
-        memory: Memory::new(),
+        slice: Graph::new(),
     }
+}
+
+/// A graph of loose nodes with an implementation each, to say things about.
+fn loose(ids: &[&str]) -> Graph {
+    let mut graph = Graph::new();
+    for id in ids {
+        graph
+            .add(*id, Arc::new(crate::doubles::Add(1.0)), "Add")
+            .unwrap();
+    }
+    graph
+}
+
+fn write(graph: &mut Graph, id: &str, what: impl FnOnce(&mut somatize_core::NodeEntry)) {
+    what(
+        graph
+            .entry_mut(&NodeId::from(id))
+            .expect("a node of this graph"),
+    );
 }
 
 /// The message in bytes, or why it could not be. A helper so the tests read the
@@ -109,8 +128,7 @@ fn the_plans_go_and_come_back_equal() {
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement: Placement::new(),
-        memory: Memory::new(),
+        slice: Graph::new(),
     });
 }
 
@@ -124,15 +142,14 @@ fn what_was_already_produced_travels_with_its_id() {
             (NodeId::from("b"), Value::text("two")),
         ],
         keys: Vec::new(),
-        placement: Placement::new(),
-        memory: Memory::new(),
+        slice: Graph::new(),
     });
 }
 
 #[test]
-fn the_placement_crosses_the_wire() {
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cuda(3));
+fn where_a_node_runs_crosses_the_wire() {
+    let mut slice = loose(&["a"]);
+    write(&mut slice, "a", |e| e.device = Some(Device::Cuda(3)));
 
     let bytes = bytes_of(&Request::Work {
         plan: Plan::Execute {
@@ -142,44 +159,50 @@ fn the_placement_crosses_the_wire() {
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement,
-        memory: Memory::new(),
+        slice,
     })
     .unwrap();
 
-    let Request::Work { placement, .. } = Request::from_bytes(&bytes).unwrap() else {
+    let Request::Work { slice, .. } = Request::from_bytes(&bytes).unwrap() else {
         panic!("not a work message")
     };
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cuda(3)));
+    assert_eq!(
+        slice.entry(&"a".into()).unwrap().device,
+        Some(Device::Cuda(3))
+    );
 }
 
 #[test]
-fn only_the_placement_of_the_nodes_that_travel_is_sent() {
-    // Sending the whole `Placement` would put on the wire where nodes that do
-    // not even exist there run.
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cpu);
-    placement.place("stays", Device::Cuda(0));
+fn only_the_nodes_that_travel_are_cut_out_to_be_sent() {
+    // Sending the whole graph would put on the wire where nodes that do not
+    // even exist there run. The cut is no longer the protocol's — a message
+    // serializes the slice it is handed — so it is asked of `slice`, which is
+    // what the transport calls before building the message.
+    let mut graph = loose(&["a", "stays"]);
+    write(&mut graph, "a", |e| e.device = Some(Device::Cpu));
+    write(&mut graph, "stays", |e| e.device = Some(Device::Cuda(0)));
+
+    let plan = Plan::Execute {
+        node: "a".into(),
+        from: Vec::new(),
+    };
+    let slice = graph.slice(plan.steps().map(|step| step.node));
 
     let bytes = bytes_of(&Request::Work {
-        plan: Plan::Execute {
-            node: "a".into(),
-            from: Vec::new(),
-        },
+        plan,
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement,
-        memory: Memory::new(),
+        slice,
     })
     .unwrap();
 
-    let Request::Work { placement, .. } = Request::from_bytes(&bytes).unwrap() else {
+    let Request::Work { slice, .. } = Request::from_bytes(&bytes).unwrap() else {
         panic!("not a work message")
     };
-    assert_eq!(placement.of(&"a".into()), Some(&Device::Cpu));
-    assert_eq!(placement.of(&"stays".into()), None);
-    assert_eq!(placement.len(), 1);
+    assert_eq!(slice.entry(&"a".into()).unwrap().device, Some(Device::Cpu));
+    assert!(slice.entry(&"stays".into()).is_none());
+    assert_eq!(slice.len(), 1);
 }
 
 #[test]
@@ -191,8 +214,7 @@ fn the_names_of_what_it_reads_cross_the_wire() {
         input: Value::Null,
         known: vec![(NodeId::from("a"), Value::number(1.0))],
         keys: vec![(NodeId::from("a"), Keys::One(Key::new("sha256:abc")))],
-        placement: Placement::new(),
-        memory: Memory::new(),
+        slice: Graph::new(),
     })
     .unwrap();
 
@@ -207,47 +229,77 @@ fn the_names_of_what_it_reads_cross_the_wire() {
 
 #[test]
 fn only_what_is_remembered_of_the_nodes_that_travel_is_sent() {
-    // The same rule as the placement, and for the same reason: what is
+    // The same rule as where they run, and for the same reason: what is
     // remembered of a node that does not exist over there is nobody's business
     // over there.
-    let mut memory = Memory::new();
-    memory.identify("a", "Encoder");
-    memory.freeze("a", Some("sha256:weights".into()));
-    memory.cache("a", Some("a100-fp16".into()));
-    memory.written_as("a", "v1");
-    memory.identify("stays", "Head");
-    memory.cache("stays", None);
+    let mut graph = loose(&["a", "stays"]);
+    write(&mut graph, "a", |e| {
+        e.identity = Some("Encoder".into());
+        e.frozen = Some(Frozen {
+            state: Some("sha256:weights".into()),
+        });
+        e.cached = Some(Cached {
+            salt: Some("a100-fp16".into()),
+        });
+        e.fingerprint = Some("v1".into());
+    });
+    write(&mut graph, "stays", |e| {
+        e.identity = Some("Head".into());
+        e.cached = Some(Cached::default());
+    });
+
+    let plan = Plan::Execute {
+        node: "a".into(),
+        from: Vec::new(),
+    };
+    let slice = graph.slice(plan.steps().map(|step| step.node));
 
     let bytes = bytes_of(&Request::Work {
-        plan: Plan::Execute {
-            node: "a".into(),
-            from: Vec::new(),
-        },
+        plan,
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement: Placement::new(),
-        memory,
+        slice,
     })
     .unwrap();
 
-    let Request::Work { memory, .. } = Request::from_bytes(&bytes).unwrap() else {
+    let Request::Work { slice, .. } = Request::from_bytes(&bytes).unwrap() else {
         panic!("not a work message")
     };
-    assert_eq!(memory.identity_of(&"a".into()), Some("Encoder"));
-    assert_eq!(memory.state_of(&"a".into()), Some("sha256:weights"));
-    assert_eq!(memory.salt_of(&"a".into()), Some("a100-fp16"));
-    assert_eq!(memory.fingerprint_of(&"a".into()), Some("v1"));
-    assert!(!memory.is_cached(&"stays".into()));
-    assert_eq!(memory.len(), 1);
+    let a = slice.entry(&"a".into()).unwrap();
+    assert_eq!(a.identity.as_deref(), Some("Encoder"));
+    assert_eq!(a.state(), Some("sha256:weights"));
+    assert_eq!(a.salt(), Some("a100-fp16"));
+    assert_eq!(a.fingerprint.as_deref(), Some("v1"));
+    assert!(slice.entry(&"stays".into()).is_none());
+    assert_eq!(slice.len(), 1);
 }
 
 #[test]
-fn the_host_does_not_travel_as_a_placement() {
-    // What goes over the wire is the device. The host has already been used: it
-    // is what decided this slice would travel, and over there it means nothing.
-    let mut placement = Placement::new();
-    placement.place_at("a", Host::new("worker1"));
+fn everything_remembered_of_a_node_that_travels_arrives_with_it() {
+    // The companion of the one above, and the one that does not go stale: it
+    // names no field. A slice is a graph, and a graph that crosses has to come
+    // back equal to the one that left, so a seventh thing to remember fails
+    // here instead of quietly ceasing to be true on the far side — which is how
+    // `declaration` was lost, and with it the half of a key that tells
+    // `Embed(512)` from `Embed(64)`.
+    //
+    // It is stronger than it was: `serde` now writes every field of an entry,
+    // so nothing is enumerated by hand anywhere for this to be checked against.
+    let mut slice = loose(&["a"]);
+    write(&mut slice, "a", |e| {
+        e.identity = Some("Embed".into());
+        e.declaration = Some("Embed(dim=512)".into());
+        e.device = Some(Device::Cuda(0));
+        e.frozen = Some(Frozen {
+            state: Some("sha256:weights".into()),
+        });
+        e.cached = Some(Cached {
+            salt: Some("a100-fp16".into()),
+        });
+        e.mapped = true;
+        e.fingerprint = Some("v1".into());
+    });
 
     let bytes = bytes_of(&Request::Work {
         plan: Plan::Execute {
@@ -257,15 +309,50 @@ fn the_host_does_not_travel_as_a_placement() {
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement,
-        memory: Memory::new(),
+        slice: slice.clone(),
     })
     .unwrap();
 
-    let Request::Work { placement, .. } = Request::from_bytes(&bytes).unwrap() else {
+    let Request::Work { slice: arrived, .. } = Request::from_bytes(&bytes).unwrap() else {
         panic!("not a work message")
     };
-    assert!(placement.is_local());
+    assert_eq!(arrived, slice);
+}
+
+#[test]
+fn the_host_does_not_travel_with_the_slice() {
+    // What goes over the wire is the device. The host has already been used: it
+    // is what decided this slice would travel, and over there it means nothing.
+    // Stripping it is `detached`, which the transport calls on the way out —
+    // and it is the reason the far side does not read its own work as somebody
+    // else's.
+    let mut slice = loose(&["a"]);
+    write(&mut slice, "a", |e| {
+        e.host = Some(Host::new("worker1"));
+        e.device = Some(Device::Cuda(1));
+    });
+
+    let bytes = bytes_of(&Request::Work {
+        plan: Plan::Execute {
+            node: "a".into(),
+            from: Vec::new(),
+        },
+        input: Value::Null,
+        known: Vec::new(),
+        keys: Vec::new(),
+        slice: slice.detached(),
+    })
+    .unwrap();
+
+    let Request::Work { slice, .. } = Request::from_bytes(&bytes).unwrap() else {
+        panic!("not a work message")
+    };
+    assert!(slice.is_local());
+    assert_eq!(
+        slice.entry(&"a".into()).unwrap().device,
+        Some(Device::Cuda(1)),
+        "the device is the half that does travel"
+    );
 }
 
 #[test]
@@ -367,8 +454,7 @@ fn an_opaque_inside_what_was_already_produced_does_not_either() {
             input: Value::Null,
             known: vec![(NodeId::from("a"), Value::opaque(7u32))],
             keys: Vec::new(),
-            placement: Placement::new(),
-            memory: Memory::new(),
+            slice: Graph::new(),
         })
         .unwrap_err(),
         MessageError::Opaque
@@ -483,34 +569,38 @@ fn and_what_is_written_now_is_the_size_of_the_data_and_not_twice_it() {
 
 #[test]
 fn what_maps_still_maps_on_the_other_side() {
-    // The projection is written out one fact at a time, so a new one that is not
-    // added to it does not fail: it stops being true over there, and a node goes
-    // on answering the same thing while its cache quietly loses the grain it was
+    // A node that maps over its items and is not said to over there goes on
+    // answering the same thing while its cache quietly loses the grain it was
     // asked for. Nothing catches that but a test that crosses.
-    let mut memory = Memory::new();
-    memory.identify("embed", "Embed");
-    memory.map("embed");
-    memory.map("elsewhere");
+    let mut graph = loose(&["embed", "elsewhere"]);
+    for id in ["embed", "elsewhere"] {
+        write(&mut graph, id, |e| {
+            e.identity = Some("Embed".into());
+            e.mapped = true;
+        });
+    }
+
+    let plan = Plan::Execute {
+        node: "embed".into(),
+        from: Vec::new(),
+    };
+    let slice = graph.slice(plan.steps().map(|step| step.node));
 
     let bytes = bytes_of(&Request::Work {
-        plan: Plan::Execute {
-            node: "embed".into(),
-            from: Vec::new(),
-        },
+        plan,
         input: Value::Null,
         known: Vec::new(),
         keys: Vec::new(),
-        placement: Placement::new(),
-        memory,
+        slice,
     })
     .unwrap();
 
-    let Request::Work { memory, .. } = Request::from_bytes(&bytes).unwrap() else {
+    let Request::Work { slice, .. } = Request::from_bytes(&bytes).unwrap() else {
         panic!("not a work message")
     };
-    assert!(memory.is_mapped(&NodeId::from("embed")));
+    assert!(slice.entry(&NodeId::from("embed")).unwrap().mapped);
     assert!(
-        !memory.is_mapped(&NodeId::from("elsewhere")),
+        slice.entry(&NodeId::from("elsewhere")).is_none(),
         "what is remembered of a node that is not in this plan does not travel"
     );
 }

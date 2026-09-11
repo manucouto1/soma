@@ -14,8 +14,8 @@
 //! (injected, does not).
 
 use crate::{
-    Cargo, Catalog, Ctx, Device, Fact, Host, Keeper, Kept, Key, Keys, Memory, NodeError, NodeId,
-    Outcome, Placement, Plan, Transport, TransportError, Value, Watcher,
+    Cargo, Ctx, Device, Fact, Graph, Host, Keeper, Kept, Key, Keys, NodeEntry, NodeError, NodeId,
+    Outcome, Plan, Transport, TransportError, Value, Watcher,
 };
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -41,13 +41,11 @@ pub const INPUT: &str = "input";
 pub const OURS: [&str; 3] = [NODE, FINGERPRINT, INPUT];
 
 /// Executes plans. A type and not a bare function because executing needs
-/// context: the store, the placement and the transports.
+/// context: the graph, and the transports.
 pub struct Executor<'a> {
-    catalog: &'a Catalog,
-    placement: Option<&'a Placement>,
-    /// What is remembered about each node. **Declared**, like the placement: it
-    /// belongs to whoever wrote the graph, and it travels.
-    memory: Option<&'a Memory>,
+    /// What exists, where each one runs and what is remembered of it. All of it
+    /// declared: it belongs to whoever wrote the graph, and it travels.
+    graph: &'a Graph,
     /// Who hashes and where what is named ends up. **Injected**, like the
     /// transports: it belongs to whoever runs, and it does not travel.
     keeper: Option<&'a dyn Keeper>,
@@ -68,12 +66,10 @@ pub struct Executor<'a> {
 }
 
 impl<'a> Executor<'a> {
-    /// An executor over this catalog, with nothing else said yet.
-    pub fn new(catalog: &'a Catalog) -> Self {
+    /// An executor over this graph, with nothing injected yet.
+    pub fn new(graph: &'a Graph) -> Self {
         Self {
-            catalog,
-            placement: None,
-            memory: None,
+            graph,
             keeper: None,
             transports: Vec::new(),
             watcher: None,
@@ -83,24 +79,8 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// The same executor, knowing where each node runs. Without this every
-    /// `ctx.device` is `None`, which means "wherever it lands".
-    pub fn placed(mut self, placement: &'a Placement) -> Self {
-        self.placement = Some(placement);
-        self
-    }
-
-    /// The same executor, knowing what is remembered about each node. Declared,
-    /// so it **travels** with a slice — its own call and not half of
-    /// [`keeping`](Self::keeping), which does not.
-    pub fn remembering(mut self, memory: &'a Memory) -> Self {
-        self.memory = Some(memory);
-        self
-    }
-
     /// The same executor, with somewhere to keep what it names. Injected.
-    /// Without it, or without [`remembering`](Self::remembering), no key is
-    /// even computed.
+    /// Without it no key is even computed.
     pub fn keeping(mut self, keeper: &'a dyn Keeper) -> Self {
         self.keeper = Some(keeper);
         self
@@ -164,9 +144,7 @@ impl<'a> Executor<'a> {
     /// because [`run`](Self::run) takes `&self`: an executor is shared.
     fn since(&self, began: Instant) -> Self {
         Self {
-            catalog: self.catalog,
-            placement: self.placement,
-            memory: self.memory,
+            graph: self.graph,
             keeper: self.keeper,
             transports: self.transports.clone(),
             watcher: self.watcher,
@@ -327,7 +305,7 @@ impl<'a> Executor<'a> {
 
     /// Whether this node was declared to map over the items of its input.
     fn maps(&self, node: &NodeId) -> bool {
-        self.memory.is_some_and(|memory| memory.is_mapped(node))
+        self.graph.entry(node).is_some_and(|e| e.mapped)
     }
 
     /// One step of a node that maps: the items it is missing, and no more. Its
@@ -423,8 +401,8 @@ impl<'a> Executor<'a> {
         items: &[Value],
         keys: &HashMap<NodeId, Keys>,
     ) -> Option<Vec<Key>> {
-        let (keeper, memory) = (self.keeper?, self.memory?);
-        let identity = memory.identity_of(node)?;
+        let (keeper, entry) = (self.keeper?, self.graph.entry(node)?);
+        let identity = entry.identity.as_deref()?;
         let above: Vec<Key> = match from {
             [one] => match keys.get(one) {
                 Some(Keys::PerItem(each)) if each.len() == items.len() => each.clone(),
@@ -444,8 +422,8 @@ impl<'a> Executor<'a> {
                 .map(|one| {
                     keeper.combine(&[
                         identity,
-                        memory.state_of(node).unwrap_or(""),
-                        memory.salt_of(node).unwrap_or(""),
+                        entry.state().unwrap_or(""),
+                        entry.salt().unwrap_or(""),
                         one.as_str(),
                     ])
                 })
@@ -457,10 +435,10 @@ impl<'a> Executor<'a> {
     /// against a remote store is a thousand round trips unless it is one.
     fn recalled_items(&self, node: &NodeId, mine: &[Key]) -> Vec<Option<Value>> {
         let nothing = vec![None; mine.len()];
-        let Some((keeper, memory)) = self.keeper.zip(self.memory) else {
+        let Some(keeper) = self.keeper else {
             return nothing;
         };
-        if !memory.is_cached(node) {
+        if !self.is_cached(node) {
             return nothing;
         }
         match keeper.recall(&mine.iter().collect::<Vec<_>>()) {
@@ -554,16 +532,13 @@ impl<'a> Executor<'a> {
             .filter_map(|id| keys.get(id).map(|key| (id.clone(), key.clone())))
             .collect();
 
-        let nowhere = Placement::new();
-        let nothing = Memory::new();
         let cargo = Cargo {
             input: graph_input,
             known: &known,
             keys: &named,
-            placement: self.placement.unwrap_or(&nowhere),
             // Travels whether or not there is a keeper here: what is
             // remembered is the graph's, and the far side may be the keeper.
-            memory: self.memory.unwrap_or(&nothing),
+            graph: self.graph,
         };
         // The far side emits exactly what it would emit at home; attributing
         // it happens here, because here is where the host has a name.
@@ -644,8 +619,8 @@ impl<'a> Executor<'a> {
         graph_input: &Value,
         keys: &HashMap<NodeId, Keys>,
     ) -> Option<Key> {
-        let (keeper, memory) = (self.keeper?, self.memory?);
-        let identity = memory.identity_of(node)?;
+        let (keeper, entry) = (self.keeper?, self.graph.entry(node)?);
+        let identity = entry.identity.as_deref()?;
         let keeper: &dyn Keeper = keeper;
         // A root reads the graph's input, the one thing hashed by content; from
         // here down it is hashes of hashes, which is what makes a key foreseen.
@@ -671,9 +646,9 @@ impl<'a> Executor<'a> {
         // matter: nothing unfrozen is kept, nor is anything under it.
         let mut parts = vec![
             identity,
-            memory.declaration_of(node).unwrap_or(""),
-            memory.state_of(node).unwrap_or(""),
-            memory.salt_of(node).unwrap_or(""),
+            entry.declaration.as_deref().unwrap_or(""),
+            entry.state().unwrap_or(""),
+            entry.salt().unwrap_or(""),
         ];
         parts.extend(above.iter().map(Key::as_str));
         Some(keeper.combine(&parts))
@@ -697,7 +672,7 @@ impl<'a> Executor<'a> {
         graph_input: &Value,
     ) -> (HashMap<NodeId, Keys>, HashSet<NodeId>) {
         let nothing = (HashMap::new(), HashSet::new());
-        let (Some(keeper), Some(memory)) = (self.keeper, self.memory) else {
+        let Some(keeper) = self.keeper else {
             return nothing;
         };
 
@@ -711,7 +686,7 @@ impl<'a> Executor<'a> {
             let Some(key) = self.key_for(step.node, step.from, graph_input, &named) else {
                 continue;
             };
-            if memory.is_cached(step.node) {
+            if self.is_cached(step.node) {
                 asked.push((step.node.clone(), key.clone()));
             }
             named.insert(step.node.clone(), Keys::One(key));
@@ -760,9 +735,9 @@ impl<'a> Executor<'a> {
     /// cannot answer recomputes and says so — an optimization that can kill a
     /// run at hour three is not one.
     fn recalled(&self, node: &NodeId, key: Option<&Key>) -> Option<Value> {
-        let (keeper, memory) = (self.keeper?, self.memory?);
+        let keeper = self.keeper?;
         let key = key?;
-        if !memory.is_cached(node) {
+        if !self.is_cached(node) {
             return None;
         }
         let kept = match keeper.recall(&[key]) {
@@ -775,7 +750,7 @@ impl<'a> Executor<'a> {
 
         // The fingerprint is deliberately not in the key, so this is where the
         // two are put side by side. It is said, and what was kept is used.
-        if let (Some(declared), Some(written)) = (memory.fingerprint_of(node), fingerprint(&kept))
+        if let (Some(declared), Some(written)) = (self.fingerprint_of(node), fingerprint(&kept))
             && declared != written
         {
             eprintln!(
@@ -793,14 +768,14 @@ impl<'a> Executor<'a> {
     /// Keeps what this node produced, if it was said to be worth keeping. A
     /// node with no `.cached()` still got a key and still passed it on.
     fn keep(&self, node: &NodeId, key: Option<&Key>, output: &Value) {
-        let (Some(keeper), Some(memory), Some(key)) = (self.keeper, self.memory, key) else {
+        let (Some(keeper), Some(key)) = (self.keeper, key) else {
             return;
         };
-        if !memory.is_cached(node) {
+        if !self.is_cached(node) {
             return;
         }
         let mut meta = vec![(NODE, node.as_str())];
-        if let Some(written) = memory.fingerprint_of(node) {
+        if let Some(written) = self.fingerprint_of(node) {
             meta.push((FINGERPRINT, written));
         }
         if let Some(fed) = &self.input {
@@ -825,16 +800,31 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// Where this node was said to run. Without a placement, nowhere.
+    /// Where this node was said to run. Unsaid means wherever it lands.
     fn device(&self, node: &NodeId) -> Option<&'a Device> {
-        self.placement.and_then(|placement| placement.of(node))
+        self.graph.entry(node).and_then(|e| e.device.as_ref())
     }
 
-    /// What the catalog has registered for this node.
-    fn implementation(&self, node: &NodeId) -> Result<&std::sync::Arc<dyn crate::Node>, RunError> {
-        self.catalog
-            .get(node)
+    /// What implements this node, as the graph has it.
+    fn implementation(
+        &self,
+        node: &NodeId,
+    ) -> Result<&'a std::sync::Arc<dyn crate::Node>, RunError> {
+        self.graph
+            .implementation(node)
             .ok_or_else(|| RunError::NoImplementation(node.clone()))
+    }
+
+    fn entry(&self, node: &NodeId) -> Option<&'a NodeEntry> {
+        self.graph.entry(node)
+    }
+
+    fn is_cached(&self, node: &NodeId) -> bool {
+        self.entry(node).is_some_and(|e| e.cached.is_some())
+    }
+
+    fn fingerprint_of(&self, node: &NodeId) -> Option<&'a str> {
+        self.entry(node)?.fingerprint.as_deref()
     }
 }
 
@@ -859,7 +849,7 @@ impl Watcher for Attributed<'_> {
 /// out in [`compile`](crate::compile); these are the implementations' failures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunError {
-    /// The plan names a node this catalog does not know.
+    /// The plan names a node nobody said what implements.
     NoImplementation(NodeId),
     /// The node failed.
     Node {

@@ -6,10 +6,11 @@
 
 use crate::doubles::{Add, Dir, catalog};
 use somatize_core::{
-    Catalog, Device, Executor, Fact, Graph, Host, Memory, Placement, Plan, RunError, Value,
-    Watcher, compile, distribute, node,
+    Cached, Device, Executor, Fact, Frozen, Graph, Host, NodeId, Plan, RunError, Value, Watcher,
+    compile, distribute, node,
 };
 use somatize_core::{Codec, CodecError};
+use somatize_fabric_wire::Catalog;
 use somatize_fabric_wire::Worker;
 use somatize_store::{Cache, Local};
 use std::process::Command;
@@ -29,7 +30,8 @@ fn number(v: &Value) -> f64 {
     *x
 }
 
-/// A graph built by hand, with the catalog both sides know.
+/// A graph built by hand, implemented from the catalog both sides know. The
+/// worker has its own copy of it: that both know who `a` is **is** the contract.
 fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
     let mut g = Graph::new();
     for id in nodes {
@@ -38,27 +40,25 @@ fn graph_with(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
+    let missing = catalog().implementing(&mut g);
+    assert!(missing.is_empty(), "the catalog does not know {missing:?}");
     g
 }
 
-fn on_hosts(hosts: &[(&str, &str)]) -> Placement {
-    let mut placement = Placement::new();
+/// Sends these nodes to these hosts.
+fn on_hosts(mut graph: Graph, hosts: &[(&str, &str)]) -> Graph {
     for (id, host) in hosts {
-        placement.place_at(*id, Host::new(*host));
+        graph
+            .entry_mut(&NodeId::from(*id))
+            .expect("a node of this graph")
+            .host = Some(Host::new(*host));
     }
-    placement
+    graph
 }
 
-fn run(
-    graph: &Graph,
-    catalog: &Catalog,
-    placement: &Placement,
-    worker: &Worker,
-    input: Value,
-) -> Result<Value, RunError> {
-    let plan = distribute(&compile(graph, catalog).unwrap(), placement);
-    Executor::new(catalog)
-        .placed(placement)
+fn run(graph: &Graph, worker: &Worker, input: Value) -> Result<Value, RunError> {
+    let plan = distribute(&compile(graph).unwrap(), graph);
+    Executor::new(graph)
         .reaching("worker1", worker)
         .run(&plan, input)
 }
@@ -68,11 +68,10 @@ fn a_node_placed_away_really_runs_in_another_process() {
     // `where` returns the pid of whoever executes it. If the distribution were
     // a fiction and it executed here, it would return ours.
     let g = graph_with(&["where"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("where", "worker1")]);
+    let g = on_hosts(g, &[("where", "worker1")]);
     let w = worker();
 
-    let output = run(&g, &c, &p, &w, Value::Null).unwrap();
+    let output = run(&g, &w, Value::Null).unwrap();
 
     assert_ne!(
         number(&output) as u32,
@@ -86,10 +85,9 @@ fn a_node_placed_away_really_runs_in_another_process() {
 fn the_same_graph_undistributed_runs_here() {
     // The other half: what changes is the placement, not the graph.
     let g = graph_with(&["where"], &[]);
-    let c = catalog();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
 
-    let output = Executor::new(&c).run(&plan, Value::Null).unwrap();
+    let output = Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(number(&output) as u32, std::process::id());
 }
@@ -97,14 +95,10 @@ fn the_same_graph_undistributed_runs_here() {
 #[test]
 fn a_whole_chain_goes_away_and_comes_back_with_the_result() {
     let g = graph_with(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
-    let c = catalog();
-    let p = on_hosts(&[("a", "worker1"), ("b", "worker1"), ("c", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1"), ("b", "worker1"), ("c", "worker1")]);
     let w = worker();
 
-    assert_eq!(
-        number(&run(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
-        3.0
-    );
+    assert_eq!(number(&run(&g, &w, Value::number(0.0)).unwrap()), 3.0);
 }
 
 #[test]
@@ -112,28 +106,20 @@ fn what_the_worker_produces_is_read_by_whoever_comes_next_here() {
     // The real seam: `b` runs there, `c` runs here and reads from `b`. If what
     // was produced did not come back, `gather` would not find its input.
     let g = graph_with(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
-    let c = catalog();
-    let p = on_hosts(&[("b", "worker1")]);
+    let g = on_hosts(g, &[("b", "worker1")]);
     let w = worker();
 
-    assert_eq!(
-        number(&run(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
-        3.0
-    );
+    assert_eq!(number(&run(&g, &w, Value::number(0.0)).unwrap()), 3.0);
 }
 
 #[test]
 fn what_is_produced_here_reaches_the_worker() {
     // And the opposite direction: `a` runs here, `b` runs there and reads from `a`.
     let g = graph_with(&["a", "b"], &[("a", "b")]);
-    let c = catalog();
-    let p = on_hosts(&[("b", "worker1")]);
+    let g = on_hosts(g, &[("b", "worker1")]);
     let w = worker();
 
-    assert_eq!(
-        number(&run(&g, &c, &p, &w, Value::number(10.0)).unwrap()),
-        12.0
-    );
+    assert_eq!(number(&run(&g, &w, Value::number(10.0)).unwrap()), 12.0);
 }
 
 #[test]
@@ -147,14 +133,11 @@ fn a_fan_in_with_one_branch_away_gives_the_same_as_all_of_it_here() {
             ("right", "join"),
         ],
     );
-    let c = catalog();
     let w = worker();
 
-    let here = run(&g, &c, &Placement::new(), &w, Value::number(0.0)).unwrap();
+    let here = run(&g, &w, Value::number(0.0)).unwrap();
     let away = run(
-        &g,
-        &c,
-        &on_hosts(&[("left", "worker1")]),
+        &on_hosts(g.clone(), &[("left", "worker1")]),
         &w,
         Value::number(0.0),
     )
@@ -170,17 +153,16 @@ fn a_whole_wave_on_one_worker_goes_in_a_single_trip() {
     // wraps the **whole** wave, so out comes a `Remote` with the `Wave` inside.
     // Distributing does not break the concurrency, it moves it elsewhere.
     let g = graph_with(&["left", "right"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("left", "worker1"), ("right", "worker1")]);
+    let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
 
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     assert!(
         matches!(&plan, Plan::Remote { inner, .. } if matches!(**inner, Plan::Wave(_))),
         "expected one trip with the wave inside: {plan:?}"
     );
 
-    let output = run(&g, &c, &p, &w, Value::number(0.0)).unwrap();
+    let output = run(&g, &w, Value::number(0.0)).unwrap();
     assert_eq!(
         output,
         Value::map(vec![
@@ -193,15 +175,11 @@ fn a_whole_wave_on_one_worker_goes_in_a_single_trip() {
 #[test]
 fn two_workers_are_two_hosts_and_two_processes() {
     let g = graph_with(&["left", "right"], &[]);
-    let c = catalog();
-    let mut p = Placement::new();
-    p.place_at("left", Host::new("one"));
-    p.place_at("right", Host::new("two"));
+    let g = on_hosts(g, &[("left", "one"), ("right", "two")]);
 
     let (a, b) = (worker(), worker());
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
-    let output = Executor::new(&c)
-        .placed(&p)
+    let plan = distribute(&compile(&g).unwrap(), &g);
+    let output = Executor::new(&g)
         .reaching("one", &a)
         .reaching("two", &b)
         .run(&plan, Value::number(0.0))
@@ -219,13 +197,12 @@ fn two_workers_are_two_hosts_and_two_processes() {
 #[test]
 fn the_same_worker_serves_several_runs() {
     let g = graph_with(&["a"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("a", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1")]);
     let w = worker();
 
     for i in 0..5 {
         assert_eq!(
-            number(&run(&g, &c, &p, &w, Value::number(i as f64)).unwrap()),
+            number(&run(&g, &w, Value::number(i as f64)).unwrap()),
             i as f64 + 1.0
         );
     }
@@ -236,39 +213,31 @@ fn the_node_over_there_sees_the_device_it_was_given_here() {
     // What `placement.rs` has been promising since CU10: "the day a subgraph
     // travels to another machine, the placement travels with it".
     let g = graph_with(&["device"], &[]);
-    let c = catalog();
-    let mut p = Placement::new();
-    p.place_at("device", Host::new("worker1"));
-    p.place("device", Device::Meta);
+    let mut g = on_hosts(g, &[("device", "worker1")]);
+    g.entry_mut(&NodeId::from("device")).unwrap().device = Some(Device::Meta);
     let w = worker();
 
-    assert_eq!(
-        run(&g, &c, &p, &w, Value::Null).unwrap(),
-        Value::text("meta")
-    );
+    assert_eq!(run(&g, &w, Value::Null).unwrap(), Value::text("meta"));
 }
 
 #[test]
 fn without_a_device_the_node_over_there_sees_none_either() {
     // "Wherever it lands" is still not "cpu" on the other side of the wire.
     let g = graph_with(&["device"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("device", "worker1")]);
+    let g = on_hosts(g, &[("device", "worker1")]);
     let w = worker();
 
-    assert_eq!(run(&g, &c, &p, &w, Value::Null).unwrap(), Value::Null);
+    assert_eq!(run(&g, &w, Value::Null).unwrap(), Value::Null);
 }
 
 #[test]
 fn a_name_nobody_resolves_is_not_executed_here_just_in_case() {
     let g = graph_with(&["a"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("a", "the_one_that_is_not_there")]);
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
+    let g = on_hosts(g, &[("a", "the_one_that_is_not_there")]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let w = worker();
 
-    let err = Executor::new(&c)
-        .placed(&p)
+    let err = Executor::new(&g)
         .reaching("worker1", &w)
         .run(&plan, Value::number(0.0))
         .unwrap_err();
@@ -282,11 +251,10 @@ fn a_name_nobody_resolves_is_not_executed_here_just_in_case() {
 #[test]
 fn a_failure_over_there_comes_back_with_the_host_and_the_reason() {
     let g = graph_with(&["broken"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("broken", "worker1")]);
+    let g = on_hosts(g, &[("broken", "worker1")]);
     let w = worker();
 
-    let err = run(&g, &c, &p, &w, Value::Null).unwrap_err();
+    let err = run(&g, &w, Value::Null).unwrap_err();
     let said = err.to_string();
 
     assert!(said.contains("worker1"), "the host is missing: {said}");
@@ -298,11 +266,10 @@ fn a_failure_over_there_comes_back_with_the_host_and_the_reason() {
 fn an_opaque_bound_for_over_there_does_not_leave_this_process() {
     // The value is produced by a node here and read by one over there.
     let g = graph_with(&["opaque", "a"], &[("opaque", "a")]);
-    let c = catalog();
-    let p = on_hosts(&[("a", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1")]);
     let w = worker();
 
-    let said = run(&g, &c, &p, &w, Value::Null).unwrap_err().to_string();
+    let said = run(&g, &w, Value::Null).unwrap_err().to_string();
 
     assert!(said.contains("worker1"), "the host is missing: {said}");
     assert!(
@@ -316,11 +283,10 @@ fn an_opaque_produced_over_there_does_not_come_back_either() {
     // The other direction, and the one that would be forgotten: the worker
     // cannot stay silent, because this side would be waiting for it forever.
     let g = graph_with(&["opaque"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("opaque", "worker1")]);
+    let g = on_hosts(g, &[("opaque", "worker1")]);
     let w = worker();
 
-    let said = run(&g, &c, &p, &w, Value::Null).unwrap_err().to_string();
+    let said = run(&g, &w, Value::Null).unwrap_err().to_string();
 
     assert!(said.contains("does not cross"), "{said}");
 }
@@ -369,11 +335,10 @@ fn with_a_codec_an_opaque_produced_over_there_does_come_back() {
     // The frontier did not go away, it moved: from "an opaque" to "an opaque
     // nobody registered a codec for".
     let g = graph_with(&["opaque"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("opaque", "worker1")]);
+    let g = on_hosts(g, &[("opaque", "worker1")]);
     let w = worker_with_codec();
 
-    let out = run(&g, &c, &p, &w, Value::Null).expect("it can be written down now");
+    let out = run(&g, &w, Value::Null).expect("it can be written down now");
 
     assert_eq!(
         out.downcast::<u32>().copied(),
@@ -387,11 +352,10 @@ fn and_one_bound_for_over_there_arrives_as_what_it_was() {
     // The other direction, and the one `reads` can answer: it says `1.0` only if
     // what it was handed is still an opaque on arrival.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
-    let c = catalog();
-    let p = on_hosts(&[("reads", "worker1")]);
+    let g = on_hosts(g, &[("reads", "worker1")]);
     let w = worker_with_codec();
 
-    let out = run(&g, &c, &p, &w, Value::Null).expect("it crosses now");
+    let out = run(&g, &w, Value::Null).expect("it crosses now");
 
     assert_eq!(number(&out), 1.0, "it did not arrive as an opaque");
 }
@@ -404,11 +368,10 @@ fn a_codec_that_cannot_write_the_slices_own_value_refuses_in_its_own_words() {
     // end's**, which is the half of this that could not be tested in one
     // process: the codec that failed is the one standing next to the node.
     let g = graph_with(&["unwritable"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("unwritable", "worker1")]);
+    let g = on_hosts(g, &[("unwritable", "worker1")]);
     let w = worker_with_codec();
 
-    let said = run(&g, &c, &p, &w, Value::Null).unwrap_err().to_string();
+    let said = run(&g, &w, Value::Null).unwrap_err().to_string();
 
     assert!(
         said.contains("is all this codec knows how to write down"),
@@ -423,11 +386,10 @@ fn but_one_it_cannot_write_and_nobody_asked_for_stays_where_it_ran() {
     // the steps that ran with it, and one that cannot be written down is left
     // behind rather than refusing the whole answer.
     let g = graph_with(&["unwritable", "reads"], &[("unwritable", "reads")]);
-    let c = catalog();
-    let p = on_hosts(&[("unwritable", "worker1"), ("reads", "worker1")]);
+    let g = on_hosts(g, &[("unwritable", "worker1"), ("reads", "worker1")]);
     let w = worker_with_codec();
 
-    let out = run(&g, &c, &p, &w, Value::Null).expect("nobody here reads the opaque");
+    let out = run(&g, &w, Value::Null).expect("nobody here reads the opaque");
 
     assert_eq!(number(&out), 1.0, "what it read was not the opaque");
 }
@@ -439,11 +401,10 @@ fn a_worker_that_does_not_pack_hands_the_node_what_it_was_sent() {
     // the failure this is allowed to have, and it is quiet: which is why nothing
     // installs one end without the other.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
-    let c = catalog();
-    let p = on_hosts(&[("reads", "worker1")]);
+    let g = on_hosts(g, &[("reads", "worker1")]);
     let w = worker().packing(Arc::new(U32s));
 
-    let out = run(&g, &c, &p, &w, Value::Null).expect("what crosses is a map, and a map crosses");
+    let out = run(&g, &w, Value::Null).expect("what crosses is a map, and a map crosses");
 
     assert_eq!(number(&out), 0.0, "the worker cannot have read it back");
 }
@@ -455,11 +416,10 @@ fn an_opaque_read_only_over_there_does_not_stop_the_slice() {
     // was refusing the case this exists for — two steps on one host with
     // something live in between them.
     let g = graph_with(&["opaque", "reads"], &[("opaque", "reads")]);
-    let c = catalog();
-    let p = on_hosts(&[("opaque", "worker1"), ("reads", "worker1")]);
+    let g = on_hosts(g, &[("opaque", "worker1"), ("reads", "worker1")]);
     let w = worker();
 
-    let out = run(&g, &c, &p, &w, Value::Null).unwrap();
+    let out = run(&g, &w, Value::Null).unwrap();
 
     assert_eq!(number(&out), 1.0, "what it read was not the opaque");
 }
@@ -467,15 +427,14 @@ fn an_opaque_read_only_over_there_does_not_stop_the_slice() {
 #[test]
 fn an_id_the_worker_does_not_know_is_reported_instead_of_hanging() {
     // The price of the catalog not travelling, said with the name in front.
-    let mut c = catalog();
-    c.insert("only_here", Arc::new(Add(1.0)));
-    let g = graph_with(&["only_here"], &[]);
-    let p = on_hosts(&[("only_here", "worker1")]);
+    // Implemented **here** and nowhere else: `graph_with` would refuse it,
+    // because the catalog it fills from is the one both sides share.
+    let mut g = Graph::new();
+    g.add("only_here", Arc::new(Add(1.0)), "Add").unwrap();
+    let g = on_hosts(g, &[("only_here", "worker1")]);
     let w = worker();
 
-    let said = run(&g, &c, &p, &w, Value::number(0.0))
-        .unwrap_err()
-        .to_string();
+    let said = run(&g, &w, Value::number(0.0)).unwrap_err().to_string();
 
     assert!(said.contains("only_here"), "{said}");
     assert!(said.contains("implementation"), "{said}");
@@ -484,15 +443,12 @@ fn an_id_the_worker_does_not_know_is_reported_instead_of_hanging() {
 #[test]
 fn the_dsl_sends_a_slice_away_without_assembling_anything_by_hand() {
     // How it is really written, end to end.
-    let (g, c, p, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
-        .somatize()
+    let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
+        .checked()
         .unwrap();
     let w = worker();
 
-    assert_eq!(
-        number(&run(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
-        2.0
-    );
+    assert_eq!(number(&run(&g, &w, Value::number(0.0)).unwrap()), 2.0);
 }
 
 #[test]
@@ -513,14 +469,10 @@ fn two_workers_really_do_run_at_the_same_time() {
     let (one, two) = (start(), start());
 
     let g = graph_with(&["meet_one", "meet_two"], &[]);
-    let c = catalog();
-    let mut p = Placement::new();
-    p.place_at("meet_one", Host::new("one"));
-    p.place_at("meet_two", Host::new("two"));
+    let g = on_hosts(g, &[("meet_one", "one"), ("meet_two", "two")]);
 
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
-    let output = Executor::new(&c)
-        .placed(&p)
+    let plan = distribute(&compile(&g).unwrap(), &g);
+    let output = Executor::new(&g)
         .reaching("one", &one)
         .reaching("two", &two)
         .run(&plan, Value::Null)
@@ -554,10 +506,9 @@ fn the_wave_that_travels_whole_runs_at_once_over_there() {
     let w = Worker::spawn(cmd).unwrap();
 
     let g = graph_with(&["meet_one", "meet_two"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("meet_one", "worker1"), ("meet_two", "worker1")]);
+    let g = on_hosts(g, &[("meet_one", "worker1"), ("meet_two", "worker1")]);
 
-    let output = run(&g, &c, &p, &w, Value::Null).unwrap();
+    let output = run(&g, &w, Value::Null).unwrap();
 
     let Value::Map(pairs) = &output else {
         panic!("two leaves were expected: {output:?}")
@@ -579,18 +530,17 @@ fn two_trips_to_the_same_worker_queue_up_without_getting_lost() {
     // once. A pipe does not fit two conversations: the `Mutex` orders them.
     // What is checked is that ordering them does not mix them up.
     let g = graph_with(&["a", "left", "right"], &[("a", "right")]);
-    let c = catalog();
-    let p = on_hosts(&[("left", "worker1"), ("right", "worker1")]);
+    let g = on_hosts(g, &[("left", "worker1"), ("right", "worker1")]);
     let w = worker();
 
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let Plan::Wave(branches) = &plan else {
         panic!("a wave was expected: {plan:?}")
     };
     assert_eq!(branches.len(), 2, "two branches, each with its own trip");
 
     assert_eq!(
-        run(&g, &c, &p, &w, Value::number(0.0)).unwrap(),
+        run(&g, &w, Value::number(0.0)).unwrap(),
         Value::map(vec![
             ("right".to_string(), Value::number(2.0)),
             ("left".to_string(), Value::number(1.0)),
@@ -608,12 +558,9 @@ fn something_printed_on_the_workers_stdout_is_reported_and_does_not_hang() {
     let w = Worker::spawn(cmd).unwrap();
 
     let g = graph_with(&["a"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("a", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1")]);
 
-    let said = run(&g, &c, &p, &w, Value::number(0.0))
-        .unwrap_err()
-        .to_string();
+    let said = run(&g, &w, Value::number(0.0)).unwrap_err().to_string();
 
     assert!(said.contains("MB"), "it does not say how big: {said}");
     assert!(
@@ -641,18 +588,9 @@ fn adds(spec: &str) -> Artifact {
     Artifact::new("adds", format!("text:{spec}"), spec.as_bytes().to_vec())
 }
 
-fn run_provisioned(
-    g: &Graph,
-    c: &Catalog,
-    p: &Placement,
-    w: &Worker,
-    input: Value,
-) -> Result<Value, RunError> {
-    let plan = distribute(&compile(g, c).unwrap(), p);
-    Executor::new(c)
-        .placed(p)
-        .reaching("worker1", w)
-        .run(&plan, input)
+fn run_provisioned(g: &Graph, w: &Worker, input: Value) -> Result<Value, RunError> {
+    let plan = distribute(&compile(g).unwrap(), g);
+    Executor::new(g).reaching("worker1", w).run(&plan, input)
 }
 
 #[test]
@@ -666,11 +604,13 @@ fn an_empty_worker_receives_its_catalog_and_executes() {
     // would be 1.
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
     assert_eq!(
-        number(&run_provisioned(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
+        number(&run_provisioned(&g, &w, Value::number(0.0)).unwrap()),
         5.0,
         "it ran with the catalog from here, not with the one that was sent"
     );
@@ -738,9 +678,11 @@ fn run_it(w: &Worker) -> Value {
 fn run_at(w: &Worker) -> Result<Value, RunError> {
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
-    run_provisioned(&g, &c, &p, w, Value::number(0.0))
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
+    run_provisioned(&g, w, Value::number(0.0))
 }
 
 #[test]
@@ -753,12 +695,14 @@ fn the_artifact_is_sent_only_once() {
         .carrying(adds("x=5"), "rust");
     let mut c = Catalog::new();
     c.insert("times", Arc::new(Add(0.0)));
-    let g = graph_with(&["times"], &[]);
-    let p = on_hosts(&[("times", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("times").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("times", "worker1")]);
 
     for _ in 0..3 {
         assert_eq!(
-            number(&run_provisioned(&g, &c, &p, &w, Value::Null).unwrap()),
+            number(&run_provisioned(&g, &w, Value::Null).unwrap()),
             1.0,
             "the catalog was built more than once"
         );
@@ -772,10 +716,12 @@ fn the_empty_worker_really_executes_in_another_process() {
         .carrying(adds("x=5"), "rust");
     let mut c = Catalog::new();
     c.insert("where", Arc::new(Add(0.0)));
-    let g = graph_with(&["where"], &[]);
-    let p = on_hosts(&[("where", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("where").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("where", "worker1")]);
 
-    let output = run_provisioned(&g, &c, &p, &w, Value::Null).unwrap();
+    let output = run_provisioned(&g, &w, Value::Null).unwrap();
 
     assert_ne!(number(&output) as u32, std::process::id());
 }
@@ -789,10 +735,12 @@ fn a_runtime_the_worker_does_not_accept_is_rejected_at_the_greeting() {
         .carrying(adds("x=5"), "cpython-3.13");
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
-    let said = run_provisioned(&g, &c, &p, &w, Value::number(0.0))
+    let said = run_provisioned(&g, &w, Value::number(0.0))
         .unwrap_err()
         .to_string();
 
@@ -809,10 +757,12 @@ fn a_kind_of_artifact_it_does_not_know_is_rejected_by_name() {
     let w = Worker::spawn(empty()).unwrap().carrying(artifact, "rust");
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
-    let said = run_provisioned(&g, &c, &p, &w, Value::number(0.0))
+    let said = run_provisioned(&g, &w, Value::number(0.0))
         .unwrap_err()
         .to_string();
 
@@ -826,10 +776,12 @@ fn a_broken_artifact_is_rejected_saying_where() {
         .carrying(adds("x=not_a_number"), "rust");
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
-    let said = run_provisioned(&g, &c, &p, &w, Value::number(0.0))
+    let said = run_provisioned(&g, &w, Value::number(0.0))
         .unwrap_err()
         .to_string();
 
@@ -844,12 +796,14 @@ fn offering_the_same_artifact_twice_does_nothing() {
         .carrying(adds("x=5"), "rust");
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
     assert!(w.offering(adds("x=5"), "rust").is_ok());
     assert_eq!(
-        number(&run_provisioned(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
+        number(&run_provisioned(&g, &w, Value::number(0.0)).unwrap()),
         5.0
     );
     assert!(
@@ -868,9 +822,11 @@ fn the_artifact_cannot_be_swapped_once_the_session_is_open() {
         .carrying(adds("x=5"), "rust");
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
-    run_provisioned(&g, &c, &p, &w, Value::number(0.0)).unwrap();
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
+    run_provisioned(&g, &w, Value::number(0.0)).unwrap();
 
     let said = w.offering(adds("x=9"), "rust").unwrap_err().to_string();
 
@@ -887,11 +843,13 @@ fn before_greeting_the_artifact_can_still_be_swapped() {
 
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
     assert_eq!(
-        number(&run_provisioned(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
+        number(&run_provisioned(&g, &w, Value::number(0.0)).unwrap()),
         9.0
     );
 }
@@ -903,11 +861,10 @@ fn offering_an_artifact_to_a_worker_that_already_has_a_catalog_is_rejected() {
     let w = Worker::spawn(Command::new(env!("CARGO_BIN_EXE_test-worker")))
         .unwrap()
         .carrying(adds("x=5"), "rust");
-    let c = catalog();
     let g = graph_with(&["a"], &[]);
-    let p = on_hosts(&[("a", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1")]);
 
-    let said = run_provisioned(&g, &c, &p, &w, Value::number(0.0))
+    let said = run_provisioned(&g, &w, Value::number(0.0))
         .unwrap_err()
         .to_string();
 
@@ -917,11 +874,10 @@ fn offering_an_artifact_to_a_worker_that_already_has_a_catalog_is_rejected() {
 #[test]
 fn an_empty_worker_nobody_provisions_is_rejected() {
     let w = Worker::spawn(empty()).unwrap();
-    let c = catalog();
     let g = graph_with(&["a"], &[]);
-    let p = on_hosts(&[("a", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1")]);
 
-    let said = run_provisioned(&g, &c, &p, &w, Value::number(0.0))
+    let said = run_provisioned(&g, &w, Value::number(0.0))
         .unwrap_err()
         .to_string();
 
@@ -984,9 +940,8 @@ fn a_standing_worker_serves_whoever_connects() {
     let w = Worker::connect(&addr).unwrap();
 
     let g = graph_with(&["where"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("where", "worker1")]);
-    let output = run(&g, &c, &p, &w, Value::Null).unwrap();
+    let g = on_hosts(g, &[("where", "worker1")]);
+    let output = run(&g, &w, Value::Null).unwrap();
 
     assert_ne!(number(&output) as u32, std::process::id());
 }
@@ -998,16 +953,15 @@ fn the_worker_outlives_the_client_leaving() {
     // the behaviour, the second could not even connect.
     let (_standing, addr) = standing(false);
     let g = graph_with(&["where"], &[]);
-    let c = catalog();
-    let p = on_hosts(&[("where", "worker1")]);
+    let g = on_hosts(g, &[("where", "worker1")]);
 
     let first = {
         let w = Worker::connect(&addr).unwrap();
-        number(&run(&g, &c, &p, &w, Value::Null).unwrap())
+        number(&run(&g, &w, Value::Null).unwrap())
     };
     let second = {
         let w = Worker::connect(&addr).unwrap();
-        number(&run(&g, &c, &p, &w, Value::Null).unwrap())
+        number(&run(&g, &w, Value::Null).unwrap())
     };
 
     assert_eq!(
@@ -1026,13 +980,12 @@ fn a_standing_empty_worker_is_provisioned_and_executes() {
 
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
-    assert_eq!(
-        number(&run(&g, &c, &p, &w, Value::number(0.0)).unwrap()),
-        5.0
-    );
+    assert_eq!(number(&run(&g, &w, Value::number(0.0)).unwrap()), 5.0);
 }
 
 #[test]
@@ -1043,14 +996,16 @@ fn the_provisioned_catalog_survives_from_one_client_to_the_next() {
     let (_standing, addr) = standing(true);
     let mut c = Catalog::new();
     c.insert("times", Arc::new(Add(0.0)));
-    let g = graph_with(&["times"], &[]);
-    let p = on_hosts(&[("times", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("times").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("times", "worker1")]);
 
     let count = || {
         let w = Worker::connect(&addr)
             .unwrap()
             .carrying(adds("x=5"), "rust");
-        number(&run(&g, &c, &p, &w, Value::Null).unwrap())
+        number(&run(&g, &w, Value::Null).unwrap())
     };
 
     assert_eq!(count(), 1.0);
@@ -1073,20 +1028,19 @@ fn a_client_is_not_left_working_against_another_ones_catalog() {
 
     let mut c = Catalog::new();
     c.insert("x", Arc::new(Add(1.0)));
-    let g = graph_with(&["x"], &[]);
-    let p = on_hosts(&[("x", "worker1")]);
+    let mut g = Graph::new();
+    g.add_node("x").unwrap();
+    c.implementing(&mut g);
+    let g = on_hosts(g, &[("x", "worker1")]);
 
+    assert_eq!(number(&run(&g, &first, Value::number(0.0)).unwrap()), 5.0);
     assert_eq!(
-        number(&run(&g, &c, &p, &first, Value::number(0.0)).unwrap()),
-        5.0
-    );
-    assert_eq!(
-        number(&run(&g, &c, &p, &second, Value::number(0.0)).unwrap()),
+        number(&run(&g, &second, Value::number(0.0)).unwrap()),
         100.0,
         "the second client's artifact is the one now loaded"
     );
 
-    let complained = run(&g, &c, &p, &first, Value::number(0.0))
+    let complained = run(&g, &first, Value::number(0.0))
         .expect_err("the first client's catalog is no longer there")
         .to_string();
 
@@ -1113,14 +1067,10 @@ fn two_simultaneous_connections_against_the_same_standing_worker() {
     );
 
     let g = graph_with(&["left", "right"], &[]);
-    let c = catalog();
-    let mut p = Placement::new();
-    p.place_at("left", Host::new("w1"));
-    p.place_at("right", Host::new("w2"));
+    let g = on_hosts(g, &[("left", "w1"), ("right", "w2")]);
 
-    let plan = distribute(&compile(&g, &c).unwrap(), &p);
-    let output = Executor::new(&c)
-        .placed(&p)
+    let plan = distribute(&compile(&g).unwrap(), &g);
+    let output = Executor::new(&g)
         .reaching("w1", &one)
         .reaching("w2", &other)
         .run(&plan, Value::number(0.0))
@@ -1142,11 +1092,11 @@ fn what_a_worker_already_kept_is_not_run_again() {
     // it, and the only way it could answer without running is out of the store.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
-    let (c, memory) = counting();
+    let g = counting();
 
-    assert_eq!(number(&run_counting(&c, &memory, &w)), 1.0);
+    assert_eq!(number(&run_counting(&g, &w)), 1.0);
     assert_eq!(
-        number(&run_counting(&c, &memory, &w)),
+        number(&run_counting(&g, &w)),
         1.0,
         "it ran again over there: what was kept never got looked up"
     );
@@ -1160,10 +1110,10 @@ fn without_a_keeper_the_same_worker_runs_it_every_time() {
     let mut without = Command::new(env!("CARGO_BIN_EXE_test-worker"));
     without.args(["--store", &shared.path().to_string_lossy()]);
     let w = Worker::spawn(without).unwrap();
-    let (c, memory) = counting();
+    let g = counting();
 
-    assert_eq!(number(&run_counting(&c, &memory, &w)), 1.0);
-    assert_eq!(number(&run_counting(&c, &memory, &w)), 2.0);
+    assert_eq!(number(&run_counting(&g, &w)), 1.0);
+    assert_eq!(number(&run_counting(&g, &w)), 2.0);
 }
 
 #[test]
@@ -1172,19 +1122,14 @@ fn the_name_of_what_ran_over_there_comes_back() {
     // reads `counts` next is named out of the name it was given over there.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
-    let (c, memory) = counting();
+    let g = counting();
     let here = Dir::new();
     let store = Local::at(here.path()).unwrap();
     let cache = Cache::over(&store);
 
-    let plan = distribute(
-        &compile(&graph_with(&["counts"], &[]), &c).unwrap(),
-        &on_hosts(&[("counts", "worker1")]),
-    );
-    let outcome = Executor::new(&c)
-        .remembering(&memory)
+    let plan = distribute(&compile(&g).unwrap(), &g);
+    let outcome = Executor::new(&g)
         .keeping(&cache)
-        .placed(&on_hosts(&[("counts", "worker1")]))
         .reaching("worker1", &w)
         .resume(&plan, Value::Null, Vec::new(), Vec::new())
         .unwrap();
@@ -1206,31 +1151,27 @@ fn keeping(store: &std::path::Path) -> Command {
     cmd
 }
 
-/// The catalog both sides know, and what is remembered of `counts`: settled, so
+/// `counts`, as both sides know it, and what is remembered of it: settled, so
 /// keeping its output is honest, and named, or there is nothing to build a key
-/// out of.
-fn counting() -> (Catalog, Memory) {
-    let mut catalog = Catalog::new();
-    catalog.insert("counts", Arc::new(Add(1.0)));
-    let mut memory = Memory::new();
-    memory.identify("counts", "Counts");
-    memory.freeze("counts", None);
-    memory.cache("counts", None);
-    (catalog, memory)
+/// out of. All of it on the node, which is why it is one value and not two.
+fn counting() -> Graph {
+    let mut g = Graph::new();
+    g.add("counts", Arc::new(Add(1.0)), "Counts").unwrap();
+    let counts = g.entry_mut(&NodeId::from("counts")).unwrap();
+    counts.frozen = Some(Frozen::default());
+    counts.cached = Some(Cached::default());
+    on_hosts(g, &[("counts", "worker1")])
 }
 
-/// `counts`, executed over there, with a keeper here so the table travels.
-fn run_counting(c: &Catalog, memory: &Memory, w: &Worker) -> Value {
+/// `counts`, executed over there, with a keeper here.
+fn run_counting(g: &Graph, w: &Worker) -> Value {
     let here = Dir::new();
     let store = Local::at(here.path()).unwrap();
     let cache = Cache::over(&store);
-    let p = on_hosts(&[("counts", "worker1")]);
-    let plan = distribute(&compile(&graph_with(&["counts"], &[]), c).unwrap(), &p);
+    let plan = distribute(&compile(g).unwrap(), g);
 
-    Executor::new(c)
-        .remembering(memory)
+    Executor::new(g)
         .keeping(&cache)
-        .placed(&p)
         .reaching("worker1", w)
         .run(&plan, Value::Null)
         .unwrap()
@@ -1244,13 +1185,10 @@ fn a_client_that_keeps_nothing_still_lets_the_worker_keep() {
     // store was told nothing about the nodes and could name none of them.
     let shared = Dir::new();
     let w = Worker::spawn(keeping(shared.path())).unwrap();
-    let (c, memory) = counting();
-    let p = on_hosts(&[("counts", "worker1")]);
-    let plan = distribute(&compile(&graph_with(&["counts"], &[]), &c).unwrap(), &p);
+    let g = counting();
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let run = || {
-        Executor::new(&c)
-            .remembering(&memory)
-            .placed(&p)
+        Executor::new(&g)
             .reaching("worker1", &w)
             .run(&plan, Value::Null)
             .unwrap()
@@ -1315,14 +1253,12 @@ impl Watcher for Told {
 #[test]
 fn what_a_real_worker_saw_comes_back_saying_it_was_that_worker() {
     let g = graph_with(&["a", "b"], &[("a", "b")]);
-    let placement = on_hosts(&[("a", "worker1"), ("b", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1"), ("b", "worker1")]);
     let worker = worker();
-    let catalog = catalog();
-    let plan = distribute(&compile(&g, &catalog).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&catalog)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("worker1", &worker)
         .watching(&told)
         .run(&plan, Value::number(0.0))
@@ -1356,15 +1292,13 @@ fn a_fact_arrives_while_the_work_is_still_going_and_not_with_the_answer() {
     // it — has to be here long before the answer is. Batched at the end, both
     // would land together.
     let g = graph_with(&["a", "slow"], &[("a", "slow")]);
-    let placement = on_hosts(&[("a", "worker1"), ("slow", "worker1")]);
+    let g = on_hosts(g, &[("a", "worker1"), ("slow", "worker1")]);
     let worker = worker();
-    let catalog = catalog();
-    let plan = distribute(&compile(&g, &catalog).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
     let began = Instant::now();
-    Executor::new(&catalog)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("worker1", &worker)
         .watching(&told)
         .run(&plan, Value::number(0.0))

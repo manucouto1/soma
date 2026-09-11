@@ -45,6 +45,7 @@
 #![warn(missing_docs)]
 
 mod artifact;
+mod catalog;
 mod frame;
 mod machine;
 mod protocol;
@@ -53,6 +54,7 @@ mod serve;
 mod worker;
 
 pub use artifact::{Artifact, Label};
+pub use catalog::Catalog;
 pub use machine::{Machine, filed};
 pub use protocol::{Answer, MessageError, Request};
 pub use provision::{Provision, ProvisionError, Provisioned};

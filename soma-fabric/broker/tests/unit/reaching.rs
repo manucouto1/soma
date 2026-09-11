@@ -9,13 +9,13 @@
 //! just as happily if the wire were never opened at all.
 
 use somatize_core::{
-    Catalog, Ctx, Executor, Host as CoreHost, Node, NodeError, Plan, Transport, Value, compile,
+    Ctx, Executor, Host as CoreHost, Node, NodeError, NodeId, Plan, Transport, Value, compile,
     distribute, node,
 };
 use somatize_fabric_broker::{
     Ask, Embedded, Endpoint, Host, Needs, PROTOCOL, Path, Reaching, Reply, Session, SlotId,
 };
-use somatize_fabric_wire::Serving;
+use somatize_fabric_wire::{Catalog, Serving};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
@@ -65,17 +65,15 @@ fn nowhere() -> Path {
 /// Carries one node, placed on `host`, through `transport`.
 fn run_through(host: &str, transport: &dyn Transport, input: f64) -> Result<Value, String> {
     // The client's `x` adds one. If the answer is anything else, it ran there.
-    let (graph, catalog, mut placement, memory) = node("x", Add(1.0)).somatize().unwrap();
-    placement.place_at("x", CoreHost::new(host));
-    let plan = distribute(&compile(&graph, &catalog).unwrap(), &placement);
+    let mut graph = node("x", Add(1.0)).checked().unwrap();
+    graph.entry_mut(&NodeId::from("x")).unwrap().host = Some(CoreHost::new(host));
+    let plan = distribute(&compile(&graph).unwrap(), &graph);
     assert!(
         matches!(plan, Plan::Remote { .. }),
         "the point of this test is a slice that leaves"
     );
 
-    Executor::new(&catalog)
-        .placed(&placement)
-        .remembering(&memory)
+    Executor::new(&graph)
         .reaching(CoreHost::new(host), transport)
         .run(&plan, Value::number(input))
         .map_err(|why| why.to_string())

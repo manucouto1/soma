@@ -2,51 +2,50 @@
 //! arrives when it is over, a fact when it happens.
 
 use crate::doubles::{Add, Cable, EachOne, Fail, Journal, Mirror, Notebook, Told, Witness};
-use somatize_core::{
-    Catalog, Executor, Fact, Graph, Host, NodeId, Placement, Plan, Value, compile, distribute, node,
-};
+use somatize_core::{Executor, Fact, Graph, Host, NodeId, Plan, Value, compile, distribute, node};
 use std::sync::Arc;
 
-/// A chain of `Add`s, both here and "there", and where each of them runs.
-fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> (Graph, Catalog, Catalog) {
+/// A chain of `Add`s. One graph: what used to be a second catalog "over there"
+/// travels inside it now, and the double that plays the far side reads it from
+/// the slice it is handed.
+fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
     let mut g = Graph::new();
-    let (mut here, mut there) = (Catalog::new(), Catalog::new());
     for (id, how_much) in nodes {
-        g.add_node(*id).unwrap();
-        here.insert(*id, Arc::new(Add(*how_much)));
-        there.insert(*id, Arc::new(Add(*how_much)));
+        g.add(*id, Arc::new(Add(*how_much)), "Add").unwrap();
     }
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
-    (g, here, there)
+    g
 }
 
-fn away(ids: &[&str]) -> Placement {
-    let mut placement = Placement::new();
+/// Sends these nodes to `there`.
+fn away(mut g: Graph, ids: &[&str]) -> Graph {
     for id in ids {
-        placement.place_at(*id, Host::new("there"));
+        g.entry_mut(&NodeId::from(*id))
+            .expect("a node of this graph")
+            .host = Some(Host::new("there"));
     }
-    placement
+    g
 }
 
 #[test]
 fn a_run_nobody_watches_behaves_exactly_as_it_did() {
-    let (g, c, _) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let plan = compile(&g, &c).unwrap();
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let plan = compile(&g).unwrap();
 
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
 
     assert_eq!(out, Value::number(11.0));
 }
 
 #[test]
 fn every_node_that_ran_is_said_so_in_the_order_it_ran() {
-    let (g, c, _) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let plan = compile(&g, &c).unwrap();
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let plan = compile(&g).unwrap();
     let told = Told::new();
 
-    Executor::new(&c)
+    Executor::new(&g)
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -56,11 +55,11 @@ fn every_node_that_ran_is_said_so_in_the_order_it_ran() {
 
 #[test]
 fn a_run_ends_with_one_fact_that_says_it_is_over() {
-    let (g, c, _) = both_sides(&[("a", 1.0)], &[]);
-    let plan = compile(&g, &c).unwrap();
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let plan = compile(&g).unwrap();
     let told = Told::new();
 
-    Executor::new(&c)
+    Executor::new(&g)
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -73,16 +72,13 @@ fn a_node_that_failed_says_which_one_before_the_run_stops() {
     // Why this is a fact and not a line in `RunError`: by the time the caller
     // reads the error the run is over.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("a").unwrap();
-    g.add_node("boom").unwrap();
+    g.add("a", Arc::new(Add(1.0)), "Add").unwrap();
+    g.add("boom", Arc::new(Fail), "Fail").unwrap();
     g.add_edge("a", "boom").unwrap();
-    c.insert("a", Arc::new(Add(1.0)));
-    c.insert("boom", Arc::new(Fail));
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let told = Told::new();
 
-    Executor::new(&c)
+    Executor::new(&g)
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap_err();
@@ -102,13 +98,12 @@ fn a_node_that_failed_says_which_one_before_the_run_stops() {
 fn a_run_that_could_not_finish_is_still_closed() {
     // A record has to end whichever way the run did, or whoever is writing one
     // never learns that this forward is over.
-    let (g, c, _) = both_sides(&[("a", 1.0)], &[]);
-    let placement = away(&["a"]);
-    let plan = distribute(&compile(&g, &c).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let g = away(g, &["a"]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&c)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("there", &Cable("no route to `there`"))
         .watching(&told)
         .run(&plan, Value::number(0.0))
@@ -122,7 +117,7 @@ fn a_run_that_could_not_finish_is_still_closed() {
 fn an_empty_plan_still_says_it_finished() {
     let told = Told::new();
 
-    Executor::new(&Catalog::new())
+    Executor::new(&Graph::new())
         .watching(&told)
         .run(&Plan::Empty, Value::text("intact"))
         .unwrap();
@@ -133,18 +128,17 @@ fn an_empty_plan_still_says_it_finished() {
 #[test]
 fn a_hit_and_a_miss_are_two_different_facts() {
     let journal = Journal::new();
-    let (g, c, _, memory) = node("encoder", Witness("encoder", journal.clone()))
+    let g = node("encoder", Witness("encoder", journal.clone()))
         .frozen()
         .cached()
-        .somatize()
+        .checked()
         .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let (first, again) = (Told::new(), Told::new());
 
     for told in [&first, &again] {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .watching(told)
             .run(&plan, Value::number(7.0))
@@ -164,25 +158,23 @@ fn a_node_that_maps_says_how_many_items_it_did_not_have_to_compute() {
     // The grain CU16 separated: one number could not say this, because half of
     // a mapped node's items being new is the normal case.
     let journal = Journal::new();
-    let (g, c, _, memory) = node("embed", EachOne(journal.clone()))
+    let g = node("embed", EachOne(journal.clone()))
         .frozen()
         .cached()
         .mapped()
-        .somatize()
+        .checked()
         .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let documents =
         |many: &[f64]| Value::list(many.iter().copied().map(Value::number).collect::<Vec<_>>());
 
     let told = Told::new();
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .run(&plan, documents(&[1.0, 2.0]))
         .unwrap();
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .watching(&told)
         .run(&plan, documents(&[1.0, 2.0, 3.0]))
@@ -201,14 +193,13 @@ fn a_node_that_maps_says_how_many_items_it_did_not_have_to_compute() {
 
 #[test]
 fn what_ran_over_there_arrives_here_saying_where_it_ran() {
-    let (g, here, there) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let placement = away(&["b"]);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let g = away(g, &["b"]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&here)
-        .placed(&placement)
-        .reaching("there", &Mirror::new(there))
+    Executor::new(&g)
+        .reaching("there", &Mirror::new())
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -230,14 +221,13 @@ fn what_ran_over_there_arrives_here_saying_where_it_ran() {
 fn the_round_trip_is_its_own_fact_and_not_the_sum_of_what_happened_there() {
     // It is the number that answers whether sending it was worth it, and the
     // wire is exactly the part that is not in any of the others.
-    let (g, here, there) = both_sides(&[("a", 1.0)], &[]);
-    let placement = away(&["a"]);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let g = away(g, &["a"]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&here)
-        .placed(&placement)
-        .reaching("there", &Mirror::new(there))
+    Executor::new(&g)
+        .reaching("there", &Mirror::new())
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -256,14 +246,13 @@ fn the_round_trip_is_its_own_fact_and_not_the_sum_of_what_happened_there() {
 fn a_slice_that_went_away_says_nothing_about_finishing() {
     // A `forward` is a run and a slice executed for somebody else is not. If
     // `resume` said `finished`, a writer would close this forward mid-way.
-    let (g, here, there) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let placement = away(&["b"]);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let g = away(g, &["b"]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&here)
-        .placed(&placement)
-        .reaching("there", &Mirror::new(there))
+    Executor::new(&g)
+        .reaching("there", &Mirror::new())
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -279,11 +268,11 @@ fn a_slice_that_went_away_says_nothing_about_finishing() {
 fn every_node_says_where_it_sat_on_the_run_s_own_timeline() {
     // A duration from the run's start and not a wall clock, so it still means
     // something coming back from another machine.
-    let (g, c, _) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let plan = compile(&g, &c).unwrap();
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let plan = compile(&g).unwrap();
     let told = Told::new();
 
-    Executor::new(&c)
+    Executor::new(&g)
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -304,14 +293,13 @@ fn every_node_says_where_it_sat_on_the_run_s_own_timeline() {
 fn a_slice_counts_from_its_own_start_and_not_from_the_run_s() {
     // What a slice says about *when* is a fact about the slice; a timeline adds
     // the offset of the `Left` it arrived under.
-    let (g, here, there) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let placement = away(&["b"]);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let g = away(g, &["b"]);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let told = Told::new();
 
-    Executor::new(&here)
-        .placed(&placement)
-        .reaching("there", &Mirror::new(there))
+    Executor::new(&g)
+        .reaching("there", &Mirror::new())
         .watching(&told)
         .run(&plan, Value::number(0.0))
         .unwrap();

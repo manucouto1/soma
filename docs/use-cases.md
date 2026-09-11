@@ -6463,3 +6463,78 @@ from a soma checkout, pointed at an absolute path in no repository. The
 `Cargo.toml` already puts the CLI behind a default-on `cli` feature, so the
 binary exists and is simply not in the wheel. Without it the reasoning layer is
 a single-machine feature, which is the opposite of what it is for.
+
+## After CU30 — The graph owns its nodes
+
+```
+Graph + Catalog + Placement + Memory   →   Graph, whose nodes carry their own
+Wire                                   →   nothing
+```
+
+Not a use case: nothing can be written the day after that could not be written
+the day before. It is a **revision**, and the thing it revises is the sentence
+this file has repeated since CU1 — that there are five orthogonal facts and
+confusing them is the easy mistake.
+
+They were never confused. They were never *separated* either, except on paper.
+
+**The orthogonality was declared and never consumed.** No function anywhere held
+one of those tables without the graph beside it: every real consumer took three
+or four of the five at once. `Executor` carried a catalog, a placement and a
+memory as fields and took a plan as an argument. Worse, every loop over the
+topology existed to feed a lookup into a side table — `for id in graph.nodes() {
+placement.host_of(id) }` five times in the Python bindings alone — and naming one
+node meant hashing its id eight separate times. The join was already happening
+everywhere; it was just happening by hand.
+
+The criterion that was actually load-bearing had been written down years before,
+in `Cargo`'s own docstring: *a placement is data and the catalog is not*. That
+line cuts in a different place than the five facts do. It puts the catalog on one
+side and the graph, the placement and the memory on the other — which is exactly
+what the wire had been doing by hand all along.
+
+**The split had already cost something, in the worst way available.** A slice
+travelling to another machine cannot take the whole graph, so the two data tables
+were projected onto it a field at a time, and one of those writings forgot
+`declaration`. A key computed on the client and again on a worker disagreed in
+silence, which is CU27's failure walking in through the door that CU13's check
+does not cover. `memory_in`'s own docstring had predicted it before committing
+it: *a new thing to remember that is not added here does not fail — it simply
+stops being true on the other side of the wire.* Cutting a slice is
+`graph.slice(ids)` now, which copies whole entries. There is no list of facts
+left for anybody to project five sixths of.
+
+**And `Wire` was keeping books the graph already kept.** It carried `heads` and
+`terminals` and updated them on every `>>` and `|`. They are `roots()` and
+`leaves()` of the partial graph, exactly — two methods that existed on `Graph`
+and had **no caller in Rust at all**. That is the whole diagnosis in one fact: a
+graph that does not behave like a graph makes every consumer build its own
+bookkeeping beside it. `upstream` was a reverse BFS living in the cache module;
+connected components were another walk living in the planner.
+
+A `Graph` is an **arena** now: entries in a `Vec`, neighbours as indices, and the
+`NodeId` as the identity that survives being cut up and put on a wire. The node
+holding pointers to its neighbours — the translation anybody arriving from a
+garbage-collected language writes first — needs `Rc<RefCell<_>>` here, and buys
+cycles that never free and nothing that serialises.
+
+**What the DSL gained by losing `Wire`**: a node stands in the expression as
+itself. `somatize!(A, B, C)` once beside their `impl Node`, then `(a >> (b | c)
+>> d).checked()`. The macro is coherence's fault and not a preference — `Shr`
+cannot be implemented for every `Node` from the core, but it can be for each type
+in the crate where that type lives, which is all the macro emits. A blanket impl
+would spare it and compiles today; it stops compiling the day `Graph` implements
+`Node`, which is how subgraphs would nest, so the macro keeps that door open.
+
+Names come from types, `snake_case`d, the way Python's have since CU5. Which
+surfaced the one decision here that is neither mechanical nor obvious: **two
+nodes wanting one name is two different situations.** A derived name has to
+renumber — `Encode >> Encode` must be two nodes or writing two of a class is
+impossible. A name somebody asked for must not: they wrote it twice, and handing
+back a node that answers to a name nobody wrote is a mistake told to no one,
+when `.at()`, the record and CU26's `changes` all key on that name. An entry
+records which it was.
+
+The Python DSL did not change, in any particular. It had been building the four
+structures together, node by node, since the day it was written — `PyGraph` was
+this design already, with four fields where there is now one.

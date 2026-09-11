@@ -21,8 +21,9 @@
 //! Its `Provision` uses no cloudpickle or anything like it and its artifact is
 //! plain text, `a=1,b=10`, on purpose: **the mechanism is not a Python one**.
 
-use somatize_core::{Catalog, Ctx, Node, NodeError, Value};
 use somatize_core::{Codec, CodecError};
+use somatize_core::{Ctx, Node, NodeError, Value};
+use somatize_fabric_wire::Catalog;
 use somatize_fabric_wire::{Provision, ProvisionError, Provisioned, Serving};
 use somatize_store::{Cache, Local};
 use std::sync::Arc;

@@ -309,13 +309,18 @@ impl Transport for Worker {
                 packed_all(codec, cargo.known).map_err(as_transport_error)?,
             ),
         };
+        // Only this plan's nodes, and `detached` so the worker does not read
+        // its own work as somebody else's.
+        let slice = cargo
+            .graph
+            .slice(plan.steps().map(|step| step.node))
+            .detached();
         let work = Request::Work {
             plan: plan.clone(),
             input,
             known,
             keys: cargo.keys.to_vec(),
-            placement: cargo.placement.clone(),
-            memory: cargo.memory.clone(),
+            slice,
         };
         match open.say(&work, seen)? {
             Answer::Done(outcome) => match self.codec.as_deref() {

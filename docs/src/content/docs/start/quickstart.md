@@ -55,7 +55,8 @@ node signature changes**.
 
 `>>` chains and `|` forks. This is the normal way to write one, in both
 languages — `Graph.somatize(a >> (b | c) >> d)` in Python and
-`(a >> (b | c) >> d).somatize()` in Rust:
+`(a >> (b | c) >> d).checked()` in Rust, after one `somatize!(A, B, C)` beside
+their `impl Node`:
 
 ```python
 g = Graph.somatize(

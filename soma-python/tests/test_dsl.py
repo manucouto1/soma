@@ -45,10 +45,13 @@ def test_one_branch_can_be_longer_than_the_other():
         Add(1).named("source")
         >> ((Add(1).named("left") >> Add(1).named("left2")) | Add(1).named("right"))
     )
+    # By source, in node order: what leaves `source` is listed together. It
+    # used to be the order the edges happened to be added in, which said more
+    # about how the expression was walked than about the graph.
     assert g.edges() == [
         ("source", "left"),
-        ("left", "left2"),
         ("source", "right"),
+        ("left", "left2"),
     ]
 
 

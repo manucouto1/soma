@@ -33,6 +33,12 @@ files: if you feel like splitting it, the operation probably was not a method of
 that type (that was the case of `run`, which needed graph *and* catalog *and*
 input, and ended up a function in `execution.rs`).
 
+The other reading of the same signal, learned late and expensively: an operation
+that needs three of your types may be telling you the **types** are cut wrong,
+not the operation. `cacheable` took a graph and a table, `compile` a graph and a
+catalog — and it turned out nobody ever held one of those without the others.
+They are methods now, and the types they needed are one type.
+
 A family of types gets a **folder with a `mod.rs`** inside it — never a
 `family.rs` sitting next to a `family/`. The folder is created when the family
 already has members, never in anticipation: nested folders per concept are how
@@ -66,9 +72,19 @@ which is exactly what we do not want. From each file the list of guarantees is
 extracted and each one answered with whatever call shape we decide.
 
 **The DSL is the normal way of writing a graph**, in both languages:
-`Graph.somatize(a >> (b | c) >> d)` in Python, `(a >> (b | c) >> d).somatize()`
-in Rust. `node()`/`edge()` remain for when the topology is built in a loop or
-comes from outside.
+`Graph.somatize(a >> (b | c) >> d)` in Python, and in Rust `somatize!(A, B, C)`
+once beside their `impl Node` and then `(a >> (b | c) >> d).checked()` — the
+macro is coherence's fault, since `Shr` cannot be implemented for every `Node`
+from here but can be for each type where that type lives. `use prelude::*`
+brings what it takes. `node()`/`edge()` remain for when the topology is built in
+a loop or comes from outside.
+
+**A node stands in the expression as itself**, and what names it is its type,
+`snake_case`d. Two of a class give `encode` and `encode_2`, because a derived
+name that collides has to renumber or writing two of a class would be
+impossible. A name somebody **asked for** never does: they wrote it twice, and
+handing back a node answering to a name nobody wrote is a mistake told to no one
+— `.at()`, the record and `changes` all key on that name.
 
 **A node is one single thing**, in both languages: `forward(input, ctx)` takes
 what arrived along the edges and returns what it produced. There is no "filter"
@@ -142,10 +158,21 @@ to stand beside the node** and the node is never asked to know it — and
 **printed in a notebook**, where the figure shows what runs at once and what
 leaves the machine. See `docs/use-cases.md`.
 
-**Five orthogonal facts**, and confusing them is the easy mistake: `Graph` says
-**what** exists, `Catalog` **who** executes it, `Placement` **where**, `Plan`
-**when**, and `Memory` **what is remembered** of each node. The device
-deliberately does not live in the plan.
+**Three facts, and they were five until the orthogonality turned out to be
+declared and not consumed.** `Graph` says **what** exists, **where** each node
+runs, **what is remembered** of it and **who** executes it — one type, because
+no consumer ever held one of those without the rest, and every loop over the
+topology was there to feed a lookup into one of the side tables. `Plan` says
+**when**. `Catalog` survives in the wire, the one place with a real use for it:
+a worker holds implementations and no graph. The device deliberately does not
+live in the plan.
+
+What the split cost before it went is the lesson. The tables were projected onto
+a travelling slice **a field at a time**, and one of those writings forgot
+`declaration` — so a key computed on a client and again on a worker disagreed in
+silence, which is CU27's failure reopened through the door that check does not
+cover. Cutting a slice is `graph.slice(ids)` now: it copies whole entries, and
+there is no list of facts left for anybody to project five sixths of.
 
 **Five holes, and the core provides them without filling any**: `Node` is the
 user's, `Transport` carries a slice elsewhere, `Keeper` hashes a recipe and keeps
@@ -484,7 +511,7 @@ for; the answer is not to weigh the batch.
 
 The other half of the name was free: a name in a `Store` resolves to a digest
 and the digest **is** the hash of the content, so a source states its version
-with one lookup and no bytes, through `Memory::freeze` — the call made twice on
+with one lookup and no bytes, through a node's `frozen` — said twice on
 purpose. That closed a silent bug: a source declared `.frozen()` looked exactly
 like a tokenizer, so its version stayed out of the key and two datasets shared a
 name.

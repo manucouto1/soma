@@ -5,7 +5,8 @@
 //! knowing who `a` is is exactly the contract. In a real system they would be
 //! two calls to the same factory function.
 
-use somatize_core::{Catalog, Ctx, Node, NodeError, Value};
+use somatize_core::{Ctx, Node, NodeError, Value};
+use somatize_fabric_wire::Catalog;
 use std::sync::Arc;
 
 pub struct Add(pub f64);

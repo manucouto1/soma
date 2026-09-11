@@ -13,7 +13,7 @@ fn linear() -> Graph {
     g
 }
 
-fn ids(nodes: Vec<&NodeId>) -> Vec<&str> {
+fn ids<'g>(nodes: impl IntoIterator<Item = &'g NodeId>) -> Vec<&'g str> {
     nodes.into_iter().map(NodeId::as_str).collect()
 }
 
@@ -35,21 +35,14 @@ fn a_single_node_graph_is_valid() {
 
 #[test]
 fn the_nodes_keep_their_insertion_order() {
-    assert_eq!(
-        linear()
-            .nodes()
-            .iter()
-            .map(NodeId::as_str)
-            .collect::<Vec<_>>(),
-        ["a", "b", "c"]
-    );
+    assert_eq!(ids(linear().nodes()), ["a", "b", "c"]);
 }
 
 #[test]
 fn a_linear_pipeline_has_the_structure_it_says() {
     let g = linear();
     assert_eq!(g.len(), 3);
-    assert_eq!(g.edges().len(), 2);
+    assert_eq!(g.edges().count(), 2);
     assert_eq!(ids(g.roots()), ["a"]);
     assert_eq!(ids(g.leaves()), ["c"]);
 }
@@ -87,7 +80,7 @@ fn an_edge_needs_both_its_ends_to_exist() {
         g.add_edge("ghost", "a").unwrap_err(),
         GraphError::UnknownNode("ghost".into())
     );
-    assert!(g.edges().is_empty());
+    assert_eq!(g.edges().count(), 0);
 }
 
 #[test]
@@ -100,7 +93,7 @@ fn the_same_edge_is_not_added_twice() {
             to: "b".into()
         }
     );
-    assert_eq!(g.edges().len(), 2);
+    assert_eq!(g.edges().count(), 2);
 }
 
 #[test]
@@ -113,7 +106,7 @@ fn a_cycle_is_rejected_when_added_not_when_walked() {
             to: "a".into()
         }
     );
-    assert_eq!(g.edges().len(), 2);
+    assert_eq!(g.edges().count(), 2);
 }
 
 #[test]
@@ -130,8 +123,8 @@ fn predecessors_and_successors() {
     let g = linear();
     assert_eq!(ids(g.predecessors(&"b".into())), ["a"]);
     assert_eq!(ids(g.successors(&"b".into())), ["c"]);
-    assert!(g.predecessors(&"a".into()).is_empty());
-    assert!(g.successors(&"c".into()).is_empty());
+    assert_eq!(g.predecessors(&"a".into()).count(), 0);
+    assert_eq!(g.successors(&"c".into()).count(), 0);
 }
 
 #[test]

@@ -9,7 +9,7 @@
 //! declares the graph, a `Transport` and a [`Watcher`] by whoever **executes**.
 //! That is why a host is a name and not an address.
 
-use crate::{Keys, Memory, NodeId, Placement, Plan, Value, Watcher};
+use crate::{Graph, Keys, NodeId, Plan, Value, Watcher};
 use std::fmt;
 
 /// Knows how to execute a plan elsewhere.
@@ -50,13 +50,10 @@ pub struct Cargo<'a> {
     /// nothing it produces, and a cache that stops at the process boundary is a
     /// cache nobody can rely on.
     pub keys: &'a [(NodeId, Keys)],
-    /// Where each node runs. It travels because a placement is data and the
-    /// catalog is not.
-    pub placement: &'a Placement,
-    /// What is remembered about each node, for the same reason and by the same
-    /// rule: it is data. Without it the other side does not know what is frozen,
-    /// what is worth keeping, or what any of it is called.
-    pub memory: &'a Memory,
+    /// The graph this plan came from. What travels is the slice of it the plan
+    /// names — [`Graph::slice`] — since everything a node carries is data but
+    /// what implements it, and the far side has its own.
+    pub graph: &'a Graph,
 }
 
 /// What came back from executing a plan elsewhere.

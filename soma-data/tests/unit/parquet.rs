@@ -7,7 +7,7 @@ use arrow_array::{Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::ArrowWriter;
 use parquet::file::properties::WriterProperties;
-use somatize_core::{Catalog, Executor, Graph, Memory, Node, Value, compile};
+use somatize_core::{Cached, Executor, Frozen, Graph, Node, NodeId, Value, compile};
 use somatize_data::{Frame, Parquet, Span};
 use somatize_store::{Cache, Digest, Local, Meta, Store};
 use std::sync::Arc;
@@ -231,30 +231,27 @@ impl Node for Rows {
 ///
 /// `keeping` is whether the **source**'s own output is worth keeping, which is
 /// only honest once there is a codec that can write a frame down.
-pub fn reading(source: Parquet, keeping: bool) -> (Graph, Catalog, Memory, Arc<Rows>) {
+pub fn reading(source: Parquet, keeping: bool) -> (Graph, Arc<Rows>) {
     let mut graph = Graph::new();
-    let mut catalog = Catalog::new();
-    let mut memory = Memory::new();
 
-    memory.identify("sms", "Parquet");
     // The version, said the way the digest of settled weights is said: the
     // declaration froze it, and whoever knows how to hash says it again.
-    memory.freeze("sms", Some(source.version().to_string()));
-    if keeping {
-        memory.cache("sms", None);
-    }
-    graph.add_node("sms").unwrap();
-    catalog.insert("sms", Arc::new(source));
+    let version = source.version().to_string();
+    graph.add("sms", Arc::new(source), "Parquet").unwrap();
+    let sms = graph.entry_mut(&NodeId::from("sms")).unwrap();
+    sms.frozen = Some(Frozen {
+        state: Some(version),
+    });
+    sms.cached = keeping.then(Cached::default);
 
     let rows = Arc::new(Rows(AtomicUsize::new(0)));
-    memory.identify("rows", "Rows");
-    memory.freeze("rows", None);
-    memory.cache("rows", None);
-    graph.add_node("rows").unwrap();
-    catalog.insert("rows", rows.clone());
+    graph.add("rows", rows.clone(), "Rows").unwrap();
+    let entry = graph.entry_mut(&NodeId::from("rows")).unwrap();
+    entry.frozen = Some(Frozen::default());
+    entry.cached = Some(Cached::default());
     graph.add_edge("sms", "rows").unwrap();
 
-    (graph, catalog, memory, rows)
+    (graph, rows)
 }
 
 #[test]
@@ -262,10 +259,10 @@ fn a_source_is_a_node_and_the_graph_is_handed_a_span() {
     let where_ = tempdir::Dir::new();
     let store = Arc::new(Local::at(where_.path()).unwrap());
     holding(store.as_ref(), "data/numbers", &numbers(1000, 100));
-    let (graph, catalog, ..) = reading(Parquet::at(store, "data/numbers").unwrap(), false);
+    let (graph, ..) = reading(Parquet::at(store, "data/numbers").unwrap(), false);
 
-    let plan = compile(&graph, &catalog).unwrap();
-    let out = Executor::new(&catalog)
+    let plan = compile(&graph).unwrap();
+    let out = Executor::new(&graph)
         .run(&plan, Span::new(0, 64).value())
         .unwrap();
 
@@ -286,11 +283,10 @@ fn the_second_run_finds_the_answer_under_a_name_it_could_work_out() {
 
     let asked = |store: Arc<Counting>| {
         let source = Parquet::at(store.clone(), "data/numbers").unwrap();
-        let (graph, catalog, memory, rows) = reading(source, false);
-        let plan = compile(&graph, &catalog).unwrap();
+        let (graph, rows) = reading(source, false);
+        let plan = compile(&graph).unwrap();
         let cache = Cache::over(store.as_ref());
-        let out = Executor::new(&catalog)
-            .remembering(&memory)
+        let out = Executor::new(&graph)
             .keeping(&cache)
             .run(&plan, Span::new(0, 64).value())
             .unwrap();

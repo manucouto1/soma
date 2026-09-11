@@ -17,7 +17,7 @@ use std::time::Duration;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use somatize_core::Catalog;
+use somatize_fabric_wire::Catalog;
 use somatize_fabric_wire::{Provision, ProvisionError, Provisioned, Serving};
 use somatize_store::{Cache, Store};
 use std::sync::Arc;

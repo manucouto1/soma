@@ -8,10 +8,8 @@
 //!
 //! | piece | role |
 //! |---|---|
-//! | [`Graph`] | the **structure**: which nodes exist and how they connect. Pure data |
-//! | [`Catalog`] | the **store**: which implementation belongs to each node |
-//! | [`Placement`] | **where** each node runs. Pure data, and separate from the plan |
-//! | [`Memory`] | **what is remembered** of each node: what it is, whether it is frozen, whether its output is kept |
+//! | [`Graph`] | **the** structure: which nodes exist, how they connect, and everything said about each |
+//! | [`NodeEntry`] | one node, whole: where it runs, what is remembered of it, and what implements it |
 //! | [`Device`] | the place inside a machine: `cpu`, `cuda:0`, `meta` |
 //! | [`Host`] | the place that **is** another machine or process, by name |
 //! | [`Node`] | the **contract** for what a node executes |
@@ -24,7 +22,7 @@
 //! | [`compile`] | from the structure to the shape |
 //! | [`distribute`] | and from the placement, which slices travel together |
 //! | [`Executor`] | the **engine** |
-//! | [`Wire`] | declaring a graph as an expression: `a >> (b \| c) >> d` |
+//! | [`IntoGraph`] | declaring a graph as an expression: `a >> (b \| c) >> d` |
 //!
 //! One file per type, with its inherent `impl`s and the errors its operations
 //! produce. See `CLAUDE.md`.
@@ -39,15 +37,28 @@ mod placement;
 mod plan;
 mod transport;
 
-pub use build::{Wire, node};
-pub use graph::{Ctx, Edge, Graph, GraphError, Node, NodeError, NodeId};
-pub use memory::{Keeper, KeeperError, Kept, Key, Keys, Memory, MemoryError, Value, cacheable};
-pub use placement::{Device, DeviceError, Host, Placement};
+pub use build::{IntoGraph, node};
+
+/// What it takes to declare a graph: the trait to implement, the trait the DSL
+/// hangs its methods off, and the macro that lets your types stand in `>>`.
+///
+/// ```ignore
+/// use somatize_core::prelude::*;
+/// ```
+pub mod prelude {
+    pub use crate::somatize;
+    pub use crate::{Ctx, Device, Graph, Host, IntoGraph, Node, NodeError, NodeId, Value, node};
+}
+pub use graph::{
+    CacheError, Cached, Ctx, Edge, Frozen, Graph, GraphError, Node, NodeEntry, NodeError, NodeId,
+};
+pub use memory::{Keeper, KeeperError, Kept, Key, Keys, Value};
+pub use placement::{Device, DeviceError, Host};
 pub use plan::{
     CompileError, Destination, Executor, FINGERPRINT, Fact, INPUT, NODE, OURS, Plan, RunError,
     Step, compile, distribute,
 };
 pub use transport::{
-    Cargo, Catalog, Codec, CodecError, Outcome, Packing, Transport, TransportError, Watcher,
+    Cargo, Codec, CodecError, Outcome, Packing, Transport, TransportError, Watcher,
     anything_written, as_written, packed_all, unpacked_all, written_down,
 };

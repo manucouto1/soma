@@ -350,10 +350,11 @@ def test_around_puts_two_positions_and_leaves_the_id_on_the_last(g):
     running, beside = with_company(g)
 
     assert running.nodes() == ["a", "b:in", "b:computes", "b", "c"]
+    # By source, in node order, so the chain reads as the chain it is.
     assert running.edges() == [
+        ("a", "b:in"),
         ("b:in", "b:computes"),
         ("b:computes", "b"),
-        ("a", "b:in"),
         ("b", "c"),
     ]
     assert beside == {"b:in", "b:computes", "b"}

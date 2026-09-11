@@ -1,7 +1,5 @@
 mod device;
 mod host;
-mod location;
 
-pub use self::device::{Device, DeviceError};
-pub use self::host::Host;
-pub use self::location::Placement;
+pub use device::{Device, DeviceError};
+pub use host::Host;

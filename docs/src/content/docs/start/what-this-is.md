@@ -35,18 +35,20 @@ the device, `cached · frozen` is what is remembered, and `wave` is the plan's
 word for what happens at the same time — one figure carrying every suffix
 above it.
 
-## The five facts, which are the thing to hold
-
-Confusing them is the easy mistake, and the whole design is arranged so the
-compiler keeps them apart:
+## The three facts, which are the thing to hold
 
 | | says |
 |---|---|
-| `Graph` | **what** exists |
-| `Catalog` | **who** executes it |
-| `Placement` | **where** |
+| `Graph` | **what** exists, **where** each node runs, **what is remembered** of it and **who** executes it |
 | `Plan` | **when** |
-| `Memory` | **what is remembered** of each node |
+| `Catalog` | what implements a node, for a worker that has no graph |
+
+There were five of these, with a catalog, a placement and a memory sitting
+beside the graph keyed by node id. They came back together because the
+separation was never used: no consumer ever held one without the graph, and
+every loop over the topology was there to feed a lookup into one of the side
+tables. What a node is, where it runs and what is remembered of it are fields of
+that node now.
 
 The device deliberately does not live in the plan. See
 [the model](/soma/model/overview/).

@@ -2,8 +2,8 @@
 //! what tells them apart is what they answer.
 
 use somatize_core::{
-    Cargo, Catalog, Ctx, Device, Fact, Keeper, KeeperError, Kept, Key, Keys, Memory, Node,
-    NodeError, NodeId, Outcome, Placement, Plan, Transport, TransportError, Value, Watcher,
+    Cargo, Ctx, Device, Fact, Graph, Keeper, KeeperError, Kept, Key, Keys, Node, NodeError, NodeId,
+    Outcome, Plan, Transport, TransportError, Value, Watcher,
 };
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
@@ -241,7 +241,6 @@ impl Node for Ubiquitous {
 /// exercises is the core's seam — what gets sent, what comes back, where it is
 /// merged — so a double that never leaves its seat will do.
 pub struct Mirror {
-    catalog: Arc<Catalog>,
     /// What reached it on each trip, in order.
     pub trips: Mutex<Vec<Trip>>,
 }
@@ -253,14 +252,14 @@ pub struct Trip {
     pub input: Value,
     pub known: Vec<(NodeId, Value)>,
     pub keys: Vec<(NodeId, Keys)>,
-    pub placement: Placement,
-    pub memory: Memory,
+    /// The slice as a real worker would be handed it: only this plan's nodes,
+    /// and `detached`, since a host has already done its deciding.
+    pub slice: Graph,
 }
 
 impl Mirror {
-    pub fn new(catalog: Catalog) -> Self {
+    pub fn new() -> Self {
         Self {
-            catalog: Arc::new(catalog),
             trips: Mutex::new(Vec::new()),
         }
     }
@@ -278,19 +277,23 @@ impl Transport for Mirror {
         cargo: &Cargo<'_>,
         seen: Option<&dyn Watcher>,
     ) -> Result<Outcome, TransportError> {
+        let slice = cargo
+            .graph
+            .slice(plan.steps().map(|step| step.node))
+            .detached();
         self.trips.lock().expect("nobody poisons it").push(Trip {
             plan: plan.clone(),
             input: cargo.input.clone(),
             known: cargo.known.to_vec(),
             keys: cargo.keys.to_vec(),
-            placement: cargo.placement.clone(),
-            memory: cargo.memory.clone(),
+            slice: slice.clone(),
         });
 
         // What a real worker does: the engine over there is told and what it
         // says is handed straight back, or the far half of the live view would
-        // be untestable without a process.
-        let mut over_there = somatize_core::Executor::new(&self.catalog).placed(cargo.placement);
+        // be untestable without a process. It executes the **slice**, exactly
+        // what crossed, and not the graph it was cut from.
+        let mut over_there = somatize_core::Executor::new(&slice);
         if let Some(seen) = seen {
             over_there = over_there.watching(seen);
         }
@@ -501,3 +504,7 @@ impl Watcher for Told {
             .push(fact.clone());
     }
 }
+
+// The DSL over the doubles, which is how a user writes a graph: one line, and
+// `>>` and `|` work on the bare types.
+somatize_core::somatize!(Add, Mean, Immediate);

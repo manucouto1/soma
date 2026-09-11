@@ -83,12 +83,11 @@ fn a_kept_frame_means_the_dataset_is_not_opened_again() {
 
     let asked = || {
         let source = Parquet::at(store.clone(), "data/numbers").unwrap();
-        let (graph, catalog, memory, rows) = reading(source, true);
-        let plan = compile(&graph, &catalog).unwrap();
+        let (graph, rows) = reading(source, true);
+        let plan = compile(&graph).unwrap();
         let cache = Cache::over(store.as_ref());
         let packing = Packing::over(&cache, &Ipc);
-        let out = Executor::new(&catalog)
-            .remembering(&memory)
+        let out = Executor::new(&graph)
             .keeping(&packing)
             .run(&plan, Span::new(0, 64).value())
             .unwrap();

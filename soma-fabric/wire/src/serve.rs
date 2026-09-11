@@ -30,11 +30,12 @@
 //! Python this is more dangerous, because a stray `print` in a user's node — or
 //! in a library on import — does the same thing.
 
+use crate::Catalog;
 use crate::frame;
 use crate::machine::{self, Machine};
 use crate::{Answer, Label, Provision, Provisioned, Request};
-use somatize_core::{Catalog, Executor, Fact, Keeper, Outcome, Watcher};
 use somatize_core::{Codec, unpacked_all};
+use somatize_core::{Executor, Fact, Keeper, Outcome, Watcher};
 use somatize_store::{Store, StoreError};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
@@ -464,8 +465,7 @@ fn reply<W: Write + Send>(
             input,
             known,
             keys,
-            placement,
-            memory,
+            mut slice,
         } => {
             // What this machine looks like, said **before** the work rather
             // than after: a reading taken once the slice is over is a reading
@@ -499,13 +499,25 @@ fn reply<W: Write + Send>(
                     "this worker has no catalog yet: work arrived before the greeting".into(),
                 );
             };
+            // The one thing a slice cannot bring is what runs its nodes, which
+            // is what this worker has. Joined by id, here.
+            let missing = catalog.implementing(&mut slice);
+            if let Some(first) = missing.first() {
+                // The same word the core uses for the same condition — see
+                // `CompileError::NoImplementation`. One failure, one vocabulary.
+                return Answer::Failed(format!(
+                    "node `{first}` has no registered implementation on this worker{}",
+                    match missing.len() {
+                        1 => String::new(),
+                        n => format!(", and nor do {} other(s) of this slice", n - 1),
+                    }
+                ));
+            }
             // What is remembered arrived with the work and is fed in whether or
             // not there is anywhere to keep things here: it is the graph's, and a
             // slice that carries on to a third host has to take it along.
             let relaying = Relaying { to: output };
-            let mut executor = Executor::new(&catalog)
-                .placed(&placement)
-                .remembering(&memory)
+            let mut executor = Executor::new(&slice)
                 // The engine here is told exactly what the engine at home is
                 // told, and knows no more about where it ends up. That it ends
                 // up on a socket is this file's secret.

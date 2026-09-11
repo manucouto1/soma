@@ -1,10 +1,11 @@
 //! The store: which implementation belongs to each node.
 //!
-//! Apart from the [`Graph`](crate::Graph) on purpose: a graph is data — it
-//! serializes, compares, gets sent elsewhere — and an implementation is not.
-//! What joins them is the node id, and nothing else.
+//! Here and not in the core because here is the one place that needs it: a
+//! worker holds implementations and no graph, and is handed a slice carrying
+//! everything about its nodes except what runs them. A graph declared beside
+//! its implementations has no use for this — its nodes carry their own.
 
-use crate::{Node, NodeId};
+use somatize_core::{Node, NodeId};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -28,6 +29,25 @@ impl Catalog {
     /// The implementation registered for a node.
     pub fn get(&self, id: &NodeId) -> Option<&Arc<dyn Node>> {
         self.nodes.get(id)
+    }
+
+    /// Gives every node it knows about what executes it, and answers which ones
+    /// it could not. A slice arrives with none.
+    pub fn implementing(&self, graph: &mut somatize_core::Graph) -> Vec<NodeId> {
+        let ids: Vec<NodeId> = graph.nodes().cloned().collect();
+        let mut missing = Vec::new();
+        for id in ids {
+            match self.nodes.get(&id) {
+                Some(what) => {
+                    graph
+                        .entry_mut(&id)
+                        .expect("the id came from this graph")
+                        .implement(what.clone());
+                }
+                None => missing.push(id),
+            }
+        }
+        missing
     }
 
     /// How many implementations there are.

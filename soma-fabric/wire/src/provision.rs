@@ -17,7 +17,7 @@
 //! inside a subprocess with nothing pointing at the version gap. Hence the
 //! client **identifies itself** in the greeting.
 
-use somatize_core::Catalog;
+use crate::Catalog;
 use std::fmt;
 
 /// Knows how to turn an artifact into a catalog.

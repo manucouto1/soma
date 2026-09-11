@@ -5,8 +5,8 @@ use crate::doubles::{
     Miscounts, Notebook, Opaquely, Panics, Rendezvous, Told, Ubiquitous, Witness,
 };
 use somatize_core::{
-    Catalog, Ctx, Device, Executor, Graph, Host, Key, Keys, Memory, Node, NodeError, NodeId,
-    Outcome, Placement, Plan, RunError, Value, compile, distribute, node,
+    Cached, Ctx, Device, Executor, Frozen, Graph, Host, Key, Keys, Node, NodeError, NodeId,
+    Outcome, Plan, RunError, Value, compile, distribute, node,
 };
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ fn number(v: &Value) -> f64 {
 
 #[test]
 fn an_empty_plan_returns_its_input() {
-    let out = Executor::new(&Catalog::new())
+    let out = Executor::new(&Graph::new())
         .run(&Plan::Empty, Value::text("intact"))
         .unwrap();
     assert_eq!(out, Value::text("intact"));
@@ -28,32 +28,28 @@ fn an_empty_plan_returns_its_input() {
 #[test]
 fn a_chain_chains_the_outputs() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("a", 1.0), ("b", 10.0), ("c", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
     g.add_edge("a", "b").unwrap();
     g.add_edge("b", "c").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     assert_eq!(number(&out), 111.0);
 }
 
 #[test]
 fn several_leaves_come_out_as_a_map_keyed_by_name() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("source", 1.0), ("left", 10.0), ("right", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
     g.add_edge("source", "left").unwrap();
     g.add_edge("source", "right").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
 
     // source leaves 1.0, and each branch starts from there.
     assert_eq!(
@@ -69,31 +65,25 @@ fn several_leaves_come_out_as_a_map_keyed_by_name() {
 #[test]
 fn a_node_with_two_inputs_receives_a_map() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("left", 10.0), ("right", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    g.add_node("join").unwrap();
-    c.insert("join", Arc::new(Mean));
+    g.add("join", Arc::new(Mean), "Mean").unwrap();
     g.add_edge("left", "join").unwrap();
     g.add_edge("right", "join").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     assert_eq!(number(&out), 55.0);
 }
 
 #[test]
 fn a_diamond_comes_back_round() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("source", 1.0), ("left", 10.0), ("right", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    g.add_node("join").unwrap();
-    c.insert("join", Arc::new(Mean));
+    g.add("join", Arc::new(Mean), "Mean").unwrap();
     for (a, b) in [
         ("source", "left"),
         ("source", "right"),
@@ -103,8 +93,8 @@ fn a_diamond_comes_back_round() {
         g.add_edge(a, b).unwrap();
     }
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // source leaves 1.0; branches 11.0 and 101.0; mean 56.0.
     assert_eq!(number(&out), 56.0);
 }
@@ -112,12 +102,10 @@ fn a_diamond_comes_back_round() {
 #[test]
 fn a_filters_failure_says_which_node_it_was() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("bomb").unwrap();
-    c.insert("bomb", Arc::new(Fail));
+    g.add("bomb", Arc::new(Fail), "Fail").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let err = Executor::new(&c).run(&plan, Value::Null).unwrap_err();
+    let plan = compile(&g).unwrap();
+    let err = Executor::new(&g).run(&plan, Value::Null).unwrap_err();
     assert!(matches!(err, RunError::Node { ref node, .. } if node.as_str() == "bomb"));
     assert!(err.to_string().contains("I broke"));
 }
@@ -144,13 +132,16 @@ fn what_a_node_kept_is_still_there_the_next_time_the_graph_runs() {
     }
 
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("counts").unwrap();
-    c.insert("counts", Arc::new(Counts(std::sync::Mutex::new(0.0))));
-    let plan = compile(&g, &c).unwrap();
+    g.add(
+        "counts",
+        Arc::new(Counts(std::sync::Mutex::new(0.0))),
+        "Counts",
+    )
+    .unwrap();
+    let plan = compile(&g).unwrap();
 
-    let once = Executor::new(&c).run(&plan, Value::Null).unwrap();
-    let twice = Executor::new(&c).run(&plan, Value::Null).unwrap();
+    let once = Executor::new(&g).run(&plan, Value::Null).unwrap();
+    let twice = Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(once, Value::number(1.0));
     assert_eq!(
@@ -168,16 +159,15 @@ fn run_noting(
 ) -> (Arc<Journal>, Result<Value, RunError>) {
     let journal = Journal::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for id in nodes {
-        g.add_node(*id).unwrap();
-        c.insert(*id, Arc::new(Witness(id, Arc::clone(&journal))));
+        g.add(*id, Arc::new(Witness(id, Arc::clone(&journal))), "Witness")
+            .unwrap();
     }
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
-    let output = Executor::new(&c).run(&plan, Value::Null);
+    let plan = compile(&g).unwrap();
+    let output = Executor::new(&g).run(&plan, Value::Null);
     (journal, output)
 }
 
@@ -254,68 +244,64 @@ fn the_branches_of_a_wave_really_do_run_at_the_same_time() {
     // until the deadline ran out.
     let point = MeetingPoint::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for id in ["left", "right"] {
-        g.add_node(id).unwrap();
-        c.insert(
+        g.add(
             id,
             Arc::new(Rendezvous {
                 point: Arc::clone(&point),
                 how_many: 2,
                 fails: None,
             }),
-        );
+            "Rendezvous",
+        )
+        .unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     assert!(
         matches!(plan, Plan::Wave(_)),
         "two unrelated nodes are a wave"
     );
 
-    Executor::new(&c).run(&plan, Value::Null).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 }
 
 #[test]
 fn three_branches_also_go_at_once() {
     let point = MeetingPoint::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("source").unwrap();
-    c.insert("source", Arc::new(Immediate));
+    g.add("source", Arc::new(Immediate), "Immediate").unwrap();
     for id in ["x", "y", "z"] {
-        g.add_node(id).unwrap();
-        g.add_edge("source", id).unwrap();
-        c.insert(
+        g.add(
             id,
             Arc::new(Rendezvous {
                 point: Arc::clone(&point),
                 how_many: 3,
                 fails: None,
             }),
-        );
+            "Rendezvous",
+        )
+        .unwrap();
+        g.add_edge("source", id).unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
-    Executor::new(&c).run(&plan, Value::Null).unwrap();
+    let plan = compile(&g).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 }
 
 #[test]
 fn the_diamond_gives_the_same_result_with_a_wave_as_without_one() {
     // The result cannot depend on whether the branches get spread out or not.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("source", 1.0), ("left", 10.0), ("right", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    g.add_node("join").unwrap();
-    c.insert("join", Arc::new(Mean));
+    g.add("join", Arc::new(Mean), "Mean").unwrap();
     g.add_edge("source", "left").unwrap();
     g.add_edge("source", "right").unwrap();
     g.add_edge("left", "join").unwrap();
     g.add_edge("right", "join").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // 0 → 1 → {11, 101} → mean 56
     assert_eq!(number(&out), 56.0);
 }
@@ -326,7 +312,6 @@ fn what_each_branch_produces_reaches_whoever_reads_it() {
     // the join node has to see what both produced, including what happened
     // inside each branch.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [
         ("a", 1.0),
         ("b", 10.0),
@@ -334,11 +319,9 @@ fn what_each_branch_produces_reaches_whoever_reads_it() {
         ("c", 100.0),
         ("c2", 200.0),
     ] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    g.add_node("d").unwrap();
-    c.insert("d", Arc::new(Mean));
+    g.add("d", Arc::new(Mean), "Mean").unwrap();
     for (from, to) in [
         ("a", "b"),
         ("b", "b2"),
@@ -350,8 +333,8 @@ fn what_each_branch_produces_reaches_whoever_reads_it() {
         g.add_edge(from, to).unwrap();
     }
 
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // 0 → 1 → branch b: 11, 31 · branch c: 101, 301 → mean 166
     assert_eq!(number(&out), 166.0);
 }
@@ -363,24 +346,24 @@ fn two_failing_branches_always_give_the_first_ones_error() {
     // cannot depend on it: it is the first declared branch's.
     let point = MeetingPoint::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, message) in [
         ("left", "the left one broke"),
         ("right", "the right one broke"),
     ] {
-        g.add_node(id).unwrap();
-        c.insert(
+        g.add(
             id,
             Arc::new(Rendezvous {
                 point: Arc::clone(&point),
                 how_many: 2,
                 fails: Some(message),
             }),
-        );
+            "Rendezvous",
+        )
+        .unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
 
-    let RunError::Node { node, source } = Executor::new(&c).run(&plan, Value::Null).unwrap_err()
+    let RunError::Node { node, source } = Executor::new(&g).run(&plan, Value::Null).unwrap_err()
     else {
         panic!("expected a node failure");
     };
@@ -394,14 +377,11 @@ fn one_branchs_failure_does_not_hide_the_others_if_that_one_comes_first() {
     // error: it is not that "left" always wins, it is that declaration order
     // wins.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("right").unwrap();
-    c.insert("right", Arc::new(Fail));
-    g.add_node("left").unwrap();
-    c.insert("left", Arc::new(Fail));
+    g.add("right", Arc::new(Fail), "Fail").unwrap();
+    g.add("left", Arc::new(Fail), "Fail").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let RunError::Node { node, .. } = Executor::new(&c).run(&plan, Value::Null).unwrap_err() else {
+    let plan = compile(&g).unwrap();
+    let RunError::Node { node, .. } = Executor::new(&g).run(&plan, Value::Null).unwrap_err() else {
         panic!("expected a node failure");
     };
     assert_eq!(node.as_str(), "right", "`right` was declared first");
@@ -411,26 +391,21 @@ fn one_branchs_failure_does_not_hide_the_others_if_that_one_comes_first() {
 #[should_panic(expected = "I blew up")]
 fn a_panic_inside_a_branch_is_not_swallowed() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    g.add_node("healthy").unwrap();
-    c.insert("healthy", Arc::new(Immediate));
-    g.add_node("bad").unwrap();
-    c.insert("bad", Arc::new(Panics));
+    g.add("healthy", Arc::new(Immediate), "Immediate").unwrap();
+    g.add("bad", Arc::new(Panics), "Panics").unwrap();
 
-    let plan = compile(&g, &c).unwrap();
-    let _ = Executor::new(&c).run(&plan, Value::Null);
+    let plan = compile(&g).unwrap();
+    let _ = Executor::new(&g).run(&plan, Value::Null);
 }
 
 #[test]
 fn a_wave_that_is_the_whole_plan_returns_the_map_of_its_leaves() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("one", 1.0), ("other", 2.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
-    let out = Executor::new(&c).run(&plan, Value::number(10.0)).unwrap();
+    let plan = compile(&g).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(10.0)).unwrap();
 
     assert_eq!(
         out,
@@ -446,23 +421,20 @@ fn a_graph_that_is_not_series_parallel_still_executes_correctly() {
     // The N: not a single wave, but the result is right and `d` sees both
     // inputs.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("a", 1.0), ("b", 2.0), ("c", 100.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
-    g.add_node("d").unwrap();
-    c.insert("d", Arc::new(Mean));
+    g.add("d", Arc::new(Mean), "Mean").unwrap();
     for (from, to) in [("a", "c"), ("a", "d"), ("b", "d")] {
         g.add_edge(from, to).unwrap();
     }
 
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     assert!(
         !format!("{plan:?}").contains("Wave"),
         "the N has no series-parallel tree"
     );
-    let out = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
+    let out = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
     // leaves: c = 1+100 = 101, d = mean(a=1, b=2) = 1.5
     assert_eq!(
         out,
@@ -474,23 +446,22 @@ fn a_graph_that_is_not_series_parallel_still_executes_correctly() {
 }
 
 /// A graph of witnesses that note where they were told to run.
-fn witnesses(ids: &[&'static str], ledger: &Arc<Ledger>) -> (Graph, Catalog) {
+fn witnesses(ids: &[&'static str], ledger: &Arc<Ledger>) -> Graph {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for id in ids {
-        g.add_node(*id).unwrap();
-        c.insert(*id, Arc::new(Ubiquitous(id, ledger.clone())));
+        g.add(*id, Arc::new(Ubiquitous(id, ledger.clone())), "Ubiquitous")
+            .unwrap();
     }
-    (g, c)
+    g
 }
 
 #[test]
 fn without_a_placement_the_node_sees_no_device() {
     let ledger = Ledger::new();
-    let (g, c) = witnesses(&["a"], &ledger);
+    let g = witnesses(&["a"], &ledger);
 
-    let plan = compile(&g, &c).unwrap();
-    Executor::new(&c).run(&plan, Value::Null).unwrap();
+    let plan = compile(&g).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), None);
 }
@@ -498,15 +469,11 @@ fn without_a_placement_the_node_sees_no_device() {
 #[test]
 fn the_node_sees_where_it_was_told_to_run() {
     let ledger = Ledger::new();
-    let (g, c) = witnesses(&["a"], &ledger);
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cuda(1));
+    let mut g = witnesses(&["a"], &ledger);
+    g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cuda(1));
 
-    let plan = compile(&g, &c).unwrap();
-    Executor::new(&c)
-        .placed(&placement)
-        .run(&plan, Value::Null)
-        .unwrap();
+    let plan = compile(&g).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), Some(Device::Cuda(1)));
 }
@@ -514,19 +481,15 @@ fn the_node_sees_where_it_was_told_to_run() {
 #[test]
 fn each_node_sees_its_own_and_only_its_own() {
     let ledger = Ledger::new();
-    let (mut g, c) = witnesses(&["a", "b", "c"], &ledger);
+    let mut g = witnesses(&["a", "b", "c"], &ledger);
     g.add_edge("a", "b").unwrap();
     g.add_edge("b", "c").unwrap();
 
-    let mut placement = Placement::new();
-    placement.place("a", Device::Cpu);
-    placement.place("c", Device::Meta);
+    g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Cpu);
+    g.entry_mut(&NodeId::from("c")).unwrap().device = Some(Device::Meta);
 
-    let plan = compile(&g, &c).unwrap();
-    Executor::new(&c)
-        .placed(&placement)
-        .run(&plan, Value::Null)
-        .unwrap();
+    let plan = compile(&g).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), Some(Device::Cpu));
     assert_eq!(ledger.of("b"), None, "nobody catches the neighbour's");
@@ -538,39 +501,36 @@ fn the_branches_of_a_wave_see_different_devices_each_on_its_own_thread() {
     // It is the reason CU9 came before this: a whole branch runs on one thread,
     // so it can set its device once and have it hold.
     let ledger = Ledger::new();
-    let (mut g, c) = witnesses(&["source", "left", "right"], &ledger);
+    let mut g = witnesses(&["source", "left", "right"], &ledger);
     g.add_edge("source", "left").unwrap();
     g.add_edge("source", "right").unwrap();
 
-    let mut placement = Placement::new();
-    placement.place("left", Device::Cuda(0));
-    placement.place("right", Device::Cuda(1));
+    g.entry_mut(&NodeId::from("left")).unwrap().device = Some(Device::Cuda(0));
+    g.entry_mut(&NodeId::from("right")).unwrap().device = Some(Device::Cuda(1));
 
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     assert!(format!("{plan:?}").contains("Wave"));
-    Executor::new(&c)
-        .placed(&placement)
-        .run(&plan, Value::Null)
-        .unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("left"), Some(Device::Cuda(0)));
     assert_eq!(ledger.of("right"), Some(Device::Cuda(1)));
 }
 
 #[test]
-fn a_placement_that_names_someone_else_reaches_nobody() {
-    // A bare `Placement` cannot check ids: that is done where there is a graph
-    // in front of you. Here we only see that no other node swallows it.
+fn a_place_cannot_be_given_to_someone_who_is_not_there() {
+    // This used to say that a bare `Placement` cannot check its ids, and that
+    // checking happens where there is a graph in front of you. There is always
+    // a graph in front of you now — a device is a field of a node — so naming a
+    // stranger is not harmless, it is **unrepresentable**, which is the
+    // stronger half of what the old test was protecting. That no node swallows
+    // a neighbour's device is `each_node_sees_its_own_and_only_its_own`.
     let ledger = Ledger::new();
-    let (g, c) = witnesses(&["a"], &ledger);
-    let mut placement = Placement::new();
-    placement.place("other", Device::Cuda(0));
+    let mut g = witnesses(&["a"], &ledger);
 
-    let plan = compile(&g, &c).unwrap();
-    Executor::new(&c)
-        .placed(&placement)
-        .run(&plan, Value::Null)
-        .unwrap();
+    assert!(g.entry_mut(&NodeId::from("other")).is_none());
+
+    let plan = compile(&g).unwrap();
+    Executor::new(&g).run(&plan, Value::Null).unwrap();
 
     assert_eq!(ledger.of("a"), None);
 }
@@ -578,22 +538,16 @@ fn a_placement_that_names_someone_else_reaches_nobody() {
 #[test]
 fn placing_does_not_change_what_the_graph_produces() {
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for (id, how_much) in [("a", 1.0), ("b", 10.0)] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(how_much)));
+        g.add(id, Arc::new(Add(how_much)), "Add").unwrap();
     }
     g.add_edge("a", "b").unwrap();
-    let mut placement = Placement::new();
-    placement.place("a", Device::Meta);
-    placement.place("b", Device::Cuda(3));
+    g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Meta);
+    g.entry_mut(&NodeId::from("b")).unwrap().device = Some(Device::Cuda(3));
 
-    let plan = compile(&g, &c).unwrap();
-    let without = Executor::new(&c).run(&plan, Value::number(0.0)).unwrap();
-    let with = Executor::new(&c)
-        .placed(&placement)
-        .run(&plan, Value::number(0.0))
-        .unwrap();
+    let plan = compile(&g).unwrap();
+    let without = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
+    let with = Executor::new(&g).run(&plan, Value::number(0.0)).unwrap();
 
     assert_eq!(number(&without), 11.0);
     assert_eq!(without, with);
@@ -601,13 +555,12 @@ fn placing_does_not_change_what_the_graph_produces() {
 
 #[test]
 fn a_slice_on_another_host_without_a_transport_stops_saying_which() {
-    let (g, c, placement, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
-        .somatize()
+    let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
+        .checked()
         .unwrap();
-    let plan = distribute(&compile(&g, &c).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
-    let err = Executor::new(&c)
-        .placed(&placement)
+    let err = Executor::new(&g)
         .run(&plan, Value::number(0.0))
         .unwrap_err();
 
@@ -621,21 +574,15 @@ fn a_slice_on_another_host_without_a_transport_stops_saying_which() {
 #[test]
 fn without_distributing_the_same_graph_runs_as_always() {
     // The other half of the test above: what stops the execution is the
-    // distribution, not the placement. The same graph, the same catalog, the
-    // same `Placement`, and a plan that has not been through `distribute` runs
-    // in full.
-    let (g, c, placement, _) = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
-        .somatize()
+    // distribution, not the placement. The same graph, said to run on the same
+    // host, and a plan that has not been through `distribute` runs in full.
+    let g = (node("a", Add(1.0)) >> node("b", Add(1.0)).at("worker1"))
+        .checked()
         .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
 
     assert_eq!(
-        number(
-            &Executor::new(&c)
-                .placed(&placement)
-                .run(&plan, Value::number(0.0))
-                .unwrap()
-        ),
+        number(&Executor::new(&g).run(&plan, Value::number(0.0)).unwrap()),
         2.0
     );
 }
@@ -646,58 +593,57 @@ fn what_runs_away_still_counts_as_a_leaf() {
     // graph produces, only where. If it did not go through, the output of a
     // distributed plan would stop being a map and nobody would find out until
     // there was a transport.
-    let (g, c, placement, _) = (node("a", Add(1.0)).at("w1") | node("b", Add(2.0)))
-        .somatize()
+    let g = (node("a", Add(1.0)).at("w1") | node("b", Add(2.0)))
+        .checked()
         .unwrap();
-    let plan = distribute(&compile(&g, &c).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
     // Both branches are leaves; the first is away and fails first.
     assert_eq!(
-        Executor::new(&c)
-            .placed(&placement)
+        Executor::new(&g)
             .run(&plan, Value::number(0.0))
             .unwrap_err(),
         RunError::NoTransport(Host::new("w1"))
     );
 }
 
-/// The same graph built twice: one for here, one for "there".
-fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> (Graph, Catalog, Catalog) {
+/// A chain of `Add`s. It used to be built twice — one catalog for here, one for
+/// "there" — and there is one graph now: what the far side needs travels inside
+/// the slice, and the double that plays it reads it from there.
+fn both_sides(nodes: &[(&str, f64)], edges: &[(&str, &str)]) -> Graph {
     let mut g = Graph::new();
-    let (mut here, mut there) = (Catalog::new(), Catalog::new());
     for (id, how_much) in nodes {
-        g.add_node(*id).unwrap();
-        here.insert(*id, Arc::new(Add(*how_much)));
-        there.insert(*id, Arc::new(Add(*how_much)));
+        g.add(*id, Arc::new(Add(*how_much)), "Add").unwrap();
     }
     for (from, to) in edges {
         g.add_edge(*from, *to).unwrap();
     }
-    (g, here, there)
+    g
 }
 
-fn away(ids: &[&str]) -> Placement {
-    let mut placement = Placement::new();
+/// Sends these nodes to `there`.
+fn away(mut g: Graph, ids: &[&str]) -> Graph {
     for id in ids {
-        placement.place_at(*id, Host::new("there"));
+        g.entry_mut(&NodeId::from(*id))
+            .expect("a node of this graph")
+            .host = Some(Host::new("there"));
     }
-    placement
+    g
 }
 
 #[test]
 fn the_transport_is_sent_only_what_the_slice_needs() {
     // `c` reads from `b`, and `b` ran here. What travels is `b` and nothing
     // else: `a` was also produced here and nobody over there looks at it.
-    let (g, here, there) = both_sides(
+    let g = both_sides(
         &[("a", 1.0), ("b", 10.0), ("c", 100.0)],
         &[("a", "b"), ("b", "c")],
     );
-    let placement = away(&["c"]);
-    let mirror = Mirror::new(there);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = away(g, &["c"]);
+    let mirror = Mirror::new();
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
-    let output = Executor::new(&here)
-        .placed(&placement)
+    let output = Executor::new(&g)
         .reaching("there", &mirror)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -714,13 +660,12 @@ fn the_transport_is_sent_only_what_the_slice_needs() {
 
 #[test]
 fn a_slice_that_reads_nothing_from_here_travels_without_cargo() {
-    let (g, here, there) = both_sides(&[("a", 1.0)], &[]);
-    let placement = away(&["a"]);
-    let mirror = Mirror::new(there);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let g = away(g, &["a"]);
+    let mirror = Mirror::new();
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
-    Executor::new(&here)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("there", &mirror)
         .run(&plan, Value::number(5.0))
         .unwrap();
@@ -736,18 +681,17 @@ fn a_slice_that_reads_nothing_from_here_travels_without_cargo() {
 
 #[test]
 fn what_comes_back_is_read_by_whoever_comes_next() {
-    let (g, here, there) = both_sides(
+    let g = both_sides(
         &[("a", 1.0), ("b", 10.0), ("c", 100.0)],
         &[("a", "b"), ("b", "c")],
     );
-    let placement = away(&["b"]);
-    let mirror = Mirror::new(there);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = away(g, &["b"]);
+    let mirror = Mirror::new();
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
     assert_eq!(
         number(
-            &Executor::new(&here)
-                .placed(&placement)
+            &Executor::new(&g)
                 .reaching("there", &mirror)
                 .run(&plan, Value::number(0.0))
                 .unwrap()
@@ -758,33 +702,31 @@ fn what_comes_back_is_read_by_whoever_comes_next() {
 
 #[test]
 fn the_placement_travels_with_the_slice() {
-    let (g, here, there) = both_sides(&[("a", 1.0)], &[]);
-    let mut placement = away(&["a"]);
-    placement.place("a", Device::Meta);
-    let mirror = Mirror::new(there);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let mut g = away(g, &["a"]);
+    g.entry_mut(&NodeId::from("a")).unwrap().device = Some(Device::Meta);
+    let mirror = Mirror::new();
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
-    Executor::new(&here)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("there", &mirror)
         .run(&plan, Value::number(0.0))
         .unwrap();
 
     assert_eq!(
-        mirror.trips()[0].placement.of(&"a".into()),
-        Some(&Device::Meta)
+        mirror.trips()[0].slice.entry(&"a".into()).unwrap().device,
+        Some(Device::Meta)
     );
 }
 
 #[test]
 fn whatever_the_transport_says_is_attributed_to_the_host() {
-    let (g, here, _) = both_sides(&[("a", 1.0)], &[]);
-    let placement = away(&["a"]);
+    let g = both_sides(&[("a", 1.0)], &[]);
+    let g = away(g, &["a"]);
     let cable = Cable("the network went down");
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
 
-    let err = Executor::new(&here)
-        .placed(&placement)
+    let err = Executor::new(&g)
         .reaching("there", &cable)
         .run(&plan, Value::number(0.0))
         .unwrap_err();
@@ -808,21 +750,16 @@ fn distributed_or_not_the_result_is_the_same() {
     // The invariant that makes distributing a decision and not a change of
     // semantics. Over a diamond, which is where most things can go wrong.
     let mut g = Graph::new();
-    let (mut here, mut there) = (Catalog::new(), Catalog::new());
     for id in ["s", "l", "r"] {
-        g.add_node(id).unwrap();
-        here.insert(id, Arc::new(Add(1.0)));
-        there.insert(id, Arc::new(Add(1.0)));
+        g.add(id, Arc::new(Add(1.0)), "Add").unwrap();
     }
-    g.add_node("j").unwrap();
-    here.insert("j", Arc::new(Mean));
-    there.insert("j", Arc::new(Mean));
+    g.add("j", Arc::new(Mean), "Mean").unwrap();
     for (from, to) in [("s", "l"), ("s", "r"), ("l", "j"), ("r", "j")] {
         g.add_edge(from, to).unwrap();
     }
 
-    let whole = Executor::new(&here)
-        .run(&compile(&g, &here).unwrap(), Value::number(0.0))
+    let whole = Executor::new(&g)
+        .run(&compile(&g).unwrap(), Value::number(0.0))
         .unwrap();
 
     for sent_away in [
@@ -831,11 +768,10 @@ fn distributed_or_not_the_result_is_the_same() {
         vec!["j"],
         vec!["s", "l", "r", "j"],
     ] {
-        let placement = away(&sent_away);
-        let mirror = Mirror::new(there.clone());
-        let plan = distribute(&compile(&g, &here).unwrap(), &placement);
-        let distributed = Executor::new(&here)
-            .placed(&placement)
+        let spread = away(g.clone(), &sent_away);
+        let mirror = Mirror::new();
+        let plan = distribute(&compile(&spread).unwrap(), &spread);
+        let distributed = Executor::new(&spread)
             .reaching("there", &mirror)
             .run(&plan, Value::number(0.0))
             .unwrap();
@@ -849,14 +785,14 @@ fn distributed_or_not_the_result_is_the_same() {
 
 #[test]
 fn resume_feeds_in_what_it_was_given_as_if_it_had_produced_it() {
-    let mut c = Catalog::new();
-    c.insert("b", Arc::new(Add(10.0)));
+    let mut g = Graph::new();
+    g.add("b", Arc::new(Add(10.0)), "Add").unwrap();
     let plan = Plan::Execute {
         node: "b".into(),
         from: vec!["a".into()],
     };
 
-    let outcome = Executor::new(&c)
+    let outcome = Executor::new(&g)
         .resume(
             &plan,
             Value::Null,
@@ -871,14 +807,14 @@ fn resume_feeds_in_what_it_was_given_as_if_it_had_produced_it() {
 #[test]
 fn resume_does_not_return_what_arrived() {
     // Whoever sent it already has it; returning it would pay for the wire twice.
-    let mut c = Catalog::new();
-    c.insert("b", Arc::new(Add(10.0)));
+    let mut g = Graph::new();
+    g.add("b", Arc::new(Add(10.0)), "Add").unwrap();
     let plan = Plan::Execute {
         node: "b".into(),
         from: vec!["a".into()],
     };
 
-    let outcome = Executor::new(&c)
+    let outcome = Executor::new(&g)
         .resume(
             &plan,
             Value::Null,
@@ -898,14 +834,12 @@ fn resume_returns_what_was_produced_ordered_by_id() {
     // A `HashMap` iterates differently in each process, and this crosses exactly
     // that boundary: without an order, two equal runs would give different bytes.
     let mut g = Graph::new();
-    let mut c = Catalog::new();
     for id in ["z", "a", "m"] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Add(1.0)));
+        g.add(id, Arc::new(Add(1.0)), "Add").unwrap();
     }
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
 
-    let outcome = Executor::new(&c)
+    let outcome = Executor::new(&g)
         .resume(&plan, Value::number(0.0), Vec::new(), Vec::new())
         .unwrap();
 
@@ -921,9 +855,8 @@ fn resume_returns_what_was_produced_ordered_by_id() {
 
 #[test]
 fn resume_of_an_empty_plan_returns_its_input_and_nothing_produced() {
-    let c = Catalog::new();
     assert_eq!(
-        Executor::new(&c)
+        Executor::new(&Graph::new())
             .resume(&Plan::Empty, Value::number(7.0), Vec::new(), Vec::new())
             .unwrap(),
         Outcome {
@@ -940,14 +873,16 @@ fn what_stayed_over_there_names_both_ends_when_somebody_here_reads_it() {
     // ran, and its own value travels. What cannot happen is somebody **here**
     // reading that middle — and the walk says which value and which reader,
     // instead of finding a hole where a predecessor should be.
-    let mut here = Catalog::new();
-    here.insert("opaque", Arc::new(Immediate));
-    here.insert("reads", Arc::new(Add(1.0)));
-    here.insert("c", Arc::new(Add(1.0)));
-    let mut there = Catalog::new();
-    there.insert("opaque", Arc::new(Opaquely));
-    there.insert("reads", Arc::new(Anything));
-    let mirror = Mirror::new(there);
+    // `opaque` runs over there and produces something that only exists in the
+    // process it ran in, so it cannot come back — the double executes the very
+    // slice that crossed, which is where `Opaquely` sits.
+    let mut g = Graph::new();
+    g.add("opaque", Arc::new(Opaquely), "Opaquely").unwrap();
+    g.add("reads", Arc::new(Anything), "Anything").unwrap();
+    g.add("c", Arc::new(Add(1.0)), "Add").unwrap();
+    g.add_edge("opaque", "reads").unwrap();
+    g.add_edge("opaque", "c").unwrap();
+    let mirror = Mirror::new();
 
     let step = |id: &str, from: &[&str]| Plan::Execute {
         node: id.into(),
@@ -964,7 +899,7 @@ fn what_stayed_over_there_names_both_ends_when_somebody_here_reads_it() {
         step("c", &["opaque"]),
     ]);
 
-    let said = Executor::new(&here)
+    let said = Executor::new(&g)
         .reaching("there", &mirror)
         .run(&plan, Value::Null)
         .unwrap_err()
@@ -994,14 +929,14 @@ fn an_outcome_leaves_behind_what_cannot_travel_and_keeps_what_it_answers_with() 
 }
 
 /// A graph of one node that writes itself down when it runs.
-fn watched(who: &'static str) -> (Graph, Catalog, Memory, Arc<Journal>) {
+fn watched(who: &'static str) -> (Graph, Arc<Journal>) {
     let journal = Journal::new();
-    let (graph, catalog, _, memory) = node(who, Witness(who, journal.clone()))
+    let graph = node(who, Witness(who, journal.clone()))
         .frozen()
         .cached()
-        .somatize()
+        .checked()
         .unwrap();
-    (graph, catalog, memory, journal)
+    (graph, journal)
 }
 
 #[test]
@@ -1014,13 +949,12 @@ fn the_graph_input_is_weighed_once_and_not_once_more_for_the_root() {
     // is built on that very digest, so weighing it again pays the toll twice —
     // which is exactly what asking early saves. It came back once already, and
     // silently: every other test in this file passes either way.
-    let (g, c, memory, _journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, _journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
     let once = || {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(7.0))
             .unwrap()
@@ -1034,17 +968,15 @@ fn the_graph_input_is_weighed_once_and_not_once_more_for_the_root() {
 
 #[test]
 fn what_is_kept_is_not_computed_again() {
-    let (g, c, memory, journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    let first = Executor::new(&c)
-        .remembering(&memory)
+    let first = Executor::new(&g)
         .keeping(&notebook)
         .run(&plan, Value::number(7.0))
         .unwrap();
-    let second = Executor::new(&c)
-        .remembering(&memory)
+    let second = Executor::new(&g)
         .keeping(&notebook)
         .run(&plan, Value::number(7.0))
         .unwrap();
@@ -1067,13 +999,12 @@ fn what_is_kept_is_not_computed_again() {
 fn a_different_input_is_a_different_name_and_the_node_runs() {
     // Why the root is the one place content is hashed: a cache that answers the
     // same for two inputs is not a cache.
-    let (g, c, memory, journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
     for input in [1.0, 2.0] {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(input))
             .unwrap();
@@ -1088,15 +1019,16 @@ fn what_is_above_names_what_is_below() {
     // The Merkle rule, seen from outside: the same node, the same code, and a
     // predecessor settled at another state — another name, and no hit.
     let name_of_head = |state: &str| {
-        let (g, c, _, mut memory) = (node("encoder", Add(1.0)).frozen().cached()
+        let mut g = (node("encoder", Add(1.0)).frozen().cached()
             >> node("head", Add(1.0)).frozen().cached())
-        .somatize()
+        .checked()
         .unwrap();
-        memory.freeze("encoder", Some(state.to_string()));
-        let plan = compile(&g, &c).unwrap();
+        g.entry_mut(&NodeId::from("encoder")).unwrap().frozen = Some(Frozen {
+            state: Some(state.to_string()),
+        });
+        let plan = compile(&g).unwrap();
         let notebook = Notebook::new();
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(0.0))
             .unwrap();
@@ -1113,22 +1045,26 @@ fn what_is_above_names_what_is_below() {
 fn the_fingerprint_of_the_code_is_not_part_of_the_name() {
     // Deliberate: the fingerprint is beside the value and not in the key, so a
     // cosmetic refactor does not invalidate half the store in silence.
-    let (g, c, memory, journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    let mut written_yesterday = memory.clone();
-    written_yesterday.written_as("encoder", "v1");
-    let mut written_today = memory.clone();
-    written_today.written_as("encoder", "v2");
+    let mut written_yesterday = g.clone();
+    written_yesterday
+        .entry_mut(&NodeId::from("encoder"))
+        .unwrap()
+        .fingerprint = Some("v1".into());
+    let mut written_today = g.clone();
+    written_today
+        .entry_mut(&NodeId::from("encoder"))
+        .unwrap()
+        .fingerprint = Some("v2".into());
 
-    Executor::new(&c)
-        .remembering(&written_yesterday)
+    Executor::new(&written_yesterday)
         .keeping(&notebook)
         .run(&plan, Value::number(7.0))
         .unwrap();
-    Executor::new(&c)
-        .remembering(&written_today)
+    Executor::new(&written_today)
         .keeping(&notebook)
         .run(&plan, Value::number(7.0))
         .unwrap();
@@ -1155,18 +1091,17 @@ fn a_node_that_keeps_nothing_still_passes_its_name_on() {
     // `.cached()` is opt-in; not declaring it must not break the chain, or
     // declaring it node by node would declare it for the whole graph.
     let journal = Journal::new();
-    let (g, c, _, memory) = (node("encoder", Witness("encoder", journal.clone())).frozen()
+    let g = (node("encoder", Witness("encoder", journal.clone())).frozen()
         >> node("head", Witness("head", journal.clone()))
             .frozen()
             .cached())
-    .somatize()
+    .checked()
     .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(7.0))
             .unwrap();
@@ -1195,17 +1130,16 @@ fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
     // An `Opaque` root: there is nothing to hash, so nothing below it has a
     // name. The run goes on exactly as it did before any of this existed.
     let journal = Journal::new();
-    let (g, c, _, memory) = node("encoder", Witness("encoder", journal.clone()))
+    let g = node("encoder", Witness("encoder", journal.clone()))
         .frozen()
         .cached()
-        .somatize()
+        .checked()
         .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::opaque(7u32))
             .unwrap();
@@ -1219,11 +1153,11 @@ fn what_cannot_be_named_is_not_kept_and_is_not_an_error() {
 fn nothing_is_named_without_somebody_to_hash_it() {
     // The whole thing is behind `keeping`: a graph that declares a cache and an
     // executor that was given no keeper runs as it always did.
-    let (g, c, _, journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
 
     for _ in 0..2 {
-        Executor::new(&c).run(&plan, Value::number(7.0)).unwrap();
+        Executor::new(&g).run(&plan, Value::number(7.0)).unwrap();
     }
     assert_eq!(journal.order(), ["encoder", "encoder"]);
 }
@@ -1232,16 +1166,15 @@ fn nothing_is_named_without_somebody_to_hash_it() {
 fn the_names_a_slice_brings_are_not_the_names_it_gives() {
     // What a worker answers with. The same retention as `produced`: what came in
     // does not come back, or every hop would grow the answer.
-    let (_, c, _, memory) = (node("encoder", Add(1.0)).frozen().cached()
+    let g = (node("encoder", Add(1.0)).frozen().cached()
         >> node("head", Add(1.0)).frozen().cached())
-    .somatize()
+    .checked()
     .unwrap();
     let notebook = Notebook::new();
 
     // As if `encoder` had run at home and only `head` were sent away.
     let brought = Key::new("what-the-encoder-was-called");
-    let outcome = Executor::new(&c)
-        .remembering(&memory)
+    let outcome = Executor::new(&g)
         .keeping(&notebook)
         .resume(
             &Plan::Execute {
@@ -1272,18 +1205,16 @@ fn the_names_and_what_is_remembered_cross_to_the_other_side() {
     // A slice that leaves has to name what it produces, so it needs the keys of
     // what it reads and the table that says what any of it is. Both travel in
     // the `Cargo`, like the placement: they are data.
-    let (g, c, placement, memory) = (node("encoder", Add(1.0)).frozen().cached()
+    let g = (node("encoder", Add(1.0)).frozen().cached()
         >> node("head", Add(1.0)).frozen().cached().at("worker1"))
-    .somatize()
+    .checked()
     .unwrap();
-    let plan = distribute(&compile(&g, &c).unwrap(), &placement);
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let notebook = Notebook::new();
-    let mirror = Mirror::new(c.clone());
+    let mirror = Mirror::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
-        .placed(&placement)
         .reaching("worker1", &mirror)
         .run(&plan, Value::number(0.0))
         .unwrap();
@@ -1299,49 +1230,52 @@ fn the_names_and_what_is_remembered_cross_to_the_other_side() {
         "the names of what it reads, and only those"
     );
     assert_eq!(trips[0].keys[0].1, Keys::One(notebook.names()[0].clone()));
-    assert!(trips[0].memory.is_cached(&"head".into()));
+    assert!(
+        trips[0]
+            .slice
+            .entry(&"head".into())
+            .unwrap()
+            .cached
+            .is_some()
+    );
 }
 
 #[test]
 fn what_is_remembered_travels_with_nobody_here_to_keep_anything() {
     // Not one call, for exactly this: a coordinator that keeps nothing still
     // has to say what the nodes are.
-    let (g, c, placement, memory) = node("head", Add(1.0))
+    let g = node("head", Add(1.0))
         .frozen()
         .cached()
         .at("worker1")
-        .somatize()
+        .checked()
         .unwrap();
-    let plan = distribute(&compile(&g, &c).unwrap(), &placement);
-    let mirror = Mirror::new(c.clone());
+    let plan = distribute(&compile(&g).unwrap(), &g);
+    let mirror = Mirror::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
-        .placed(&placement)
+    Executor::new(&g)
         .reaching("worker1", &mirror)
         .run(&plan, Value::number(0.0))
         .unwrap();
 
     let trips = mirror.trips();
-    assert!(trips[0].memory.is_cached(&"head".into()));
-    assert!(trips[0].memory.is_frozen(&"head".into()));
-    assert_eq!(
-        trips[0].memory.identity_of(&"head".into()),
-        Some("unit::doubles::Add")
-    );
+    let head = trips[0].slice.entry(&"head".into()).unwrap();
+    assert!(head.cached.is_some());
+    assert!(head.frozen.is_some());
+    assert_eq!(head.identity.as_deref(), Some("Add"));
 }
 
 /// A one-node graph whose node maps, cached, with a journal of what it was made
 /// to look at.
-fn mapping() -> (Graph, Catalog, Memory, Arc<Journal>) {
+fn mapping() -> (Graph, Arc<Journal>) {
     let journal = Journal::new();
-    let (graph, catalog, _, memory) = node("embed", EachOne(journal.clone()))
+    let graph = node("embed", EachOne(journal.clone()))
         .frozen()
         .cached()
         .mapped()
-        .somatize()
+        .checked()
         .unwrap();
-    (graph, catalog, memory, journal)
+    (graph, journal)
 }
 
 fn documents(many: &[f64]) -> Value {
@@ -1361,11 +1295,10 @@ fn each(out: &Value) -> Vec<f64> {
 
 #[test]
 fn a_node_that_maps_answers_one_for_each_item() {
-    let (g, c, memory, _) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, _) = mapping();
+    let plan = compile(&g).unwrap();
 
-    let out = Executor::new(&c)
-        .remembering(&memory)
+    let out = Executor::new(&g)
         .keeping(&Notebook::new())
         .run(&plan, documents(&[1.0, 2.0, 3.0]))
         .unwrap();
@@ -1377,22 +1310,21 @@ fn a_node_that_maps_answers_one_for_each_item() {
 fn and_it_maps_with_nobody_keeping_anything_at_all() {
     // `.mapped()` is a contract before it is an optimization: hand it a list,
     // get a list as long. That stays true with no keeper in sight.
-    let (g, c, _, _) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, _) = mapping();
+    let plan = compile(&g).unwrap();
 
-    let out = Executor::new(&c).run(&plan, documents(&[4.0])).unwrap();
+    let out = Executor::new(&g).run(&plan, documents(&[4.0])).unwrap();
 
     assert_eq!(each(&out), tens(&[4.0]));
 }
 
 #[test]
 fn the_second_run_looks_at_nothing() {
-    let (g, c, memory, journal) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = mapping();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let run = || {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, documents(&[1.0, 2.0, 3.0]))
             .unwrap()
@@ -1414,12 +1346,11 @@ fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
     // The whole reason this exists: with one name per node a new document makes
     // all of them miss; with one per item the old ones are read back — and the
     // answer keeps the input's order, not the order things were computed.
-    let (g, c, memory, journal) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = mapping();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, input)
             .unwrap()
@@ -1440,12 +1371,11 @@ fn a_new_item_among_old_ones_is_the_only_one_looked_at() {
 fn an_item_is_named_after_itself_and_not_after_where_it_sits() {
     // The same document in another list is the same item. If a name were built
     // out of a position, this would miss on all four.
-    let (g, c, memory, journal) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, journal) = mapping();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, input)
             .unwrap()
@@ -1460,11 +1390,10 @@ fn an_item_is_named_after_itself_and_not_after_where_it_sits() {
 
 #[test]
 fn what_is_not_a_list_is_refused_with_the_node_and_what_arrived() {
-    let (g, c, memory, _) = mapping();
-    let plan = compile(&g, &c).unwrap();
+    let (g, _) = mapping();
+    let plan = compile(&g).unwrap();
 
-    let said = Executor::new(&c)
-        .remembering(&memory)
+    let said = Executor::new(&g)
         .keeping(&Notebook::new())
         .run(&plan, Value::number(1.0))
         .unwrap_err()
@@ -1476,11 +1405,10 @@ fn what_is_not_a_list_is_refused_with_the_node_and_what_arrived() {
 
 #[test]
 fn and_so_is_an_answer_with_the_wrong_number_of_items() {
-    let (g, c, _, memory) = node("miscounts", Miscounts).mapped().somatize().unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let g = node("miscounts", Miscounts).mapped().checked().unwrap();
+    let plan = compile(&g).unwrap();
 
-    let said = Executor::new(&c)
-        .remembering(&memory)
+    let said = Executor::new(&g)
         .run(&plan, documents(&[1.0, 2.0, 3.0]))
         .unwrap_err()
         .to_string();
@@ -1494,20 +1422,19 @@ fn what_reads_a_mapped_node_is_named_after_the_whole_list() {
     // A node downstream is not mapped: it reads the list, all of it, so its name
     // has to depend on all of it. Change one item and it has to miss.
     let journal = Journal::new();
-    let (g, c, _, memory) = (node("embed", EachOne(journal.clone()))
+    let g = (node("embed", EachOne(journal.clone()))
         .frozen()
         .cached()
         .mapped()
         >> node("head", Witness("head", journal.clone()))
             .frozen()
             .cached())
-    .somatize()
+    .checked()
     .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let run = |input: Value| {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, input)
             .unwrap()
@@ -1526,28 +1453,27 @@ fn what_reads_a_mapped_node_is_named_after_the_whole_list() {
 }
 
 /// An encoder under a head, both settled and only the head kept.
-fn under_a_kept_head() -> (Arc<Journal>, Graph, Catalog, Memory) {
+fn under_a_kept_head() -> (Arc<Journal>, Graph) {
     let journal = Journal::new();
-    let (g, c, _, memory) = (node("encoder", Witness("encoder", journal.clone())).frozen()
+    let g = (node("encoder", Witness("encoder", journal.clone())).frozen()
         >> node("head", Witness("head", journal.clone()))
             .frozen()
             .cached())
-    .somatize()
+    .checked()
     .unwrap();
-    (journal, g, c, memory)
+    (journal, g)
 }
 
 #[test]
 fn what_only_fed_an_answer_that_was_kept_is_not_run() {
     // The expensive half is usually the top: a settled encoder, a dataset. This
     // is what stops it running to have its result dropped a microsecond later.
-    let (journal, g, c, memory) = under_a_kept_head();
-    let plan = compile(&g, &c).unwrap();
+    let (journal, g) = under_a_kept_head();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(7.0))
             .unwrap();
@@ -1558,12 +1484,11 @@ fn what_only_fed_an_answer_that_was_kept_is_not_run() {
 
 #[test]
 fn and_the_answer_is_still_the_answer() {
-    let (_, g, c, memory) = under_a_kept_head();
-    let plan = compile(&g, &c).unwrap();
+    let (_, g) = under_a_kept_head();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let asked = || {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(7.0))
             .unwrap()
@@ -1575,13 +1500,12 @@ fn and_the_answer_is_still_the_answer() {
 #[test]
 fn and_it_says_so_rather_than_leaving_a_hole_in_the_record() {
     // A node simply absent cannot be told from one never in the graph.
-    let (_, g, c, memory) = under_a_kept_head();
-    let plan = compile(&g, &c).unwrap();
+    let (_, g) = under_a_kept_head();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let told = Told::new();
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .watching(&told)
             .run(&plan, Value::number(7.0))
@@ -1604,23 +1528,21 @@ fn but_what_somebody_else_still_reads_is_run() {
     // has its answer would be wrong output, not a slow run.
     let journal = Journal::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    let mut memory = Memory::new();
     for id in ["encoder", "head", "other"] {
-        g.add_node(id).unwrap();
-        c.insert(id, Arc::new(Witness(id, journal.clone())));
-        memory.identify(id, "Witness");
-        memory.freeze(id, Some("settled".into()));
+        g.add(id, Arc::new(Witness(id, journal.clone())), "Witness")
+            .unwrap();
+        g.entry_mut(&NodeId::from(id)).unwrap().frozen = Some(Frozen {
+            state: Some("settled".into()),
+        });
     }
     g.add_edge("encoder", "head").unwrap();
     g.add_edge("encoder", "other").unwrap();
-    memory.cache("head", None);
+    g.entry_mut(&NodeId::from("head")).unwrap().cached = Some(Cached::default());
 
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, Value::number(7.0))
             .unwrap();
@@ -1644,26 +1566,29 @@ fn a_node_that_maps_keeps_everything_above_it() {
     // them. It counts as a miss and what feeds it stays.
     let journal = Journal::new();
     let mut g = Graph::new();
-    let mut c = Catalog::new();
-    let mut memory = Memory::new();
-    g.add_node("encoder").unwrap();
-    c.insert("encoder", Arc::new(Witness("encoder", journal.clone())));
-    g.add_node("each").unwrap();
-    c.insert("each", Arc::new(EachOne(journal.clone())));
+    g.add(
+        "encoder",
+        Arc::new(Witness("encoder", journal.clone())),
+        "Witness",
+    )
+    .unwrap();
+    g.add("each", Arc::new(EachOne(journal.clone())), "EachOne")
+        .unwrap();
     g.add_edge("encoder", "each").unwrap();
     for id in ["encoder", "each"] {
-        memory.identify(id, "Witness");
-        memory.freeze(id, Some("settled".into()));
+        g.entry_mut(&NodeId::from(id)).unwrap().frozen = Some(Frozen {
+            state: Some("settled".into()),
+        });
     }
-    memory.map("each");
-    memory.cache("each", None);
+    let each = g.entry_mut(&NodeId::from("each")).unwrap();
+    each.mapped = true;
+    each.cached = Some(Cached::default());
 
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
     let items = Value::list(vec![Value::number(1.0), Value::number(2.0)]);
     for _ in 0..2 {
-        Executor::new(&c)
-            .remembering(&memory)
+        Executor::new(&g)
             .keeping(&notebook)
             .run(&plan, items.clone())
             .unwrap();
@@ -1684,23 +1609,21 @@ fn a_node_that_maps_keeps_everything_above_it() {
 fn and_a_slice_nobody_needs_is_not_sent_at_all() {
     // The saving is the round trip and not the work: nothing reads what comes
     // back, so no message is written at all.
-    let (g, here, there) = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
-    let placement = away(&["a"]);
-    let mirror = Mirror::new(there);
-    let plan = distribute(&compile(&g, &here).unwrap(), &placement);
-    let mut memory = Memory::new();
+    let g = both_sides(&[("a", 1.0), ("b", 10.0)], &[("a", "b")]);
+    let mut g = away(g, &["a"]);
     for id in ["a", "b"] {
-        memory.identify(id, "Add");
-        memory.freeze(id, Some("settled".into()));
+        g.entry_mut(&NodeId::from(id)).unwrap().frozen = Some(Frozen {
+            state: Some("settled".into()),
+        });
     }
-    memory.cache("b", None);
+    g.entry_mut(&NodeId::from("b")).unwrap().cached = Some(Cached::default());
+    let mirror = Mirror::new();
+    let plan = distribute(&compile(&g).unwrap(), &g);
     let notebook = Notebook::new();
 
     for _ in 0..2 {
-        Executor::new(&here)
-            .placed(&placement)
+        Executor::new(&g)
             .reaching("there", &mirror)
-            .remembering(&memory)
             .keeping(&notebook)
             .run(&plan, Value::number(0.0))
             .unwrap();
@@ -1710,13 +1633,14 @@ fn and_a_slice_nobody_needs_is_not_sent_at_all() {
 }
 
 /// A chain of three, all named by `somatize`, the middle one kept.
-fn a_chain_kept_in_the_middle(salt: Option<&str>) -> (Graph, Catalog, Memory) {
-    let (g, c, _, mut memory) =
-        (node("a", Add(1.0)) >> node("b", Add(10.0)) >> node("c", Add(100.0)))
-            .somatize()
-            .unwrap();
-    memory.cache("b", salt.map(str::to_string));
-    (g, c, memory)
+fn a_chain_kept_in_the_middle(salt: Option<&str>) -> Graph {
+    let mut g = (node("a", Add(1.0)) >> node("b", Add(10.0)) >> node("c", Add(100.0)))
+        .checked()
+        .unwrap();
+    g.entry_mut(&NodeId::from("b")).unwrap().cached = Some(Cached {
+        salt: salt.map(str::to_string),
+    });
+    g
 }
 
 /// The one name of a node that maps nothing.
@@ -1731,10 +1655,10 @@ fn only_name(named: &std::collections::HashMap<NodeId, Keys>, id: &str) -> Key {
 fn the_names_foreseen_are_the_names_things_are_kept_under() {
     // The whole contract in one assertion: what the cold pass says a node will
     // be called is what the run calls it. Drift here is a diff that lies.
-    let (g, c, memory) = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g, &c).unwrap();
+    let g = a_chain_kept_in_the_middle(None);
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
-    let executor = Executor::new(&c).remembering(&memory).keeping(&notebook);
+    let executor = Executor::new(&g).keeping(&notebook);
 
     let (named, _) = executor.foreseen(&plan, &Value::number(0.0));
     executor.run(&plan, Value::number(0.0)).unwrap();
@@ -1746,15 +1670,14 @@ fn the_names_foreseen_are_the_names_things_are_kept_under() {
 fn nothing_ran_to_find_out() {
     // The recipe is enough, which is what makes the question askable about a
     // graph nobody can execute here — no GPU, no dataset, no weights.
-    let (g, c, _, mut memory) = (node("a", Add(1.0)) >> node("b", Panics))
-        .somatize()
+    let mut g = (node("a", Add(1.0)) >> node("b", Panics))
+        .checked()
         .unwrap();
-    memory.cache("b", None);
-    let plan = compile(&g, &c).unwrap();
+    g.entry_mut(&NodeId::from("b")).unwrap().cached = Some(Cached::default());
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    let (named, _) = Executor::new(&c)
-        .remembering(&memory)
+    let (named, _) = Executor::new(&g)
         .keeping(&notebook)
         .foreseen(&plan, &Value::number(0.0));
 
@@ -1766,13 +1689,12 @@ fn a_changed_recipe_renames_what_is_under_it_and_nothing_above() {
     // A salt is the smallest change to a recipe there is, and it has to reach
     // every name below and none above: that asymmetry is what tells an edit
     // that invalidated an encoder from one that only touched the head.
-    let (g, c, plain) = a_chain_kept_in_the_middle(None);
-    let (_, _, salted) = a_chain_kept_in_the_middle(Some("a100-fp16"));
-    let plan = compile(&g, &c).unwrap();
+    let plain = a_chain_kept_in_the_middle(None);
+    let salted = a_chain_kept_in_the_middle(Some("a100-fp16"));
+    let plan = compile(&plain).unwrap();
     let notebook = Notebook::new();
-    let names = |memory: &Memory| {
-        Executor::new(&c)
-            .remembering(memory)
+    let names = |g: &Graph| {
+        Executor::new(g)
             .keeping(&notebook)
             .foreseen(&plan, &Value::number(0.0))
             .0
@@ -1798,14 +1720,13 @@ fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
     // A mapped node is named by items nobody has yet, so it and everything
     // under it are left out. Reading that as "unchanged" is the one answer that
     // costs somebody a week.
-    let (g, c, _, memory) = (node("a", Add(1.0)).mapped() >> node("b", Mean))
-        .somatize()
+    let g = (node("a", Add(1.0)).mapped() >> node("b", Mean))
+        .checked()
         .unwrap();
-    let plan = compile(&g, &c).unwrap();
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    let (named, _) = Executor::new(&c)
-        .remembering(&memory)
+    let (named, _) = Executor::new(&g)
         .keeping(&notebook)
         .foreseen(&plan, &Value::list(vec![Value::number(1.0)]));
 
@@ -1817,12 +1738,10 @@ fn what_cannot_be_foreseen_is_missing_rather_than_wrong() {
 fn without_a_keeper_nothing_is_named() {
     // The same silence a run gets: the core has no algorithm to hash with, so a
     // caller that forgot the store gets an empty answer and not a wrong one.
-    let (g, c, memory) = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g, &c).unwrap();
+    let g = a_chain_kept_in_the_middle(None);
+    let plan = compile(&g).unwrap();
 
-    let (named, unneeded) = Executor::new(&c)
-        .remembering(&memory)
-        .foreseen(&plan, &Value::number(0.0));
+    let (named, unneeded) = Executor::new(&g).foreseen(&plan, &Value::number(0.0));
 
     assert!(named.is_empty() && unneeded.is_empty());
 }
@@ -1832,20 +1751,19 @@ fn what_a_node_was_built_with_is_in_its_name() {
     // The other half of *what implements this node*: `Embed(512)` and
     // `Embed(64)` are one class and two answers, so without this the second is
     // handed the first one's with no error and no warning.
-    let (g, c, memory) = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g, &c).unwrap();
+    let g = a_chain_kept_in_the_middle(None);
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
-    let names = |memory: &Memory| {
-        Executor::new(&c)
-            .remembering(memory)
+    let names = |g: &Graph| {
+        Executor::new(g)
             .keeping(&notebook)
             .foreseen(&plan, &Value::number(0.0))
             .0
     };
-    let mut built = memory.clone();
-    built.declared_as("b", "Embed(dim=64)");
+    let mut built = g.clone();
+    built.entry_mut(&NodeId::from("b")).unwrap().declaration = Some("Embed(dim=64)".into());
 
-    let (plain, other) = (names(&memory), names(&built));
+    let (plain, other) = (names(&g), names(&built));
 
     assert_eq!(only_name(&plain, "a"), only_name(&other, "a"));
     assert_ne!(only_name(&plain, "b"), only_name(&other, "b"));
@@ -1860,12 +1778,11 @@ fn what_a_node_was_built_with_is_in_its_name() {
 fn and_nobody_saying_what_built_it_is_not_a_reason_to_refuse_a_name() {
     // A graph built by hand, or one holding something unwritable twice the same
     // way. Refusing is `cacheable`'s side of it; here there is still a name.
-    let (g, c, memory) = a_chain_kept_in_the_middle(None);
-    let plan = compile(&g, &c).unwrap();
+    let g = a_chain_kept_in_the_middle(None);
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    let (named, _) = Executor::new(&c)
-        .remembering(&memory)
+    let (named, _) = Executor::new(&g)
         .keeping(&notebook)
         .foreseen(&plan, &Value::number(0.0));
 
@@ -1877,12 +1794,11 @@ fn what_the_graph_was_fed_is_written_beside_what_it_produced() {
     // A store outlives every process that wrote to it and a key does not run
     // backwards, so *which input produced this blob* has no answer left. Only a
     // keeper can hash a value, so the caller could not supply it either.
-    let (g, c, memory, _journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, _journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .run(&plan, Value::number(7.0))
         .unwrap();
@@ -1899,12 +1815,11 @@ fn a_stamp_is_written_beside_everything_the_run_keeps() {
     // The core must not learn what an environment or a commit is: they are
     // facts about the world outside a graph, so they arrive as text the caller
     // chose and pass through untouched.
-    let (g, c, memory, _journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, _journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .stamping([
             ("env".to_string(), "9f2c1a".to_string()),
@@ -1929,12 +1844,11 @@ fn a_stamp_cannot_overwrite_what_the_engine_knows() {
     // Dropped and not merely put last: whether the first or the last of two
     // pairs wins is the reader's convention, and turning a list of pairs into a
     // map takes the last. So the pair is never written.
-    let (g, c, memory, _journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, _journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .stamping([("node".to_string(), "other".to_string())])
         .run(&plan, Value::number(7.0))
@@ -1959,12 +1873,11 @@ fn a_slice_does_not_claim_to_know_what_the_graph_was_fed() {
     // What arrives at a worker is a slice's input and not a graph's, so
     // stamping it would be a confident lie about the one field nothing can
     // check afterwards.
-    let (g, c, memory, _journal) = watched("encoder");
-    let plan = compile(&g, &c).unwrap();
+    let (g, _journal) = watched("encoder");
+    let plan = compile(&g).unwrap();
     let notebook = Notebook::new();
 
-    Executor::new(&c)
-        .remembering(&memory)
+    Executor::new(&g)
         .keeping(&notebook)
         .resume(&plan, Value::number(7.0), Vec::new(), Vec::new())
         .unwrap();

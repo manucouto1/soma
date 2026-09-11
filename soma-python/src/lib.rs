@@ -31,8 +31,8 @@ use pyo3::types::{PyDict, PyTuple};
 // the import gated, `--no-default-features` did not compile at all, which is
 // the one thing that build exists to prove.
 use somatize_core::{
-    Catalog, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host, Keys, Memory,
-    MemoryError, NodeId, Packing, Placement, RunError, cacheable, compile, distribute,
+    CacheError, CompileError, Device, DeviceError, Executor, Graph, GraphError, Host, Keys,
+    NodeEntry, NodeId, Packing, RunError, compile, distribute,
 };
 use somatize_store::Cache;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,7 +55,7 @@ fn compile_err(e: CompileError) -> PyErr {
 
 /// The same for a cache that was declared where it cannot be honoured. It is
 /// raised **before** the first node runs, which is the whole point of asking.
-fn memory_err(e: MemoryError) -> PyErr {
+fn memory_err(e: CacheError) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
@@ -103,14 +103,9 @@ fn stamped(said: &Bound<'_, PyAny>) -> PyResult<Vec<(String, String)>> {
 /// `somatize.Graph` — the core's topology plus the implementations.
 #[pyclass(name = "Graph", module = "somatize._somatize", subclass)]
 struct PyGraph {
+    /// What exists, where each one runs, what is remembered of it and what
+    /// executes it.
     graph: Graph,
-    /// What the engine executes.
-    catalog: Catalog,
-    /// Where each node runs, for those it was said about.
-    placement: Placement,
-    /// What is remembered about each node: what it is, whether it is settled,
-    /// whether its output is worth keeping.
-    memory: Memory,
     /// The object exactly as the user passed it, unwrapped, so it can be
     /// handed back.
     implementations: HashMap<String, PyObject>,
@@ -122,9 +117,6 @@ impl PyGraph {
     fn new() -> Self {
         Self {
             graph: Graph::new(),
-            catalog: Catalog::new(),
-            placement: Placement::new(),
-            memory: Memory::new(),
             implementations: HashMap::new(),
         }
     }
@@ -138,12 +130,11 @@ impl PyGraph {
         // Before touching the graph: an object that cannot be a node fails here.
         let wrapped = PyNode::new(&implementation)?;
 
-        self.graph.add_node(id.clone()).map_err(to_py_err)?;
         // What implements it, said here because here is where the object is:
         // the class's name is half of what a key is built out of.
-        self.memory
-            .identify(id.clone(), type_name(&implementation)?);
-        self.catalog.insert(id.clone(), Arc::new(wrapped));
+        self.graph
+            .add(id.clone(), Arc::new(wrapped), type_name(&implementation)?)
+            .map_err(to_py_err)?;
         self.implementations
             .insert(id.to_string(), implementation.unbind());
         Ok(id.to_string())
@@ -160,7 +151,7 @@ impl PyGraph {
     fn place(&mut self, node_id: &str, device: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
         let device: Device = device.parse().map_err(device_err)?;
-        self.placement.place(id, device);
+        self.said(&id, |e| e.device = Some(device));
         Ok(())
     }
 
@@ -169,7 +160,7 @@ impl PyGraph {
     /// `forward(broker=…)`.
     fn place_at(&mut self, node_id: &str, host: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.placement.place_at(id, Host::from(host));
+        self.said(&id, |e| e.host = Some(Host::from(host)));
         Ok(())
     }
 
@@ -180,7 +171,7 @@ impl PyGraph {
     #[pyo3(signature = (node_id, state = None))]
     fn freeze(&mut self, node_id: &str, state: Option<String>) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.memory.freeze(id, state);
+        self.said(&id, |e| e.frozen = Some(somatize_core::Frozen { state }));
         Ok(())
     }
 
@@ -188,7 +179,7 @@ impl PyGraph {
     /// long out. What it buys is a cache with the grain of an **item**.
     fn mapped(&mut self, node_id: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.memory.map(id);
+        self.said(&id, |e| e.mapped = true);
         Ok(())
     }
 
@@ -197,7 +188,7 @@ impl PyGraph {
     #[pyo3(signature = (node_id, salt = None))]
     fn cache(&mut self, node_id: &str, salt: Option<String>) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.memory.cache(id, salt);
+        self.said(&id, |e| e.cached = Some(somatize_core::Cached { salt }));
         Ok(())
     }
 
@@ -205,7 +196,7 @@ impl PyGraph {
     /// the identity: `Embed(512)` and `Embed(64)` are one class and two answers.
     fn declared_as(&mut self, node_id: &str, declaration: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.memory.declared_as(id, declaration);
+        self.said(&id, |e| e.declaration = Some(declaration.to_string()));
         Ok(())
     }
 
@@ -214,49 +205,35 @@ impl PyGraph {
     /// it differs.
     fn written_as(&mut self, node_id: &str, fingerprint: &str) -> PyResult<()> {
         let id = self.known(node_id)?;
-        self.memory.written_as(id, fingerprint);
+        self.said(&id, |e| e.fingerprint = Some(fingerprint.to_string()));
         Ok(())
     }
 
     /// Which nodes are settled, and at what state — `None` for one with none.
     fn frozen<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        self.about(py, |memory, id| {
-            memory
-                .is_frozen(id)
-                .then(|| memory.state_of(id).map(str::to_string))
-        })
+        self.about(py, |e| e.frozen.as_ref().map(|f| f.state.clone()))
     }
 
     /// Which nodes are kept, and under what salt.
     fn cached<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        self.about(py, |memory, id| {
-            memory
-                .is_cached(id)
-                .then(|| memory.salt_of(id).map(str::to_string))
-        })
+        self.about(py, |e| e.cached.as_ref().map(|c| c.salt.clone()))
     }
 
     /// What implements each node, by name.
     fn identities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        self.about(py, |memory, id| {
-            memory.identity_of(id).map(|what| Some(what.to_string()))
-        })
+        self.about(py, |e| e.identity.clone().map(Some))
     }
 
     /// What each node was built with, digested, for those where it could be
     /// said.
     fn declarations<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        self.about(py, |memory, id| {
-            memory.declaration_of(id).map(|what| Some(what.to_string()))
-        })
+        self.about(py, |e| e.declaration.clone().map(Some))
     }
 
     /// Which version of the code each node was written against, for those
     /// where it was noted.
     fn fingerprints<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        self.about(py, |memory, id| {
-            memory.fingerprint_of(id).map(|what| Some(what.to_string()))
-        })
+        self.about(py, |e| e.fingerprint.clone().map(Some))
     }
 
     /// Which nodes map over the items of their input, in declaration order. A
@@ -264,19 +241,18 @@ impl PyGraph {
     /// `mapped_nodes` rather than `mapped`, which is already the setter.
     fn mapped_nodes(&self) -> Vec<String> {
         self.graph
-            .nodes()
-            .iter()
-            .filter(|id| self.memory.is_mapped(id))
-            .map(NodeId::to_string)
+            .entries()
+            .filter(|e| e.mapped)
+            .map(|e| e.id().to_string())
             .collect()
     }
 
     /// Which host each node sent away runs on, in declaration order.
     fn hosts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
-        for id in self.graph.nodes() {
-            if let Some(host) = self.placement.host_of(id) {
-                out.set_item(id.to_string(), host.to_string())?;
+        for entry in self.graph.entries() {
+            if let Some(host) = &entry.host {
+                out.set_item(entry.id().to_string(), host.to_string())?;
             }
         }
         Ok(out)
@@ -285,9 +261,9 @@ impl PyGraph {
     /// Where each placed node runs, in declaration order.
     fn devices<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
-        for id in self.graph.nodes() {
-            if let Some(device) = self.placement.of(id) {
-                out.set_item(id.to_string(), device.to_string())?;
+        for entry in self.graph.entries() {
+            if let Some(device) = &entry.device {
+                out.set_item(entry.id().to_string(), device.to_string())?;
             }
         }
         Ok(out)
@@ -295,34 +271,25 @@ impl PyGraph {
 
     /// The ids, in insertion order.
     fn nodes(&self) -> Vec<String> {
-        self.graph.nodes().iter().map(NodeId::to_string).collect()
+        self.graph.nodes().map(NodeId::to_string).collect()
     }
 
-    /// The edges as `(source, target)` pairs, in insertion order.
+    /// The edges as `(source, target)` pairs, by source in node order.
     fn edges(&self) -> Vec<(String, String)> {
         self.graph
             .edges()
-            .iter()
             .map(|e| (e.source.to_string(), e.target.to_string()))
             .collect()
     }
 
     /// The nodes where execution enters.
     fn roots(&self) -> Vec<String> {
-        self.graph
-            .roots()
-            .into_iter()
-            .map(NodeId::to_string)
-            .collect()
+        self.graph.roots().map(NodeId::to_string).collect()
     }
 
     /// The nodes where it leaves.
     fn leaves(&self) -> Vec<String> {
-        self.graph
-            .leaves()
-            .into_iter()
-            .map(NodeId::to_string)
-            .collect()
+        self.graph.leaves().map(NodeId::to_string).collect()
     }
 
     /// The nodes feeding into `node_id`.
@@ -331,7 +298,6 @@ impl PyGraph {
         Ok(self
             .graph
             .predecessors(&id)
-            .into_iter()
             .map(NodeId::to_string)
             .collect())
     }
@@ -339,12 +305,7 @@ impl PyGraph {
     /// The nodes `node_id` feeds into.
     fn successors(&self, node_id: &str) -> PyResult<Vec<String>> {
         let id = self.known(node_id)?;
-        Ok(self
-            .graph
-            .successors(&id)
-            .into_iter()
-            .map(NodeId::to_string)
-            .collect())
+        Ok(self.graph.successors(&id).map(NodeId::to_string).collect())
     }
 
     /// The nodes in an order where each comes after its predecessors.
@@ -364,8 +325,8 @@ impl PyGraph {
     /// How this graph will be walked: the decided shape, already distributed.
     /// With no host set, `distribute` changes nothing.
     fn plan(&self) -> PyResult<String> {
-        let plan = compile(&self.graph, &self.catalog).map_err(compile_err)?;
-        Ok(format!("{:?}", distribute(&plan, &self.placement)))
+        let plan = compile(&self.graph).map_err(compile_err)?;
+        Ok(format!("{:?}", distribute(&plan, &self.graph)))
     }
 
     /// The same shape, as **data**: `Plan`'s own serde form, as JSON text.
@@ -374,8 +335,8 @@ impl PyGraph {
     /// person, and this one is for whoever draws it — parsing a `Debug` to find
     /// out what runs beside what is how a renderer starts lying.
     fn plan_json(&self) -> PyResult<String> {
-        let plan = compile(&self.graph, &self.catalog).map_err(compile_err)?;
-        serde_json::to_string(&distribute(&plan, &self.placement))
+        let plan = compile(&self.graph).map_err(compile_err)?;
+        serde_json::to_string(&distribute(&plan, &self.graph))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
@@ -402,15 +363,13 @@ impl PyGraph {
             Some(obj) => value::from_py(obj)?,
             None => somatize_core::Value::Null,
         };
-        let plan = compile(&self.graph, &self.catalog).map_err(compile_err)?;
-        let plan = distribute(&plan, &self.placement);
+        let plan = compile(&self.graph).map_err(compile_err)?;
+        let plan = distribute(&plan, &self.graph);
 
         let kept = store::opened(store)?;
         let cache = kept.as_ref().map(|kept| Cache::over(&**kept));
         let packing = cache.as_ref().map(|cache| Packing::over(cache, &Codecs));
-        let mut executor = Executor::new(&self.catalog)
-            .placed(&self.placement)
-            .remembering(&self.memory);
+        let mut executor = Executor::new(&self.graph);
         if let Some(packing) = &packing {
             executor = executor.keeping(packing);
         }
@@ -456,8 +415,8 @@ impl PyGraph {
             Some(obj) => value::from_py(obj)?,
             None => somatize_core::Value::Null,
         };
-        let plan = compile(&self.graph, &self.catalog).map_err(compile_err)?;
-        let plan = distribute(&plan, &self.placement);
+        let plan = compile(&self.graph).map_err(compile_err)?;
+        let plan = distribute(&plan, &self.graph);
 
         // One handle per host the graph names, and **the broker's own**: the
         // same one that was provisioned a moment ago, because a second handle
@@ -474,7 +433,7 @@ impl PyGraph {
                             .map_or_else(|_| "?".to_string(), |name| name.to_string())
                     ))
                 })?;
-                self.placement
+                self.graph
                     .hosts()
                     .into_iter()
                     .map(|host| (host.clone(), broker.get().reaching(host)))
@@ -497,7 +456,7 @@ impl PyGraph {
         // the day somebody adds a directory to the call. It costs a walk of the
         // graph, and only to whoever declared a cache.
         if self.keeps_anything() {
-            cacheable(&self.graph, &self.memory).map_err(memory_err)?;
+            self.graph.cacheable().map_err(memory_err)?;
         }
         let kept = store::opened(store)?;
         let cache = kept.as_ref().map(|kept| Cache::over(&**kept));
@@ -508,9 +467,7 @@ impl PyGraph {
         // What is remembered always goes in, keeper or no keeper: it is the
         // graph's, and it travels with a slice sent to a worker that may well be
         // the only one keeping anything.
-        let mut executor = Executor::new(&self.catalog)
-            .placed(&self.placement)
-            .remembering(&self.memory);
+        let mut executor = Executor::new(&self.graph);
         #[cfg(feature = "remote")]
         for (host, reaching) in &met {
             executor = executor.reaching(host.clone(), reaching.as_ref());
@@ -552,7 +509,7 @@ impl PyGraph {
         format!(
             "Graph({} nodes, {} edges)",
             self.graph.len(),
-            self.graph.edges().len()
+            self.graph.edges().count()
         )
     }
 }
@@ -586,25 +543,27 @@ impl PyGraph {
     fn about<'py>(
         &self,
         py: Python<'py>,
-        what: impl Fn(&Memory, &NodeId) -> Option<Option<String>>,
+        what: impl Fn(&NodeEntry) -> Option<Option<String>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let out = PyDict::new(py);
-        for id in self.graph.nodes() {
-            if let Some(said) = what(&self.memory, id) {
-                out.set_item(id.to_string(), said)?;
+        for entry in self.graph.entries() {
+            if let Some(said) = what(entry) {
+                out.set_item(entry.id().to_string(), said)?;
             }
         }
         Ok(out)
+    }
+
+    /// Writes on a node `known` has just checked exists.
+    fn said(&mut self, id: &NodeId, what: impl FnOnce(&mut NodeEntry)) {
+        what(self.graph.entry_mut(id).expect("`known` checked it"));
     }
 
     /// Whether any node of this graph says its output is worth keeping. What
     /// the checks before a run hang off: a graph that declares nothing pays for
     /// nothing.
     fn keeps_anything(&self) -> bool {
-        self.graph
-            .nodes()
-            .iter()
-            .any(|id| self.memory.is_cached(id))
+        self.graph.entries().any(|e| e.cached.is_some())
     }
 
     /// An id we know is in the graph, or the same error the core would give.
