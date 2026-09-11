@@ -17,6 +17,7 @@
 //! lists rather than merging graphs.
 
 use crate::{Catalog, Device, Graph, GraphError, Host, Memory, Node, NodeId, Placement};
+use std::collections::HashMap;
 use std::ops::{BitOr, Shr};
 use std::sync::Arc;
 
@@ -31,22 +32,22 @@ struct Parts {
     heads: Vec<NodeId>,
     terminals: Vec<NodeId>,
     /// The ones that already have a device. An id appears at most once.
-    devices: Vec<(NodeId, Device)>,
+    devices: HashMap<NodeId, Device>,
     /// The ones that already have a host. Separate from the devices so that
     /// `.on(...)` does not shadow an inner `.at(...)`, or the other way round.
-    hosts: Vec<(NodeId, Host)>,
+    hosts: HashMap<NodeId, Host>,
     /// What implements each one. Filled where the concrete type is still known,
     /// which is [`node`] and nowhere else: from there on it is an `Arc<dyn
     /// Node>` and the name is gone.
-    identities: Vec<(NodeId, String)>,
+    identities: HashMap<NodeId, String>,
     /// The ones settled, each with the digest of the state they are settled at —
     /// never one here, because hashing weights is torch's job and this is the
     /// core.
-    frozen: Vec<(NodeId, Option<String>)>,
+    frozen: HashMap<NodeId, Option<String>>,
     /// The ones worth keeping, each with its salt — likewise never one here:
     /// telling apart two runs the key cannot is a knob for whoever runs them,
     /// and it is [`Memory::cache`] for anyone who wants it.
-    cached: Vec<(NodeId, Option<String>)>,
+    cached: HashMap<NodeId, Option<String>>,
     /// The ones that map over the items of their input.
     mapped: Vec<NodeId>,
 }
@@ -68,11 +69,11 @@ fn single(id: NodeId, identity: &str, implementation: Arc<dyn Node>) -> Wire {
             edges: Vec::new(),
             heads: vec![id.clone()],
             terminals: vec![id.clone()],
-            devices: Vec::new(),
-            hosts: Vec::new(),
-            identities: vec![(id, identity.to_string())],
-            frozen: Vec::new(),
-            cached: Vec::new(),
+            devices: HashMap::new(),
+            hosts: HashMap::new(),
+            identities: [(id, identity.to_string())].into_iter().collect(),
+            frozen: HashMap::new(),
+            cached: HashMap::new(),
             mapped: Vec::new(),
         }),
     }
@@ -83,27 +84,35 @@ impl Shr for Wire {
 
     /// `a >> b`: everything leaving `a` enters everything starting `b`.
     fn shr(self, next: Wire) -> Wire {
-        combine(self, next, |left, right| Parts {
-            edges: left
-                .terminals
-                .iter()
-                .flat_map(|from| right.heads.iter().map(|to| (from.clone(), to.clone())))
-                .chain(left.edges)
-                .chain(right.edges)
-                .collect(),
-            nodes: left.nodes.into_iter().chain(right.nodes).collect(),
-            heads: left.heads,
-            terminals: right.terminals,
-            devices: left.devices.into_iter().chain(right.devices).collect(),
-            hosts: left.hosts.into_iter().chain(right.hosts).collect(),
-            identities: left
-                .identities
-                .into_iter()
-                .chain(right.identities)
-                .collect(),
-            frozen: left.frozen.into_iter().chain(right.frozen).collect(),
-            cached: left.cached.into_iter().chain(right.cached).collect(),
-            mapped: left.mapped.into_iter().chain(right.mapped).collect(),
+        combine(self, next, |left, right| {
+            let mut devices = left.devices;
+            devices.extend(right.devices);
+            let mut hosts = left.hosts;
+            hosts.extend(right.hosts);
+            let mut identities = left.identities;
+            identities.extend(right.identities);
+            let mut frozen = left.frozen;
+            frozen.extend(right.frozen);
+            let mut cached = left.cached;
+            cached.extend(right.cached);
+            Parts {
+                edges: left
+                    .terminals
+                    .iter()
+                    .flat_map(|from| right.heads.iter().map(|to| (from.clone(), to.clone())))
+                    .chain(left.edges)
+                    .chain(right.edges)
+                    .collect(),
+                nodes: left.nodes.into_iter().chain(right.nodes).collect(),
+                heads: left.heads,
+                terminals: right.terminals,
+                devices,
+                hosts,
+                identities,
+                frozen,
+                cached,
+                mapped: left.mapped.into_iter().chain(right.mapped).collect(),
+            }
         })
     }
 }
@@ -114,21 +123,29 @@ impl BitOr for Wire {
     /// `a | b`: two branches that do not touch. Whatever comes in reaches both,
     /// and whatever leaves either one leaves here.
     fn bitor(self, other: Wire) -> Wire {
-        combine(self, other, |left, right| Parts {
-            nodes: left.nodes.into_iter().chain(right.nodes).collect(),
-            edges: left.edges.into_iter().chain(right.edges).collect(),
-            heads: left.heads.into_iter().chain(right.heads).collect(),
-            terminals: left.terminals.into_iter().chain(right.terminals).collect(),
-            devices: left.devices.into_iter().chain(right.devices).collect(),
-            hosts: left.hosts.into_iter().chain(right.hosts).collect(),
-            identities: left
-                .identities
-                .into_iter()
-                .chain(right.identities)
-                .collect(),
-            frozen: left.frozen.into_iter().chain(right.frozen).collect(),
-            cached: left.cached.into_iter().chain(right.cached).collect(),
-            mapped: left.mapped.into_iter().chain(right.mapped).collect(),
+        combine(self, other, |left, right| {
+            let mut devices = left.devices;
+            devices.extend(right.devices);
+            let mut hosts = left.hosts;
+            hosts.extend(right.hosts);
+            let mut identities = left.identities;
+            identities.extend(right.identities);
+            let mut frozen = left.frozen;
+            frozen.extend(right.frozen);
+            let mut cached = left.cached;
+            cached.extend(right.cached);
+            Parts {
+                nodes: left.nodes.into_iter().chain(right.nodes).collect(),
+                edges: left.edges.into_iter().chain(right.edges).collect(),
+                heads: left.heads.into_iter().chain(right.heads).collect(),
+                terminals: left.terminals.into_iter().chain(right.terminals).collect(),
+                devices,
+                hosts,
+                identities,
+                frozen,
+                cached,
+                mapped: left.mapped.into_iter().chain(right.mapped).collect(),
+            }
         })
     }
 }
@@ -145,14 +162,10 @@ fn combine(left: Wire, right: Wire, join: impl FnOnce(Parts, Parts) -> Parts) ->
 
 /// Gives `what` to the nodes that did not already have something of that half:
 /// the "innermost one wins" rule, written once for both.
-fn fill<T: Clone>(nodes: &[(NodeId, Arc<dyn Node>)], placed: &mut Vec<(NodeId, T)>, what: T) {
-    let unplaced: Vec<NodeId> = nodes
-        .iter()
-        .map(|(id, _)| id)
-        .filter(|id| !placed.iter().any(|(already, _)| already == *id))
-        .cloned()
-        .collect();
-    placed.extend(unplaced.into_iter().map(|id| (id, what.clone())));
+fn fill<T: Clone>(nodes: &[(NodeId, Arc<dyn Node>)], placed: &mut HashMap<NodeId, T>, what: T) {
+    for (id, _) in nodes {
+        placed.entry(id.clone()).or_insert(what.clone());
+    }
 }
 
 impl Wire {
