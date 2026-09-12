@@ -6,6 +6,7 @@
 //! Valdes, Tarjan and Lawler, SIAM J. Comput. 11(2), 1982.
 
 use crate::{Checked, Graph, NodeId, Plan};
+use std::collections::HashMap;
 
 /// The shape of a subset, topologically ordered and always closed under paths.
 pub(super) fn decompose<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Plan {
@@ -45,6 +46,9 @@ fn step(graph: &Graph<Checked>, node: &NodeId) -> Plan {
 
 /// The undirected components of the subgraph, each keeping topological order.
 fn components<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Vec<Vec<&'g NodeId>> {
+    // Walked and not probed: asking every pair whether there is an edge is
+    // quadratic per level, and a node already carries its own neighbours.
+    let at: HashMap<&NodeId, usize> = nodes.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let mut unassigned: Vec<bool> = vec![true; nodes.len()];
     let mut out = Vec::new();
 
@@ -57,8 +61,12 @@ fn components<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Vec<Vec<&'
         let mut frontier = vec![start];
 
         while let Some(i) = frontier.pop() {
-            for j in 0..nodes.len() {
-                if unassigned[j] && adjacent(graph, nodes[i], nodes[j]) {
+            let neighbours = graph
+                .successors(nodes[i])
+                .chain(graph.predecessors(nodes[i]));
+            for id in neighbours {
+                let Some(&j) = at.get(id) else { continue };
+                if unassigned[j] {
                     unassigned[j] = false;
                     group.push(j);
                     frontier.push(j);
@@ -70,11 +78,6 @@ fn components<'g>(graph: &'g Graph<Checked>, nodes: &[&'g NodeId]) -> Vec<Vec<&'
         out.push(group.into_iter().map(|i| nodes[i]).collect());
     }
     out
-}
-
-/// Whether there is an edge between the two, in either direction.
-fn adjacent(graph: &Graph<Checked>, a: &NodeId, b: &NodeId) -> bool {
-    graph.successors(a).any(|s| s == b) || graph.successors(b).any(|s| s == a)
 }
 
 /// Where the sequence splits: the smallest series cut, if there is one.
