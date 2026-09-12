@@ -3,7 +3,7 @@
 //!
 //! `Opaque(x)` is the exception, asked for by hand so it never happens by accident.
 
-use crate::frame::PyFrame;
+use crate::data::PyFrame;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};

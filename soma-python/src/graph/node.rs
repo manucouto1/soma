@@ -4,7 +4,7 @@
 //! `Ctx` is a `#[pyclass]` and not a dict: it is the core's concept crossing the
 //! seam, handed by type rather than by agreeing on keys.
 
-use crate::value::{PyOpaque, from_py, to_py};
+use super::value::{PyOpaque, from_py, to_py};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use somatize_core::{Ctx, Device, Node, NodeError, Value};

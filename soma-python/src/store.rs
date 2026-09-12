@@ -5,7 +5,7 @@
 //! map of tensors and otherwise everybody writes their own `torch.save`.
 
 use crate::codec::{pack, unpack};
-use crate::value;
+use crate::graph::{to_be_kept, to_py};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
@@ -146,7 +146,7 @@ impl PyStore {
         what: &Bound<'_, PyAny>,
         meta: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<String> {
-        let written = pack(&value::to_be_kept(what)?).map_err(PyValueError::new_err)?;
+        let written = pack(&to_be_kept(what)?).map_err(PyValueError::new_err)?;
         let bytes =
             bytes_of(&written).map_err(|e| PyValueError::new_err(e.message().to_string()))?;
         let digest = self.inner.put(&bytes).map_err(failed)?;
@@ -170,7 +170,7 @@ impl PyStore {
         };
         let kept = value_of(&bytes).map_err(|e| PyValueError::new_err(e.message().to_string()))?;
         let alive = unpack(&kept).map_err(PyValueError::new_err)?;
-        value::to_py(py, &alive).map(Some)
+        to_py(py, &alive).map(Some)
     }
 
     fn __repr__(&self) -> String {

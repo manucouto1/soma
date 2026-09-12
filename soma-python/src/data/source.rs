@@ -1,8 +1,8 @@
 //! A dataset, from Python.
 
-use crate::frame::PyFrame;
+use super::PyFrame;
+use crate::graph::from_py;
 use crate::store::PyStore;
-use crate::value;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use somatize_core::{Ctx, Node};
@@ -41,7 +41,7 @@ impl PySource {
     /// The rows a span names. The node's half, and the only one the engine
     /// calls.
     fn forward(&self, py: Python<'_>, input: &Bound<'_, PyAny>) -> PyResult<PyFrame> {
-        let span = value::from_py(input)?;
+        let span = from_py(input)?;
         // The GIL goes back while the file is read: a source is IO and decode,
         // and holding it would stop every other node in the wave.
         let out = py

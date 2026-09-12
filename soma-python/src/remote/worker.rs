@@ -5,7 +5,7 @@
 //! wire looks at.
 
 use crate::codec::Codecs;
-use crate::node::PyNode;
+use crate::graph::PyNode;
 use somatize_core::Packing;
 use std::time::Duration;
 
