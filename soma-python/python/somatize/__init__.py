@@ -30,8 +30,7 @@ can both see is how a training run written down on one is read back on another::
     trainer.load(store.recall("round/3"))
 """
 
-from somatize._dsl import Node
-from somatize._graph import Graph
+from somatize._graph import Graph, Node
 from somatize._remote import Broker, Worker
 from somatize._somatize import (
     Bound,

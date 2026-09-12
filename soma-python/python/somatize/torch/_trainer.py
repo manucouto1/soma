@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from somatize._graph import Graph
     from somatize._remote import Broker
     from somatize._somatize import Store
-    from somatize._stage import Stage
+    from somatize._graph.stage import Stage
     from somatize.torch._learning import Learning
 
 #: One example: what goes in, and what should come out.
@@ -41,7 +41,7 @@ Objective = Callable[[Any, Any], "_torch.Tensor"]
 import torch
 
 from somatize import Opaque
-from somatize._stage import around, stages, takes_a_gradient
+from somatize._graph.stage import around, stages, takes_a_gradient
 from somatize.torch._freeze import freeze
 from somatize.torch._learning import envelope, gradient, leaf
 from somatize.torch._params import parameters

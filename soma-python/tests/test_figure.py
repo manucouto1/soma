@@ -10,7 +10,8 @@ import pytest
 
 from conftest import Add, Identity
 from somatize import Graph, Node
-from somatize import _figure, _theme
+from somatize import _theme
+from somatize._graph import figure as _figure
 
 
 def placed(g):

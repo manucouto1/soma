@@ -12,7 +12,7 @@ import textwrap
 import pytest
 
 from somatize import Graph, Node
-from somatize._declaration import CannotDeclare, digest, written
+from somatize._identity.declaration import CannotDeclare, digest, written
 
 
 class Embed(Node):
@@ -82,7 +82,7 @@ def test_a_set_is_written_down_in_an_order_of_its_own():
     here = digest(Holds(tags={"zebra", "apple", "mango"}))
     there = in_another_process(
         """
-        from somatize._declaration import digest
+        from somatize._identity.declaration import digest
         class Holds:
             def __init__(self, **held): self.__dict__.update(held)
         print(digest(Holds(tags={"zebra", "apple", "mango"})))
@@ -96,7 +96,7 @@ def test_what_a_node_holds_is_the_same_text_in_another_process():
     here = digest(Holds(h=[Helper(1), Helper(2)], conf={"b": 2, "a": 1}, dim=512))
     there = in_another_process(
         """
-        from somatize._declaration import digest
+        from somatize._identity.declaration import digest
         class Helper:
             def __init__(self, k=1): self.k = k
         class Holds:

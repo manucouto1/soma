@@ -220,13 +220,13 @@ def _declared(graph: "Graph") -> dict[str, str]:
     """What each node was built with, in words. For reading and not for
     comparing: a node whose declaration could not be written down has none, and
     that is already said by its absence from the digests."""
-    from somatize import _declaration
+    from somatize._identity import declaration
 
     said: dict[str, str] = {}
     for node in graph.nodes():
         try:
-            said[node] = _declaration.written(graph.implementation(node))
-        except _declaration.CannotDeclare:
+            said[node] = declaration.written(graph.implementation(node))
+        except declaration.CannotDeclare:
             pass
     return said
 

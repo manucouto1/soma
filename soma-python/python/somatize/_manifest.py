@@ -28,7 +28,7 @@ import struct
 import sys
 from typing import Any, Callable
 
-from somatize._fingerprint import CannotVersion, fingerprint
+from somatize._identity.fingerprint import CannotVersion, fingerprint
 
 __all__ = ["KIND", "DifferentVersion", "pack", "unpack"]
 
@@ -54,7 +54,7 @@ class _Notes(pickle.Pickler):
 
     def reducer_override(self, obj: Any) -> Any:
         if isinstance(obj, type):
-            from somatize._fingerprint import _is_yours
+            from somatize._identity.fingerprint import _is_yours
 
             if _is_yours(obj):
                 self.classes[f"{obj.__module__}:{obj.__qualname__}"] = fingerprint(obj)

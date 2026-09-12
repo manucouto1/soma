@@ -8,7 +8,7 @@ never asked of a node.
 import pytest
 
 from somatize import Graph, Node
-from somatize._stage import Held, Tap, around, stages
+from somatize._graph.stage import Held, Tap, around, stages
 
 from conftest import Add, Identity, Mean
 

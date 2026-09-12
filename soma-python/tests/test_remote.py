@@ -512,7 +512,7 @@ def test_a_worker_that_gets_nothing_is_told_nothing():
 
 def test_a_graph_run_in_pieces_keeps_the_worker_it_had():
     # Each stage provisions the whole graph, so the objects over there survive.
-    from somatize._stage import stages
+    from somatize._graph.stage import stages
 
     how_many = HowManyTimes()
     g = Graph.somatize(

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
-from somatize._dsl import Node
+from somatize._graph.dsl import Node
 from somatize._somatize import Ctx, Opaque
 
 if TYPE_CHECKING:

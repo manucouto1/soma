@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
-from somatize import _dsl
+from somatize._graph import dsl
 from somatize._somatize import Graph as _RustGraph
 from somatize._remote import Broker, Worker, _runtime
 from somatize._somatize import Store
@@ -51,12 +51,12 @@ class Graph(_RustGraph):
         answers. What cannot be written down the same way in two processes is
         passed over here and refused in `_check_it_was_obeyed`.
         """
-        from somatize import _declaration
+        from somatize._identity import declaration
 
         node_id = super().node(*args)
         try:
-            self.declared_as(node_id, _declaration.digest(self.implementation(node_id)))
-        except _declaration.CannotDeclare:
+            self.declared_as(node_id, declaration.digest(self.implementation(node_id)))
+        except declaration.CannotDeclare:
             pass
         return node_id
 
@@ -68,9 +68,9 @@ class Graph(_RustGraph):
         `somatize.torch.architecture` reads off the modules it holds. `overlay`
         lays what **happened** over what was declared, `{node: [flag, ...]}`.
         """
-        from somatize import _figure
+        from somatize._graph import figure
 
-        return _figure.figure(self, overlay, inside)
+        return figure.figure(self, overlay, inside)
 
     def _repr_mimebundle_(
         self,
@@ -84,9 +84,9 @@ class Graph(_RustGraph):
         read, and outside a notebook — in all three the cell falls back to
         `__repr__`, and `figure()` by hand still draws.
         """
-        from somatize import _figure
+        from somatize._graph import figure
 
-        if len(self) > _figure.TOO_MANY:
+        if len(self) > figure.TOO_MANY:
             return None
         try:
             drawn = self.figure()
@@ -150,10 +150,10 @@ class Graph(_RustGraph):
         if store is None:
             return stamping
 
-        from somatize import _environment
+        from somatize._graph import environment
 
-        said = _environment.environment()
-        name = _environment.named(said)
+        said = environment.environment()
+        name = environment.named(said)
 
         # Bound and not claimed: two runs in the same environment write the same
         # reading, so a claim would be asking who won a race with no loser. And
@@ -161,7 +161,7 @@ class Graph(_RustGraph):
         # be losing the work to save the label.
         try:
             kept = store if isinstance(store, Store) else Store(str(store))
-            kept.keep(f"{_environment.WHERE}/{name}", said)
+            kept.keep(f"{environment.WHERE}/{name}", said)
         except Exception as why:  # noqa: BLE001
             print(f"the environment could not be written down: {why}", file=sys.stderr)
 
@@ -218,7 +218,7 @@ class Graph(_RustGraph):
         on the weights, so two checkpoints of one class share a name and the
         wrong tensor comes back with no error and no warning.
         """
-        from somatize import _declaration
+        from somatize._identity import declaration
 
         if not self.cached():
             return
@@ -232,9 +232,9 @@ class Graph(_RustGraph):
             if node_id in declared:
                 continue
             try:
-                _declaration.written(self.implementation(node_id))
+                declaration.written(self.implementation(node_id))
                 continue
-            except _declaration.CannotDeclare as why:
+            except declaration.CannotDeclare as why:
                 raise ValueError(
                     f"`{node_id}` is kept, or feeds something that is, and what "
                     f"it was built with cannot be written down: {why}. That "
@@ -307,14 +307,14 @@ class Graph(_RustGraph):
         return share
 
     @classmethod
-    def somatize(cls, topology: _dsl.Topology) -> Graph:
+    def somatize(cls, topology: dsl.Topology) -> Graph:
         """Materializes an expression into an executable graph.
 
         You think it, Soma somatizes it::
 
             Graph.somatize(Source() >> (Left() | Right()) >> Mean())
         """
-        return _dsl.somatize(cls, topology)
+        return dsl.somatize(cls, topology)
 
 
 def _has_state(implementation: object) -> bool:

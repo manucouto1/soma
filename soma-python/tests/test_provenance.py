@@ -12,7 +12,7 @@ import types
 import pytest
 
 from somatize import Graph, Node, Store
-from somatize import _environment
+from somatize._graph import environment
 
 
 class Embed(Node):
@@ -63,7 +63,7 @@ def test_a_value_says_what_it_was_produced_against(kept):
     # A fingerprint stops at what is installed, so two interpreters name alike.
     said = said_of(kept())
 
-    assert said["env"] == _environment.named(_environment.environment())
+    assert said["env"] == environment.named(environment.environment())
 
 
 def test_the_environment_is_written_out_in_full_beside_its_digest(kept):
@@ -71,9 +71,9 @@ def test_the_environment_is_written_out_in_full_beside_its_digest(kept):
     store = kept()
     said = said_of(store)
 
-    reading = store.recall(f"{_environment.WHERE}/{said['env']}")
+    reading = store.recall(f"{environment.WHERE}/{said['env']}")
     assert reading["python"], reading
-    assert reading == _environment.environment()
+    assert reading == environment.environment()
 
 
 def test_nobody_has_to_ask_for_any_of_it(kept):
@@ -107,7 +107,7 @@ def test_two_runs_in_one_environment_write_one_reading(kept, tmp_path):
     kept()
     store = kept()
 
-    readings = [b for b in store.bound() if b.name.startswith(f"{_environment.WHERE}/")]
+    readings = [b for b in store.bound() if b.name.startswith(f"{environment.WHERE}/")]
     assert len(readings) == 1, [b.name for b in readings]
 
 
@@ -129,13 +129,13 @@ def test_what_is_installed_is_read_once_and_not_once_per_run(monkeypatch):
     monkeypatch.setattr(about, "packages_distributions", counting_scan)
     monkeypatch.setattr(about, "version", counting_version)
     # The count only means anything from cold, and `cache_clear` is the cache's.
-    _environment._installed.cache_clear()
-    _environment._version.cache_clear()
+    environment._installed.cache_clear()
+    environment._version.cache_clear()
     try:
-        first, second = _environment.environment(), _environment.environment()
+        first, second = environment.environment(), environment.environment()
     finally:
-        _environment._installed.cache_clear()
-        _environment._version.cache_clear()
+        environment._installed.cache_clear()
+        environment._version.cache_clear()
 
     assert first == second
     assert len(scans) == 1, f"scanned {len(scans)} times"
@@ -144,21 +144,21 @@ def test_what_is_installed_is_read_once_and_not_once_per_run(monkeypatch):
 
 def test_a_module_imported_after_the_first_reading_is_still_in_the_next(monkeypatch):
     # Only what is installed is frozen: the process reaches for more as it runs.
-    monkeypatch.setattr(_environment, "_installed", lambda: {"nothing": ["pytest"]})
+    monkeypatch.setattr(environment, "_installed", lambda: {"nothing": ["pytest"]})
 
-    before = _environment.environment()
+    before = environment.environment()
     assert "pytest" not in before
 
     monkeypatch.setitem(sys.modules, "nothing", types.ModuleType("nothing"))
-    assert "pytest" in _environment.environment()
+    assert "pytest" in environment.environment()
 
 
 def test_the_environment_is_the_same_name_twice(tmp_path):
     # Over JSON with sorted keys, so it is a function of what is in it.
-    assert _environment.named(_environment.environment()) == _environment.named(
-        _environment.environment()
+    assert environment.named(environment.environment()) == environment.named(
+        environment.environment()
     )
-    assert json.dumps(_environment.environment(), sort_keys=True)
+    assert json.dumps(environment.environment(), sort_keys=True)
 
 
 def test_a_run_with_nowhere_to_keep_things_says_nothing_about_anything(tmp_path):

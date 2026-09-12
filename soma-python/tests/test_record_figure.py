@@ -9,7 +9,7 @@ import math
 import pytest
 
 from somatize import Graph, Node, Recorder, Store, _theme
-from somatize import _figure as graph_figure
+from somatize._graph import figure as graph_figure
 from somatize.record import Live, progress, spent
 from somatize.record import _figure as drawn
 

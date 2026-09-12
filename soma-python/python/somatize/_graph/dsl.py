@@ -151,9 +151,9 @@ class Node(Topology, ABC):
         32)` and `Layer(in_=64, out=32)` are one declaration.
         """
         super().__init_subclass__(**said)
-        from somatize import _declaration
+        from somatize._identity import declaration
 
-        _declaration.remember_what_built_it(cls)
+        declaration.remember_what_built_it(cls)
 
     @abstractmethod
     def forward(self, input: Any, ctx: Ctx) -> Any:
@@ -214,11 +214,11 @@ def _note_the_code(g: "Graph", node_id: str, obj: object) -> None:
     silence, so it is compared on a hit and said on `stderr`. Only for what is
     kept, since computing it means parsing an AST.
     """
-    from somatize import _fingerprint
+    from somatize._identity import fingerprint
 
     try:
-        g.written_as(node_id, _fingerprint.digest(type(obj)))
-    except _fingerprint.CannotVersion:
+        g.written_as(node_id, fingerprint.digest(type(obj)))
+    except fingerprint.CannotVersion:
         pass
 
 

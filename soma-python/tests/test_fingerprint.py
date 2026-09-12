@@ -11,7 +11,7 @@ import textwrap
 
 import pytest
 
-from somatize._fingerprint import CannotVersion, bill, digest, fingerprint
+from somatize._identity.fingerprint import CannotVersion, bill, digest, fingerprint
 
 BASE = """
     from somatize import Node
@@ -87,7 +87,7 @@ def test_the_fingerprint_does_not_depend_on_the_process(tmp_path):
     program = (
         "import sys; sys.path.insert(0, %r)\n"
         "from net import Filter\n"
-        "from somatize._fingerprint import digest\n"
+        "from somatize._identity.fingerprint import digest\n"
         "print(digest(Filter))" % str(tmp_path)
     )
 
