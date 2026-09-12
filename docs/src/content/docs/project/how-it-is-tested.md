@@ -20,6 +20,14 @@ soma-tree/tests/{unit,end_to_end}/main.rs
 soma-fabric/wire/tests/{unit,worker}/main.rs
 ```
 
+The Python suite mirrors the same shape, which is one file per subject inside the
+folder the subject lives in — `tests/graph/test_figure.py` beside
+`somatize/_graph/figure.py`, `tests/remote/test_remote.py` beside
+`somatize/remote/`. What has no folder in the source has none here either:
+`test_store.py`, `test_cache.py`, `test_bucket.py`, `test_foreseen.py` and
+`test_stubs.py` sit at the top, next to the `conftest.py` every one of them
+reads.
+
 ## The five gates
 
 ```bash
@@ -32,13 +40,13 @@ conda activate mos && cd soma-python && maturin develop && python -m pytest test
 SOMA_CLUSTER=1 python -m pytest tests/cluster -q          # opt-in
 ```
 
-Measured on 27 August 2026:
+Measured on 12 September 2026:
 
 | gate | result | time |
 |---|---|---|
-| `cargo test --workspace` | **803 passed**, 4 ignored | ~10 s warm |
+| `cargo test --workspace` | **818 passed**, 5 ignored | ~10 s warm |
 | clippy · fmt · `cargo doc` | clean, **0 warnings** | ~5 s |
-| `pytest tests/` | **883 passed**, 41 skipped, 1 xfailed | 2:10–3:15 |
+| `pytest tests/` | **889 passed**, 15 skipped, 1 xfailed | 2:15–3:05 |
 | `pytest tests/cluster` | 26 passed | **13–25 min** |
 
 `uv run` and not bare `cargo`: PyO3 refuses the system interpreter, which is

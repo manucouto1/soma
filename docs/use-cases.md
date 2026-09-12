@@ -321,7 +321,7 @@ let (graph, catalog) = (filter("source", Add(1.0))
 .somatize()?;
 ```
 
-Status: **closed**. Same tests, plus `build.rs` and `test_dsl.py`.
+Status: **closed**. Same tests, plus `build.rs` and `graph/test_dsl.py`.
 
 `>>` chains, `|` opens branches, and a `>>` after some open branches closes them
 — which is CU4's fan-in: the node on the right receives the map. The expression
@@ -502,7 +502,7 @@ returning (and once at the graph's input).
 
 ### The pattern, tested end to end
 
-`soma-python/tests/test_pipeline_torch.py` assembles a four-node pipeline —
+`soma-python/tests/torch/test_pipeline_torch.py` assembles a four-node pipeline —
 lemmatizer (no gradients) → encoder → bottleneck → LSTM classifier — and
 **trains** it: 12,571 parameters, the loss drops from 1.09 to 0.005 in 40 steps.
 It is in the tests in full because besides checking, it documents the pattern.
@@ -755,7 +755,7 @@ is lent as `&dyn Driver` to both threads and serves two requests at once.
 - [x] two branches can keep the driver busy at the same time
 - [x] a wave that is the whole plan returns the map of its leaves
 
-**Python** (`soma-python/tests/test_waves.py`)
+**Python** (`soma-python/tests/graph/test_waves.py`)
 - [x] the engine releases the GIL — in another process, with a deadline
 - [x] two and three branches really run at once, **without a driver**: the
       rendezvous resolves, therefore both are in flight
@@ -891,7 +891,7 @@ three things have to happen, and the ambient context only affects the third:
 | the **input** is there | `x.to(dev)` | every forward |
 | what is **created inside** is born there | explicit `device=` | every forward |
 
-The counterexample was already in the repo: `test_pipeline_torch.py` creates the
+The counterexample was already in the repo: `torch/test_pipeline_torch.py` creates the
 index tensor with `torch.tensor(rows)` inside the `forward`. With the `Embedding`
 moved to cuda, that blows up with *"Expected all tensors to be on the same
 device"*, and no `set_device` fixes it.
@@ -952,7 +952,7 @@ training end to end.
 - [x] a wave's branches see different devices, each on its own thread
 - [x] placing changes neither the plan, nor the graph, nor what it produces
 
-**Python** (`soma-python/tests/test_device.py`)
+**Python** (`soma-python/tests/graph/test_device.py`)
 - [x] `.on()` and `place()` give the same graph, and `.named` and `.on` commute
 - [x] placing afterwards in a loop, and replacing overwrites the previous one
 - [x] placing a node that does not exist fails, and each bad name with its warning
@@ -1113,7 +1113,7 @@ wire at every step.
 
 ### Questionnaire
 
-**Python** (`soma-python/tests/test_trainer.py`)
+**Python** (`soma-python/tests/torch/test_trainer.py`)
 - [x] `parameters(g)` collects from every node that has any and skips those that
       do not; in declaration order; without repeating a shared module
 - [x] a graph without parameters fails **when building the Trainer**
@@ -1167,8 +1167,8 @@ g.forward(x, workers={"gpu-box": Worker.at("gpu-box:7000",
 Status: **closed**. A crate of its own — `transport`, which left for
 `soma-fabric/wire` after CU27 — and the generic worker in `somatize.worker`. 74
 tests in it — 49 of the worker, 22 of the protocol, 3 of the artifact — plus
-`test_remote.py` (37),
-`test_integration.py` (17), `test_manifest.py` (13) and `test_fingerprint.py`
+`remote/test_remote.py` (37),
+`remote/test_integration.py` (17), `remote/test_manifest.py` (13) and `identity/test_fingerprint.py`
 (13) in Python.
 
 It comes in two halves. The first is in the core and adds three things: `Host` —
@@ -1180,7 +1180,7 @@ knowing.
 
 The benefit is measurable here, with one machine and no cluster: **two Python
 nodes in a wave interleave but do not overlap**, because of the GIL, and
-`test_waves.py` already said so as a known limitation. In two processes they
+`graph/test_waves.py` already said so as a known limitation. In two processes they
 overlap, and there is a test that makes them prove it by meeting in a file.
 
 ### The question: who resolves the implementations?
@@ -1346,8 +1346,8 @@ leaves its seat)
       keeps its catalog from one client to the next
 - [x] two simultaneous connections against the same standing worker
 
-**Python** (`test_remote.py`, `test_integration.py`, `test_manifest.py`,
-`test_fingerprint.py`)
+**Python** (`remote/test_remote.py`, `remote/test_integration.py`, `remote/test_manifest.py`,
+`identity/test_fingerprint.py`)
 - [x] `.at()` sends the whole piece, the innermost one wins, and the order of
       `.on()` and `.at()` does not matter
 - [x] a worker with the project receives **only names and state**, and the code
@@ -1686,7 +1686,7 @@ two of them were **wrong numbers**, not rough edges:
   wrong place stayed silent until somebody added a directory to the call —
   possibly in production. It is asked wherever a cache is declared.
 
-And two more, found writing the worked example that is now `test_pretraining.py`
+And two more, found writing the worked example that is now `torch/test_pretraining.py`
 — which is the argument for writing one:
 
 - **`Trainer` had no `store=`.** `step` called `graph.forward(input)` and nothing
@@ -1923,7 +1923,7 @@ a reader here by definition, so refusing it is the honest answer.
 
 ### Questionnaire
 
-**Cutting the graph** (`soma-python/tests/test_stage.py`, no torch anywhere in it)
+**Cutting the graph** (`soma-python/tests/graph/test_stage.py`, no torch anywhere in it)
 - [x] another host cuts, a node somebody trains cuts, and nobody saying so does
       not
 - [x] two hosts side by side are **one** stage, and the wave is still inside it
@@ -1945,7 +1945,7 @@ a reader here by definition, so refusing it is the honest answer.
 - [x] a stage provisions the **whole** graph and not its half
 - [x] the stages run to what the whole graph runs to
 
-**The trainer** (`soma-python/tests/test_learning.py`)
+**The trainer** (`soma-python/tests/torch/test_learning.py`)
 - [x] the input becomes a leaf and the node never finds out
 - [x] an ordinary value is the activation, an envelope is a gradient, and a map
       of them is summed
@@ -1965,7 +1965,7 @@ a reader here by definition, so refusing it is the honest answer.
 - [x] the same weights in two optimizers is refused
 - [x] the four techniques, each with the control in the table above
 
-**Driving it** (`soma-python/tests/test_trainer.py`)
+**Driving it** (`soma-python/tests/torch/test_trainer.py`)
 - [x] a cut graph trains to the same numbers as the whole one, weights included
 - [x] it is driven in stages only when something is trained where it runs
 - [x] what is above a trained node gets its gradient through it, and nobody
@@ -2085,7 +2085,7 @@ was handed a list of floats the day somebody placed its producer elsewhere.
 - [x] a worker that does not pack hands its node what it was sent, and the
       failure is quiet — which is why nothing installs one end without the other
 
-**From Python** (`soma-python/tests/test_remote.py`)
+**From Python** (`soma-python/tests/remote/test_remote.py`)
 - [x] an opaque nobody can write down still does not leave, and says which type
       it was and how to say so
 - [x] one produced over there that nobody can write down stays there
@@ -2166,7 +2166,7 @@ run of groups of one.
 
 ### Questionnaire
 
-**The group** (`soma-python/tests/test_trainer.py`)
+**The group** (`soma-python/tests/torch/test_trainer.py`)
 - [x] a group of steps comes out where one step over all of them does
 - [x] the optimizer moves once per group and not once per step
 - [x] a group of one is what there was before it could be said, loss for loss and
@@ -2177,7 +2177,7 @@ run of groups of one.
 - [x] closing a group that is not open does nothing and says so
 - [x] a group is a whole number of steps and at least one
 
-**Across a cut** (`test_trainer.py` in one process, `test_learning.py` in two)
+**Across a cut** (`torch/test_trainer.py` in one process, `torch/test_learning.py` in two)
 - [x] a cut graph accumulates in step with the whole one, weights included
 - [x] the one trained beside the node does not move until the group closes either
 - [x] closing a group across a cut reaches it, with no step and no gradient
@@ -2259,7 +2259,7 @@ better.
 
 ### Questionnaire
 
-**What it exports** (`soma-python/tests/test_federated.py`)
+**What it exports** (`soma-python/tests/torch/test_federated.py`)
 - [x] the weights node by node, and a node with none is simply not in there
 - [x] a node that says what its weights are called is asked by name, and one that
       does not is asked in order
@@ -2408,7 +2408,7 @@ function's to make: `fedavg` takes whatever list it is handed.
 - [x] against the mutant written as `resolve` then `bind`, seven of the eight
       racers were told they had it
 
-**The round** (`soma-python/tests/test_round.py`)
+**The round** (`soma-python/tests/torch/test_round.py`)
 - [x] the only client of a round averages it itself, and publishes it
 - [x] a client that arrives after the average finds it and does not wait
 - [x] two runs sharing a directory are two runs, and so are two rounds of one
@@ -2518,7 +2518,7 @@ core's.
 
 ### Questionnaire
 
-**Cutting a batch** (`soma-python/tests/test_trainer.py`)
+**Cutting a batch** (`soma-python/tests/torch/test_trainer.py`)
 - [x] a batch in pieces comes out where the whole one does
 - [x] the optimizer still moves once a step, and `every` and `micro` multiply
 - [x] the loss it gives back is still the number the whole batch would have said
@@ -2675,7 +2675,7 @@ name you have to remember for nothing.
 `grep -ri 'kfold|cross.?valid|stratif'` over the original: **zero hits**. This is
 the first piece written with no old version pulling at it.
 
-**The cut** (`soma-study/tests/unit/partition.rs`, `test_partition.py`)
+**The cut** (`soma-study/tests/unit/partition.rs`, `study/test_partition.py`)
 - [x] k folds are a partition: every sample held out exactly once, never held out
       and training at once
 - [x] what does not divide is spread one at a time (10 over 3 is 4-3-3)
@@ -2751,7 +2751,7 @@ That is the shape of the loop, and the loop belongs to whoever writes it.
 
 ### Questionnaire — the pruner
 
-**The schemes** (`soma-study/tests/unit/pruner/`, `test_pruner.py`)
+**The schemes** (`soma-study/tests/unit/pruner/`, `study/test_pruner.py`)
 - [x] the median drops what is behind the finished trials and keeps what is not,
       and a trial that ties is not pruned for tying
 - [x] `warmup` buys a slow starter its epochs; `startup` stops the first trial to
@@ -2767,7 +2767,7 @@ That is the shape of the loop, and the loop belongs to whoever writes it.
 - [x] going through the enum judges exactly the same as not going through it
 - [x] every reason says enough to act on without the curve in front of you
 
-**And the point of it** (`test_pruner.py`)
+**And the point of it** (`study/test_pruner.py`)
 - [x] **a pruned trial simply stops being stepped** — no callback, no flag, no
       `trainer.stop()`
 - [x] one that is holding its own runs to the end, same loop, same trainer
@@ -2823,13 +2823,13 @@ would otherwise need a `Study` type to hold.
 
 ### Questionnaire — the sampler
 
-**The space** (`soma-study/tests/unit/space.rs`, `test_sampler.py`)
+**The space** (`soma-study/tests/unit/space.rs`, `study/test_sampler.py`)
 - [x] the knobs keep declaration order, which is what a grid and a name depend on
 - [x] a duplicate name, an empty choice, a reversed range and a logarithmic range
       starting at zero are all refused where they were written
 - [x] a space is built up and every call gives back a new one
 
-**The schemes** (`soma-study/tests/unit/sampler/`, `test_sampler.py`)
+**The schemes** (`soma-study/tests/unit/sampler/`, `study/test_sampler.py`)
 - [x] a grid walks every combination exactly once, takes **both ends** of a
       range, takes a narrow `int` whole, and then answers `None`
 - [x] the same seed and index give the same point however it is asked for —
@@ -2999,7 +2999,7 @@ copied `study/`, so the cluster images had not been rebuildable since CU17.
 
 ### Questionnaire
 
-**Handing out the work** (`test_study.py`, `tests/cluster/test_searching.py`)
+**Handing out the work** (`study/test_study.py`, `tests/cluster/test_searching.py`)
 - [x] a trial somebody claimed is not claimable twice, and the loser goes on
 - [x] four processes over one directory run every trial exactly once
 - [x] and what they searched is what one machine alone would have searched
@@ -3022,7 +3022,7 @@ copied `study/`, so the cluster images had not been rebuildable since CU17.
 - [x] the curve is watchable while it is still being drawn
 - [x] a retry is the next attempt and whoever reads keeps the higher
 
-**Which way is better, which the number does not say** (`test_study.py`)
+**Which way is better, which the number does not say** (`study/test_study.py`)
 - [x] a score carries the direction it was searched in
 - [x] a trial claimed and never reported still says which way it looked
 - [x] a study nobody told answers `None` rather than guessing `min`
@@ -3286,7 +3286,7 @@ The core still does not learn to draw. It is asked for the fact.
 
 ### Questionnaire
 
-**Where the boxes land** (`test_figure.py`, over `boxes`, which is pure)
+**Where the boxes land** (`graph/test_figure.py`, over `boxes`, which is pure)
 - [x] a wave puts its branches side by side, and a sequence stacks its steps
 - [x] a wave is framed and a sequence is not
 - [x] a remote frames its slice, says the host, and contains what it framed
@@ -3713,7 +3713,7 @@ any of these numbers mean, which is the whole of CU21.
 - [x] and the next `forward` still starts a new record
 - [x] rewriting says the same thing about the same facts
 
-**Read back** (`soma-python/tests/test_record.py`)
+**Read back** (`soma-python/tests/record/test_record.py`)
 - [x] a store says which runs it holds, and what is not a run is not read as one
 - [x] a store nobody recorded into says so rather than failing
 - [x] every `forward` comes back in order, with its numbers as numbers
@@ -3727,7 +3727,7 @@ any of these numbers mean, which is the whole of CU21.
 - [x] only the last N can be asked for, because each costs a fetch
 - [x] a node that was read back is not averaged as a fast one
 
-**From Python** (`soma-python/tests/test_watching.py`)
+**From Python** (`soma-python/tests/record/test_watching.py`)
 - [x] a fact is a `dict` of text, and what is printed is what is written
 - [x] a list of watchers is told, and something that is not callable is refused
 - [x] a recorder nobody named is still findable
@@ -3867,14 +3867,14 @@ reason `finished` leaves pruned trials out.
 
 ### Questionnaire
 
-**Edges that would cross a node** (`soma-python/tests/test_figure.py`)
+**Edges that would cross a node** (`soma-python/tests/graph/test_figure.py`)
 - [x] an edge with something in the way is routed around it
 - [x] one with nothing in the way is still a straight arrow
 - [x] three routed edges do not share one lane
 - [x] a routed edge runs outside every box
 - [x] a segment is tested against a box exactly, not by sampling
 
-**Which knob mattered** (`soma-python/tests/test_study_figure.py`)
+**Which knob mattered** (`soma-python/tests/study/test_study_figure.py`)
 - [x] a knob that decides the score comes out near one
 - [x] one that never varied is zero, because that is no evidence
 - [x] a study with nothing to compare says nothing rather than guessing
@@ -3895,7 +3895,7 @@ reason `finished` leaves pruned trials out.
 - [x] a study that never said raises rather than drawing it backwards
 - [x] a direction nobody recognises is refused by the figure as well
 
-**One figure, two sources** (`soma-python/tests/test_record_figure.py`)
+**One figure, two sources** (`soma-python/tests/record/test_record_figure.py`)
 - [x] live and read back draw the same series, point for point
 - [x] a live view keeps one row per `forward` and not one per fact
 
@@ -4079,7 +4079,7 @@ what happened to it.)*
 - [x] one input alone says nothing, because there is nothing to compare
 - [x] the bounds are data here too
 
-**Measured and read back** (`soma-python/tests/test_health.py`)
+**Measured and read back** (`soma-python/tests/health/test_health.py`)
 - [x] **a diagnosis is taken from the record and not from the run**
 - [x] the same record answers differently under other thresholds
 - [x] a threshold nobody has is refused by name
@@ -4094,7 +4094,7 @@ what happened to it.)*
 - [x] a cadence measures fewer steps and says the same kind of thing
 - [x] **auditing does not change what the network computes**
 
-**What a node is made of** (`soma-python/tests/test_health.py`)
+**What a node is made of** (`soma-python/tests/health/test_health.py`)
 - [x] a node says what it is made of
 - [x] a skip connection is an edge and not an order
 - [x] a bottleneck is visible in the shapes
@@ -4110,7 +4110,7 @@ what happened to it.)*
 - [x] a recurrent cell says its output and not its hidden state
 
 **What was measured survives the steps that did not measure it**
-(`soma-python/tests/test_health.py`)
+(`soma-python/tests/health/test_health.py`)
 - [x] a number taken on the snapshot cadence is still in `seen` after steps that
       did not take it
 
@@ -4123,7 +4123,7 @@ fix is one word — merge rather than replace — and what found it was writing 
 example whose entire point was a leaking pair of branches, which is the third
 real bug the examples have paid for.
 
-**Drawn** (`soma-python/tests/test_figure.py`)
+**Drawn** (`soma-python/tests/graph/test_figure.py`)
 - [x] a node with an inside becomes a frame around it, and one without is drawn
       exactly as before
 - [x] a layer is drawn by what it is and not by its name
@@ -4135,7 +4135,7 @@ real bug the examples have paid for.
 - [x] the overlay marks the node without taking the fill
 - [x] a branch of a wave can be opened too
 
-**The data layer** (`soma-python/tests/test_data.py`)
+**The data layer** (`soma-python/tests/data/test_data.py`)
 - [x] an input the model is not using is found in one afternoon
 - [x] and the shares say how lopsided it is
 - [x] two channels that both carry it say nothing
@@ -4335,7 +4335,7 @@ not write its own record.
 - [x] and whoever normalises differently moves the bound
 - [x] a probe that measured no signal is not called healthy
 
-**Before a step is taken** (`soma-python/tests/test_health.py`)
+**Before a step is taken** (`soma-python/tests/health/test_health.py`)
 - [x] **a probe is one `forward` that was recorded and never trained**
 - [x] nothing is trained and no weight moves
 - [x] a signal growing where nothing normalises it is found before a step
@@ -4348,7 +4348,7 @@ not write its own record.
 - [x] a node holding no modules is not probed
 - [x] and a node whose modules never ran is said out loud
 
-**Scoring a candidate** (`soma-python/tests/test_proxies.py`)
+**Scoring a candidate** (`soma-python/tests/torch/test_proxies.py`)
 - [x] three of them never see a label
 - [x] and with a loss every one of them answers
 - [x] one that reads a loss and was given none says which
@@ -4445,7 +4445,7 @@ to be written.
 
 ### Questionnaire
 
-**Drawn** (`soma-python/tests/test_figure.py`)
+**Drawn** (`soma-python/tests/graph/test_figure.py`)
 - [x] **an edge routed around the drawing is still in the drawing**, and the
       arrowheads too
 - [x] a repeated block is a frame around its layers with the count on it, and
@@ -4454,7 +4454,7 @@ to be written.
 - [x] a layer that runs identical lanes is drawn with them behind it
 - [x] one lane is not several and draws nothing extra
 
-**What a node is made of** (`soma-python/tests/test_health.py`)
+**What a node is made of** (`soma-python/tests/health/test_health.py`)
 - [x] a repeated block of several layers puts its count on the block
 - [x] and a block that is one layer keeps its count inline
 - [x] **how many lanes a layer runs is read and never inferred**
@@ -4577,7 +4577,7 @@ with `top`, and inventing a row nobody had to send is not worth the line.
 
 ### Questionnaire
 
-**The fleet** (`soma-python/tests/test_record.py`)
+**The fleet** (`soma-python/tests/record/test_record.py`)
 - [x] a run says what each machine did
 - [x] and what it was waited on for
 - [x] a machine nobody sent anything to is not in it — there is no registry
@@ -4781,7 +4781,7 @@ the volume is shared between them and not with whoever runs the tests.
 
 ### Questionnaire
 
-**The rows** (`soma-data/tests/unit/`, `soma-python/tests/test_source.py`)
+**The rows** (`soma-data/tests/unit/`, `soma-python/tests/data/test_source.py`)
 - [x] a span is the rows it names
 - [x] the last span of a dataset is short, and one past the end is empty
 - [x] a span that crosses a row group still comes back as one frame
@@ -4791,7 +4791,7 @@ the volume is shared between them and not with whoever runs the tests.
 - [x] a column comes over as plain Python values, with no dataframe library
 - [x] a name nobody bound says so before anything runs
 
-**The version** (`soma-data/tests/unit/parquet.rs`, `soma-python/tests/test_source.py`)
+**The version** (`soma-data/tests/unit/parquet.rs`, `soma-python/tests/data/test_source.py`)
 - [x] it is what the store already knew, and costs one lookup and no bytes
 - [x] the same data under two names is the same version
 - [x] and different data under one name is a different version
@@ -5120,7 +5120,7 @@ The first attempt read the declaration off `vars(obj)`, and four tests fell
 over in a way worth writing down: **what a node holds is not what it was built
 with.** A node that counts its calls, caches a client on first use or moves a
 tensor onto a device has attributes that move **while the graph runs**, and a
-key made of those renames a node nobody touched. In `test_freeze.py` the
+key made of those renames a node nobody touched. In `torch/test_freeze.py` the
 encoder ran three times instead of once, because `calls` was in its own name.
 
 So it is captured at `__init__`, by `Node.__init_subclass__`, and never read
@@ -5192,7 +5192,7 @@ their weights makes that untrue.
 
 ### Questionnaire
 
-**Faithful: two declarations, two texts** (`soma-python/tests/test_declaration.py`)
+**Faithful: two declarations, two texts** (`soma-python/tests/identity/test_declaration.py`)
 - [x] two arguments are two declarations, and the same arguments are one
 - [x] **what a node holds is followed and not believed**
 - [x] a mapping built in another order is the same mapping, and another is not
@@ -5209,7 +5209,7 @@ their weights makes that untrue.
 - [x] data held as an attribute, rather than truncated
 - [x] something that holds itself
 
-**What the graph does with it** (`soma-python/tests/test_declaration.py`,
+**What the graph does with it** (`soma-python/tests/identity/test_declaration.py`,
 `soma-core/tests/unit/engine.rs`)
 - [x] what a node was built with is in its name, and reaches everything under it
 - [x] **and the answer is the one that was asked for**
@@ -5272,7 +5272,7 @@ g.forward(x, broker=Broker.embedded({"gpu-box": Worker.at("gpu-box:7000")}))
 
 Status: **closed**. A crate in soma-fabric, `soma-fabric-broker`, with 45 tests
 — 16 of the thread, 13 of the handle, 11 of the protocol, 5 of the paths —
-plus `test_remote.py` (41) and four in `soma-core/tests/unit/placement.rs`.
+plus `remote/test_remote.py` (41) and four in `soma-core/tests/unit/placement.rs`.
 
 ### The question: what changes for somebody who has no platform?
 
@@ -5453,7 +5453,7 @@ rendezvous was granted.
 - [x] **the order does not depend on the order they were placed in**
 - [x] moving a node elsewhere leaves no ghost behind
 
-**What a client writes** (`soma-python/tests/test_remote.py`)
+**What a client writes** (`soma-python/tests/remote/test_remote.py`)
 - [x] a worker is declared with an address or a command, and declaring it starts
       nothing
 - [x] a broker takes a dict from host to `Worker`, and says which host was wrong
@@ -5462,7 +5462,7 @@ rendezvous was granted.
 - [x] a graph run in pieces keeps the worker it had
 - [x] `provision` says out loud what `forward` says on its own
 
-**Two names for one place, which is one catalog** (`soma-python/tests/test_remote.py`)
+**Two names for one place, which is one catalog** (`soma-python/tests/remote/test_remote.py`)
 - [x] two names for one place are told once each, about **one** artifact holding
       both halves
 - [x] while two addresses are two catalogs with half each
@@ -5496,7 +5496,7 @@ $ cat where/names/*/* | jq -r .meta
 
 Status: **closed**. `Executor::stamping` and the `INPUT` constant in
 `soma-core/src/engine/executor.rs` with 4 tests, `somatize/_environment.py`, and
-`test_provenance.py` (11).
+`graph/test_provenance.py` (11).
 
 ### The question: what is a hash six months later?
 

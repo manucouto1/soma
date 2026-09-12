@@ -13,7 +13,7 @@ import pytest
 
 from somatize import Store, reasoning
 
-BINARY = Path(__file__).resolve().parents[2] / "target" / "debug" / "somatize-tree"
+BINARY = Path(__file__).resolve().parents[3] / "target" / "debug" / "somatize-tree"
 
 
 def move(name, kind, prose, under=(), scope=(), standing=None, course=None, about=(), cites=()):
