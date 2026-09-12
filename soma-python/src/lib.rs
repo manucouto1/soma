@@ -30,7 +30,7 @@ use somatize_core::{
 };
 use somatize_store::Cache;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Translates the core's error into the exception a Python user expects.
 fn to_py_err(e: GraphError) -> PyErr {
@@ -97,6 +97,8 @@ struct PyGraph {
     graph: Graph<Checked>,
     /// The object as the user passed it, so it can be handed back.
     implementations: HashMap<String, PyObject>,
+    /// How it is walked, once it has been asked. Emptied by [`writing`](PyGraph::writing).
+    plan: Mutex<Option<Arc<Plan>>>,
 }
 
 #[pymethods]
@@ -106,6 +108,7 @@ impl PyGraph {
         Self {
             graph: Graph::default(),
             implementations: HashMap::new(),
+            plan: Mutex::new(None),
         }
     }
 
@@ -119,8 +122,9 @@ impl PyGraph {
         let wrapped = PyNode::new(&implementation)?;
 
         // Said here, where the object is: the class's name is half of a key.
-        self.graph
-            .add(id.clone(), Arc::new(wrapped), type_name(&implementation)?)
+        let identity = type_name(&implementation)?;
+        self.writing()
+            .add(id.clone(), Arc::new(wrapped), identity)
             .map_err(to_py_err)?;
         self.implementations
             .insert(id.to_string(), implementation.unbind());
@@ -129,7 +133,7 @@ impl PyGraph {
 
     /// Connects two nodes. Both have to exist already.
     fn edge(&mut self, source: &str, target: &str) -> PyResult<()> {
-        self.graph.add_edge(source, target).map_err(to_py_err)?;
+        self.writing().add_edge(source, target).map_err(to_py_err)?;
         Ok(())
     }
 
@@ -305,7 +309,7 @@ impl PyGraph {
     /// The same shape as data, for whoever draws it: parsing a `Debug` is how a
     /// renderer starts lying.
     fn plan_json(&self) -> PyResult<String> {
-        serde_json::to_string(&self.planned()?).map_err(|e| PyValueError::new_err(e.to_string()))
+        serde_json::to_string(&*self.planned()?).map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// What each node's output will be called, with nothing executed. A `.mapped()` node
@@ -442,12 +446,30 @@ impl PyGraph {
 }
 
 impl PyGraph {
+    /// The graph, to write on. Every mutation goes through here, so a remembered
+    /// plan cannot outlive the graph it was made of — the alternative is a list of
+    /// which fields a plan reads, and that list is what goes stale in silence.
+    fn writing(&mut self) -> &mut Graph<Checked> {
+        *self.plan.get_mut().expect("nobody panics holding this") = None;
+        &mut self.graph
+    }
+
     /// How this graph is walked, placement and all: nobody here wants one without
-    /// the other.
-    fn planned(&self) -> PyResult<Plan> {
-        Ok(Plan::of(&self.graph)
-            .map_err(compile_err)?
-            .distributed(&self.graph))
+    /// the other. Remembered, since a graph does not move between one `forward`
+    /// and the next and compiling is most of what a cheap one spends.
+    fn planned(&self) -> PyResult<Arc<Plan>> {
+        let mut remembered = self.plan.lock().expect("nobody panics holding this");
+        if let Some(plan) = remembered.as_ref() {
+            return Ok(Arc::clone(plan));
+        }
+        // Only what worked: a graph nobody can walk has to say so every time.
+        let plan = Arc::new(
+            Plan::of(&self.graph)
+                .map_err(compile_err)?
+                .distributed(&self.graph),
+        );
+        *remembered = Some(Arc::clone(&plan));
+        Ok(plan)
     }
 
     /// Reads `(obj)` or `(id, obj)`; without an id, `CleanText` → `clean_text`.
@@ -488,7 +510,7 @@ impl PyGraph {
 
     /// Writes on a node `known` has just checked exists.
     fn said(&mut self, id: &NodeId, what: impl FnOnce(&mut NodeEntry)) {
-        what(self.graph.entry_mut(id).expect("`known` checked it"));
+        what(self.writing().entry_mut(id).expect("`known` checked it"));
     }
 
     /// Whether any node keeps its output, so a graph declaring nothing pays nothing.

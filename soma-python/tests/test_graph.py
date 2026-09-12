@@ -130,3 +130,42 @@ def test_the_plan_travels_as_data_and_as_text(g):
             {"Execute": {"node": "two", "from": ["one"]}},
         ]
     }
+
+
+def test_a_remembered_plan_does_not_outlive_the_graph_it_was_made_of(g):
+    # Asked before the edit and asked again after: a plan kept from the first
+    # answer would say the two nodes run one after the other, and they do not.
+    g.node("one", Identity())
+    g.node("two", Identity())
+    g.edge("one", "two")
+    assert g.plan().startswith("Sequence")
+
+    g.node("three", Identity())
+
+    assert g.plan().startswith("Wave"), "the new node runs beside them, not after"
+
+
+def test_and_neither_does_it_outlive_a_change_of_host(g):
+    g.node("one", Identity())
+    g.node("two", Identity())
+    g.edge("one", "two")
+    assert "Remote" not in g.plan()
+
+    g.place_at("two", "worker1")
+
+    assert "Remote" in g.plan()
+
+
+def test_but_what_the_plan_never_read_is_the_same_plan(g):
+    # `.cached()` and the rest are not in it, and over-invalidating is the side
+    # to be wrong on: forgetting costs the wrong plan and says nothing.
+    g.node("one", Identity())
+    g.node("two", Identity())
+    g.edge("one", "two")
+    before = g.plan()
+
+    g.cache("two")
+    g.freeze("one")
+    g.place("two", "cpu")
+
+    assert g.plan() == before
