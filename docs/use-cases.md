@@ -6,7 +6,7 @@ questionnaire.
 
 **How to read it.** Each section records a decision at the moment it was taken.
 The argument is the point — code moved on, the reasoning did not — so what a
-section says is what was true when it closed, with three exceptions written down
+section says is what was true when it closed, with four exceptions written down
 once here rather than patched into every section that predates them:
 
 - `workers={"gpu-box": Worker.at(…)}` in `Graph.forward` and in `Trainer` became
@@ -17,6 +17,12 @@ once here rather than patched into every section that predates them:
 - `Transition`, `Await` and `Driver` — a node that suspends and something that
   serves what it asked for — were removed after CU18. A node is a function.
   Sections written before that still show them; *After CU18* says why they went.
+- `compile(&Graph)` and `distribute(&Plan, &Graph)` are `Plan::of(&Graph)` and
+  `.distributed(&Graph)`, and `Executor::foreseen` is
+  `Recipe::over(&Graph, keeper).foreseen(…)`, since the redesign that followed
+  CU30. The same answers, decided in the same two steps; what moved is which
+  type they belong to. The engine moved with them, from `soma-core/src/plan/`
+  to `soma-core/src/engine/`.
 
 ---
 
@@ -732,7 +738,7 @@ is lent as `&dyn Driver` to both threads and serves two requests at once.
 **The oracle** (`soma-core/tests/unit/build.rs`)
 - [x] seven DSL expressions, and their plan is the tree that was written
 
-**Execution** (`soma-core/tests/unit/execution.rs`)
+**Execution** (`soma-core/tests/unit/engine.rs`)
 - [x] the **real** execution order respects the edges, with threads in the way
 - [x] a whole branch runs on the same thread, and two branches on different threads
 - [x] two and three branches really do run at once — without sleeping: they agree
@@ -931,7 +937,7 @@ training end to end.
 
 ### Questionnaire
 
-**Rust** (`soma-core/tests/unit/device.rs`, `placement.rs`, `execution.rs`)
+**Rust** (`soma-core/tests/unit/device.rs`, `placement.rs`, `engine.rs`)
 - [x] `cpu`, `cuda:N` and `meta` parse, and the round trip gives the same thing
 - [x] `cude:0` is an unknown kind; `cuda` asks for an index; `cuda:`, `cuda:x`,
       `cuda:1:2`, `cpu:0` and `""` are not shaped like a device
@@ -1311,7 +1317,7 @@ library on import, and it is why the frame cap exists.
 
 ### Questionnaire
 
-**The core's seam** (`soma-core/tests/unit/execution.rs`, with a double that never
+**The core's seam** (`soma-core/tests/unit/engine.rs`, with a double that never
 leaves its seat)
 - [x] what a slice reads and does not produce is what travels with it, and no more
 - [x] the placement travels; the host half does not, having already done its job
@@ -2515,7 +2521,7 @@ core's.
       fixes it; so is something it cannot cut, and halves that do not line up
 - [x] across a cut, the far side counts the **pieces**
 
-**The grain of an item** (`soma-core/tests/unit/execution.rs`, `test_cache.py`)
+**The grain of an item** (`soma-core/tests/unit/engine.rs`, `test_cache.py`)
 - [x] a node that maps answers one for each item, and does so with nobody keeping
       anything at all
 - [x] the second run of the same list looks at nothing
@@ -3511,7 +3517,7 @@ So each level keeps its own, in its own language:
 
 | level | vocabulary | where |
 |---|---|---|
-| the engine | `ran`, `failed`, `recalled`, `kept`, `items`, `left`, `finished`, `broke` | `soma-core/src/fact.rs` |
+| the engine | `ran`, `failed`, `recalled`, `kept`, `items`, `left`, `finished`, `broke` | `soma-core/src/engine/fact.rs` |
 | a training run | `loss`, `updated` | `somatize.torch`, where the loss is |
 | a study | a trial's record | on disk, since CU18 |
 
@@ -4866,7 +4872,7 @@ rather than written.
 
 ### Questionnaire
 
-**The pruning** (`soma-core/tests/unit/execution.rs`)
+**The pruning** (`soma-core/tests/unit/engine.rs`)
 - [x] what only fed an answer that was kept is not run
 - [x] and the answer is still the answer
 - [x] and it says so rather than leaving a hole in the record
@@ -5047,7 +5053,7 @@ the 121 ms of weighing it that CU24 measured.
 
 ### Questionnaire
 
-**A name, without a run** (`soma-core/tests/unit/execution.rs`,
+**A name, without a run** (`soma-core/tests/unit/engine.rs`,
 `soma-python/tests/test_foreseen.py`)
 - [x] the names foreseen are the names things are kept under
 - [x] nothing ran to find out — a node that cannot run at all still has one
@@ -5199,7 +5205,7 @@ their weights makes that untrue.
 - [x] something that holds itself
 
 **What the graph does with it** (`soma-python/tests/test_declaration.py`,
-`soma-core/tests/unit/execution.rs`)
+`soma-core/tests/unit/engine.rs`)
 - [x] what a node was built with is in its name, and reaches everything under it
 - [x] **and the answer is the one that was asked for**
 - [x] a graph built by hand is told apart too
@@ -5484,7 +5490,7 @@ $ cat where/names/*/* | jq -r .meta
 ```
 
 Status: **closed**. `Executor::stamping` and the `INPUT` constant in
-`soma-core/src/execution.rs` with 4 tests, `somatize/_environment.py`, and
+`soma-core/src/engine/executor.rs` with 4 tests, `somatize/_environment.py`, and
 `test_provenance.py` (11).
 
 ### The question: what is a hash six months later?

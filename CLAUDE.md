@@ -30,8 +30,8 @@ original ended up with 14 traits with a single implementor and 2 with none.
 **One file per type.** The type, its inherent `impl`s and the errors its
 operations produce, together. An inherent `impl` is **never** split across
 files: if you feel like splitting it, the operation probably was not a method of
-that type (that was the case of `run`, which needed graph *and* catalog *and*
-input, and ended up a function in `execution.rs`).
+that type (that was the case of `foreseen`, which needed a graph *and* a keeper
+*and* never the plan, and is `Recipe`'s).
 
 The other reading of the same signal, learned late and expensively: an operation
 that needs three of your types may be telling you the **types** are cut wrong,
@@ -293,11 +293,11 @@ with it.
 
 An enum of facts is fine and the original's 37 variants are not the mistake — the
 mistake is that they are **three vocabularies in one**. Each level keeps its own:
-the engine's in `soma-core/src/fact.rs`, a training run's (`loss`, `updated`) where
-the loss is, a trial's on disk since CU18. **They do not meet in Rust, they meet
-in the record** — a fact is emitted as an enum and written as `(kind, pairs)`,
-which is the shape `Meta` already had, so what you print is what you would find
-in the store.
+the engine's in `soma-core/src/engine/fact.rs`, a training run's (`loss`,
+`updated`) where the loss is, a trial's on disk since CU18. **They do not meet
+in Rust, they meet in the record** — a fact is emitted as an enum and written
+as `(kind, pairs)`, which is the shape `Meta` already had, so what you print is
+what you would find in the store.
 
 And what happens on another machine **comes back down the connection that was
 already open**: `dispatch` was blocked in `recv` anyway, so `Answer` gained one

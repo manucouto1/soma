@@ -15,6 +15,10 @@
 // Contextual shorthand inside tables (`cache/memory.rs:129` under a crate
 // heading) is not resolvable and is skipped by construction: the pattern
 // requires the path to start at a crate directory.
+//
+// `soma-legacy/` is skipped: it is a frozen checkout beside this repository and
+// not in it, so a runner has no copy to check against — and frozen is what
+// makes that safe, since a reference into code that never changes cannot rot.
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
@@ -50,6 +54,7 @@ for (const page of walk(PAGES).filter((f) => /\.mdx?$/.test(f))) {
 		.forEach((text, idx) => {
 			const where = `${rel}:${idx + 1}`;
 			for (const [, path, startStr, endStr] of text.matchAll(ANCHOR)) {
+				if (path.startsWith('soma-legacy/')) continue;
 				anchors++;
 				const body = lines(path);
 				if (body === null) {
