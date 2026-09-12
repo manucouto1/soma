@@ -138,7 +138,7 @@ def test_what_ran_on_a_worker_comes_back_saying_which_host(tmp_path):
     broker = Broker.embedded(
         {
             "w1": Worker.spawn(
-                [sys.executable, "-m", "somatize.worker"],
+                [sys.executable, "-m", "somatize.remote.worker"],
                 mode="network",
                 send=["test_watching"],
             )

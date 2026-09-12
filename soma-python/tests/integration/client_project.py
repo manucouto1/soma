@@ -25,6 +25,6 @@ output = g.forward(
 )
 print("OUTPUT", output)
 print("HERE", float(os.getpid()))
-from somatize._remote import _pack  # noqa: E402
+from somatize.remote._client import _pack  # noqa: E402
 
 print("SIZE", len(_pack(n, "project", ())[1]))

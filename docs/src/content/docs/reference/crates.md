@@ -103,7 +103,7 @@ pinned it.
 `-compiler` and `-worker` are the two worth a sentence, because their absence
 is a decision and not an omission. Compiling a graph is `compile`, a free
 function in `somatize-core`; and a worker is a binary in the Python package,
-`python -m somatize.worker`, because what it needs is an interpreter and not a
+`python -m somatize.remote.worker`, because what it needs is an interpreter and not a
 crate.
 
 For what is inside each one, see the

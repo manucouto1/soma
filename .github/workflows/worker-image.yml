@@ -128,7 +128,7 @@ jobs:
       - name: It runs
         run: |
           docker run --rm somatize-worker:just-built python -c \
-            "import somatize, somatize.worker; print('somatize', somatize.__version__)"
+            "import somatize, somatize.remote.worker; print('somatize', somatize.__version__)"
 
       # Retagged and pushed, never rebuilt. `docker/metadata-action` writes one
       # tag per line, which is why this is a loop and not an argument.

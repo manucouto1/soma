@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     import torch as _torch
 
     from somatize._graph import Graph
-    from somatize._remote import Broker
+    from somatize.remote import Broker
     from somatize._somatize import Store
     from somatize._graph.stage import Stage
     from somatize.torch._learning import Learning

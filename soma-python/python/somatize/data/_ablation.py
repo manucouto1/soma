@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     import random as _random
 
     from somatize._graph import Graph
-    from somatize._remote import Broker
+    from somatize.remote import Broker
     from somatize._somatize import Thresholds
 
 #: One example: what goes in, keyed by input, and what should come out.

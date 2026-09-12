@@ -128,7 +128,7 @@ def standing_worker(tmp_path, clone=None, lucky=False):
     """Stands up a worker on port `0` and says where it landed, or two concurrent runs
     collide. From `tmp_path`, where nothing of ours is: whatever it used, it travelled.
     """
-    command = [sys.executable, "-m", "somatize.worker", "--listen", "127.0.0.1:0"]
+    command = [sys.executable, "-m", "somatize.remote.worker", "--listen", "127.0.0.1:0"]
     if lucky:
         command.append("--lucky")
     # Without `clone` it can only serve artifacts that bring the code inside.

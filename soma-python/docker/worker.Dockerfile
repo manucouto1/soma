@@ -100,7 +100,7 @@ RUN mkdir -p /clone /store
 # reaches this port runs code here: it belongs on a network you trust, and a
 # compose network is one.
 EXPOSE 7000
-CMD ["python", "-m", "somatize.worker", "--listen", "0.0.0.0:7000"]
+CMD ["python", "-m", "somatize.remote.worker", "--listen", "0.0.0.0:7000"]
 
 # ── And one that has a GPU ───────────────────────────────────────────────────
 FROM worker AS worker-gpu

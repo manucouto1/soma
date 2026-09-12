@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     import torch as _torch
 
     from somatize._graph import Graph
-    from somatize._remote import Broker
+    from somatize.remote import Broker
 
 #: An edge between two layers, by path.
 Edge = tuple[str, str]

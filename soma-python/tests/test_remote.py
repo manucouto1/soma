@@ -405,7 +405,7 @@ def test_a_kind_of_artifact_it_does_not_know_is_rejected_by_name():
         "package",
         "whatever",
         b"does not matter",
-        __import__("somatize.worker", fromlist=["runtime"]).runtime(),
+        __import__("somatize.remote.worker", fromlist=["runtime"]).runtime(),
     )
 
     with pytest.raises(ValueError, match="package"):
@@ -468,7 +468,7 @@ def test_send_does_not_leave_cloudpickles_global_registry_touched():
 
 def test_the_artifact_does_not_depend_on_the_order_the_nodes_came_in():
     # A dict pickles in insertion order: another order was another artifact.
-    from somatize._remote import _pack
+    from somatize.remote._client import _pack
 
     one, other = Add(1), Add(2)
     for mode in ("network", "project"):
@@ -477,7 +477,7 @@ def test_the_artifact_does_not_depend_on_the_order_the_nodes_came_in():
 
 def test_two_graphs_over_the_same_nodes_are_one_artifact():
     # What lets a transposed graph reach a worker without swapping its catalog.
-    from somatize._remote import _pack
+    from somatize.remote._client import _pack
 
     # The same two objects in both, as a transpose is the same graph reversed.
     one, other = Add(1), Add(2)
@@ -549,7 +549,7 @@ def test_a_cached_tensor_is_kept_by_the_worker_too(tmp_path):
     w = Broker.embedded(
         {
             "w1": Worker.spawn(
-                [sys.executable, "-m", "somatize.worker", "--store", str(tmp_path)],
+                [sys.executable, "-m", "somatize.remote.worker", "--store", str(tmp_path)],
                 mode="network",
             )
         }

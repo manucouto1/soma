@@ -52,7 +52,7 @@ class Worker:
 
     A declaration and not a connection, which is the change a broker brings::
 
-        python -m somatize.worker --listen 0.0.0.0:7000     # on the other machine
+        python -m somatize.remote.worker --listen 0.0.0.0:7000     # on the other machine
         g.forward(x, broker=Broker.embedded({"w1": Worker.at("node3:7000")}))
 
     `mode` says what gets sent: `"project"` *(default)* sends names, versions and
@@ -112,9 +112,9 @@ class Worker:
         send: Sequence[str] = (),
         python: str | None = None,
     ) -> Worker:
-        """A child running `python -m somatize.worker`."""
+        """A child running `python -m somatize.remote.worker`."""
         return cls.spawn(
-            [python or sys.executable, "-m", "somatize.worker"], mode=mode, send=send
+            [python or sys.executable, "-m", "somatize.remote.worker"], mode=mode, send=send
         )
 
     def packed(self, nodes: dict[str, Any]) -> tuple[str, str, bytes]:
@@ -186,9 +186,9 @@ def _pack(nodes: dict[str, Any], mode: str, send: Sequence[str]) -> tuple[str, b
     """
     nodes = dict(sorted(nodes.items()))
     if mode == "project":
-        from somatize import _manifest
+        from somatize.remote import _manifest as manifest
 
-        return _manifest.KIND, _manifest.pack(nodes)
+        return manifest.KIND, manifest.pack(nodes)
 
     import cloudpickle
 
@@ -197,6 +197,6 @@ def _pack(nodes: dict[str, Any], mode: str, send: Sequence[str]) -> tuple[str, b
 
 
 def _runtime() -> str:
-    from somatize.worker import runtime
+    from somatize.remote.worker import runtime
 
     return runtime()

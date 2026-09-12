@@ -42,8 +42,13 @@ BASE = "/soma"
 
 
 def page_of(module: str) -> str:
-    """`somatize` → `somatize`, `somatize.health` → `health`."""
-    return module.split(".", 1)[1] if "." in module else module
+    """`somatize` → `somatize`, `somatize.health` → `health`.
+
+    A nested one loses its dots as well — `somatize.remote.worker` is
+    `remote-worker` — because a dot inside a filename is not the slug Starlight
+    derives from it, and the sidebar is checked against slugs.
+    """
+    return module.split(".", 1)[1].replace(".", "-") if "." in module else module
 
 
 def anchor(text: str) -> str:

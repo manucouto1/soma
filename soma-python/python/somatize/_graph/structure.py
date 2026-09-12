@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from somatize._graph import dsl
 from somatize._somatize import Graph as _RustGraph
-from somatize._remote import Broker, Worker, _runtime
+from somatize.remote._client import Broker, Worker, _runtime
 from somatize._somatize import Store
 from somatize._typing import Fact, Figure, Inside, Overlay
 

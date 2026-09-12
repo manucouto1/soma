@@ -26,10 +26,10 @@ def fingerprint(implementation):
     soma computes it only for what is `.cached()`; here every node is worth
     one, since a node nobody caches is still a node somebody edited.
     """
-    from somatize import _fingerprint
+    from somatize._identity.fingerprint import digest
 
     try:
-        return _fingerprint.digest(type(implementation))
+        return digest(type(implementation))
     except Exception:
         # No source to read is a fact and not a failure.
         return None
@@ -42,17 +42,17 @@ def reaches(implementation):
     in an `__init__` and `inspect.getsourcefile` knows one of them.
 
     Not a second model of what depends on what: soma's fingerprint already walks
-    that closure, and `_fingerprint.bill` is the same walk said out loud.
+    that closure, and `fingerprint.bill` is the same walk said out loud.
 
     Two lists: `files`, what can be opened, grouped by file since that is what
     gets edited; and `stops`, where the walk halts, which have no file to offer.
     No source in either — forty commits of content is nearly all of the answer
     and none of it read.
     """
-    from somatize import _fingerprint
+    from somatize._identity.fingerprint import bill
 
     try:
-        billed = _fingerprint.bill(type(implementation))
+        billed = bill(type(implementation))
     except Exception:
         # A class with no source to read has no walk to talk about.
         return None

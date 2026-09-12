@@ -20,7 +20,7 @@ does: the graph and how to run it are the package itself, and everything that is
 | [`somatize.record`](/soma/reference/python/record/) | 13 | what happened, read back: runs, forwards, curves, a fleet, a timeline |
 | [`somatize.study`](/soma/reference/python/study/) | 24 | a search over configurations, and what each trial did |
 | [`somatize.torch`](/soma/reference/python/torch/) | 19 | everything that needs torch in front of you, training first |
-| [`somatize.worker`](/soma/reference/python/worker/) | 7 | the process on the other machine, and what it will agree to open |
+| [`somatize.remote.worker`](/soma/reference/python/remote-worker/) | 7 | the process on the other machine, and what it will agree to open |
 
 Only `somatize.torch` imports torch, and only `somatize.data` reaches for
 Arrow. The package itself needs neither: a worker that tokenises text is a

@@ -13,7 +13,7 @@ import textwrap
 
 import pytest
 
-from somatize._manifest import KIND, DifferentVersion, _find, pack, unpack
+from somatize.remote._manifest import KIND, DifferentVersion, _find, pack, unpack
 
 BASE = """
     from somatize import Node

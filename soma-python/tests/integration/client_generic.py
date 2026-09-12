@@ -1,6 +1,6 @@
 """The client, without writing any worker.
 
-`python -m somatize.worker` runs on the other side and starts empty; `--no-send`
+`python -m somatize.remote.worker` runs on the other side and starts empty; `--no-send`
 leaves out what has to travel, to see what it says. `sys.path` and not
 `PYTHONPATH`, which the worker would inherit and then import `net` by itself.
 """

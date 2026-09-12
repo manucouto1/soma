@@ -31,7 +31,7 @@ can both see is how a training run written down on one is read back on another::
 """
 
 from somatize._graph import Graph, Node
-from somatize._remote import Broker, Worker
+from somatize.remote import Broker, Worker
 from somatize._somatize import (
     Bound,
     Ctx,

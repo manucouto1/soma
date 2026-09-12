@@ -23,7 +23,7 @@ services:
       context: ../../../..
       dockerfile: soma-python/docker/worker.Dockerfile
       target: worker
-    command: &keeping ["python", "-m", "somatize.worker", "--listen", "0.0.0.0:7000", "--store", "/store"]
+    command: &keeping ["python", "-m", "somatize.remote.worker", "--listen", "0.0.0.0:7000", "--store", "/store"]
     ports: ["127.0.0.1:7001:7000"]
     volumes: ["store:/store", "../clone:/clone:ro"]
 
@@ -44,7 +44,7 @@ services:
   # knob: it runs its own version and says so.
   worker-lucky:
     build: *worker
-    command: ["python", "-m", "somatize.worker", "--listen", "0.0.0.0:7000", "--lucky"]
+    command: ["python", "-m", "somatize.remote.worker", "--listen", "0.0.0.0:7000", "--lucky"]
     ports: ["127.0.0.1:7005:7000"]
     volumes: ["../clone_old:/clone:ro"]
 

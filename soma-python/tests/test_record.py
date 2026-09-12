@@ -171,7 +171,7 @@ def test_a_run_says_what_each_machine_did(tmp_path):
     workers = Broker.embedded(
         {
             name: Worker.spawn(
-                [sys.executable, "-m", "somatize.worker"], mode="network", send=["test_record"]
+                [sys.executable, "-m", "somatize.remote.worker"], mode="network", send=["test_record"]
             )
             for name in ("w1", "w2")
         }
@@ -200,7 +200,7 @@ def test_and_what_it_was_waited_on_for(tmp_path):
     worker = Broker.embedded(
         {
             "w1": Worker.spawn(
-            [sys.executable, "-m", "somatize.worker"], mode="network", send=["test_record"]
+            [sys.executable, "-m", "somatize.remote.worker"], mode="network", send=["test_record"]
             ),
         }
     )
@@ -236,7 +236,7 @@ def test_the_fleet_is_drawn_working_against_waited_on(tmp_path):
     worker = Broker.embedded(
         {
             "w1": Worker.spawn(
-            [sys.executable, "-m", "somatize.worker"], mode="network", send=["test_record"]
+            [sys.executable, "-m", "somatize.remote.worker"], mode="network", send=["test_record"]
             ),
         }
     )
@@ -258,7 +258,7 @@ def test_a_machine_says_what_only_it_can_say(tmp_path):
     worker = Broker.embedded(
         {
             "w1": Worker.spawn(
-            [sys.executable, "-m", "somatize.worker"], mode="network", send=["test_record"]
+            [sys.executable, "-m", "somatize.remote.worker"], mode="network", send=["test_record"]
             ),
         }
     )
@@ -282,7 +282,7 @@ def test_and_it_arrives_saying_which_host_without_anybody_attributing_it(tmp_pat
     worker = Broker.embedded(
         {
             "w1": Worker.spawn(
-            [sys.executable, "-m", "somatize.worker"], mode="network", send=["test_record"]
+            [sys.executable, "-m", "somatize.remote.worker"], mode="network", send=["test_record"]
             ),
         }
     )
@@ -316,7 +316,7 @@ def _standing(store, port, seconds="0.3"):
 
     said = subprocess.Popen(
         [
-            sys.executable, "-m", "somatize.worker",
+            sys.executable, "-m", "somatize.remote.worker",
             "--listen", f"127.0.0.1:{port}", "--store", str(store), "--reporting", seconds,
         ],
         stdout=subprocess.PIPE,

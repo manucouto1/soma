@@ -41,7 +41,7 @@
           "properties": [
             {
               "name": "device",
-              "doc": "Where this node was said to run — `\"cuda:0\"` — or `None`. Written the\nway torch writes it, so it can be handed straight to `.to()`."
+              "doc": "Where it was said to run, written the way torch does so `.to()` takes it."
             }
           ]
         },
@@ -53,7 +53,7 @@
           "constructors": [
             {
               "name": "somatize",
-              "signature": "(topology: _dsl.Topology) -> Graph",
+              "signature": "(topology: dsl.Topology) -> Graph",
               "doc": "Materializes an expression into an executable graph.\n\nYou think it, Soma somatizes it::\n\n    Graph.somatize(Source() >> (Left() | Right()) >> Mean())"
             }
           ],
@@ -61,7 +61,7 @@
             {
               "name": "cache",
               "signature": "(node_id, salt=None)",
-              "doc": "Says this node's output is worth keeping, with the salt that tells apart\ntwo runs the key cannot tell apart on its own."
+              "doc": "Says its output is worth keeping, with a salt to tell apart two runs."
             },
             {
               "name": "cached",
@@ -71,12 +71,12 @@
             {
               "name": "declarations",
               "signature": "()",
-              "doc": "What each node was built with, digested, for those where it could be\nsaid."
+              "doc": "What each node was built with, where it could be said."
             },
             {
               "name": "declared_as",
               "signature": "(node_id, declaration)",
-              "doc": "Notes what this node was built with, digested. **In the key**, beside\nthe identity: `Embed(512)` and `Embed(64)` are one class and two answers."
+              "doc": "What it was built with, digested. In the key: `Embed(512)` and `Embed(64)` are\none class and two answers."
             },
             {
               "name": "devices",
@@ -91,7 +91,7 @@
             {
               "name": "edges",
               "signature": "()",
-              "doc": "The edges as `(source, target)` pairs, in insertion order."
+              "doc": "The edges as `(source, target)` pairs, by source in node order."
             },
             {
               "name": "figure",
@@ -101,12 +101,12 @@
             {
               "name": "fingerprints",
               "signature": "()",
-              "doc": "Which version of the code each node was written against, for those\nwhere it was noted."
+              "doc": "Which version of the code each node was written against, where noted."
             },
             {
               "name": "foreseen_json",
               "signature": "(input=None, *, store=None)",
-              "doc": "What each node's output will be called, with **nothing executed**.\n\nThe pass `forward` makes before its first node, asked for on its own:\n`{\"keys\": {node: name}, \"unneeded\": [node, ...]}`, where `unneeded` is\nwhat would not have to run because something below it is already kept.\n\n`store=` for the same reason `forward` takes one — without a keeper\nnothing is named. A directory nothing was written to answers fine.\n\nTwo kinds of node are missing from `keys` and it is not an omission: a\n`.mapped()` one, and anything under an input that cannot be written down.\nRead the absence as *cannot tell*, never as *did not change*. Both parts\nare ordered by id, because this crosses a process boundary."
+              "doc": "What each node's output will be called, with nothing executed. A `.mapped()` node\nis absent, which means *cannot tell* and never *did not change*."
             },
             {
               "name": "forward",
@@ -116,7 +116,7 @@
             {
               "name": "freeze",
               "signature": "(node_id, state=None)",
-              "doc": "Says this node's state does not change from here on, with the digest of\nthe state it is settled at if the caller knows how to hash weights. The\nprimitive `.frozen()` ends at, and it **declares**: making it true is\n`somatize.torch.freeze`."
+              "doc": "Says its state does not change from here, with a digest if the caller can hash.\nIt **declares**: making it true is `somatize.torch.freeze`."
             },
             {
               "name": "frozen",
@@ -146,12 +146,12 @@
             {
               "name": "mapped",
               "signature": "(node_id)",
-              "doc": "Says this node maps over the items of its input: a list in, a list as\nlong out. What it buys is a cache with the grain of an **item**."
+              "doc": "Says it maps over its input's items, which buys a cache with the grain of one."
             },
             {
               "name": "mapped_nodes",
               "signature": "()",
-              "doc": "Which nodes map over the items of their input, in declaration order. A\nlist and not a dict, since mapping carries nothing beside it — and\n`mapped_nodes` rather than `mapped`, which is already the setter."
+              "doc": "Which nodes map over their input's items. `mapped_nodes`, since `mapped` is\nalready the setter."
             },
             {
               "name": "node",
@@ -166,22 +166,22 @@
             {
               "name": "place",
               "signature": "(node_id, device)",
-              "doc": "Places a node on a device. The primitive the DSL's `.on()` ends up\ncalling, and what you use when you only have the id."
+              "doc": "Places a node on a device: the primitive `.on()` ends at."
             },
             {
               "name": "place_at",
               "signature": "(node_id, host)",
-              "doc": "Sends a node to a host, by name: the other half of `place`, independent\nof it. What the name resolves to is decided by whoever executes, in\n`forward(broker=…)`."
+              "doc": "Sends a node to a host by name; what it resolves to is `forward(broker=…)`'s."
             },
             {
               "name": "plan",
               "signature": "()",
-              "doc": "How this graph will be walked: the decided shape, already distributed.\nWith no host set, `distribute` changes nothing."
+              "doc": "How this graph will be walked: the decided shape, already distributed."
             },
             {
               "name": "plan_json",
               "signature": "()",
-              "doc": "The same shape, as **data**: `Plan`'s own serde form, as JSON text.\n\nTwo methods because they answer to different readers: `plan()` is for a\nperson, and this one is for whoever draws it — parsing a `Debug` to find\nout what runs beside what is how a renderer starts lying."
+              "doc": "The same shape as data, for whoever draws it: parsing a `Debug` is how a\nrenderer starts lying."
             },
             {
               "name": "predecessors",
@@ -211,7 +211,7 @@
             {
               "name": "written_as",
               "signature": "(node_id, fingerprint)",
-              "doc": "Notes which version of the code this graph was written against.\n**Metadata**: never in a key, compared on a hit and said on `stderr` if\nit differs."
+              "doc": "Which version of the code it was written against. Never in a key."
             }
           ],
           "properties": []
@@ -264,7 +264,7 @@
         {
           "name": "Opaque",
           "signature": "(value)",
-          "doc": "Marks a value so it crosses the graph untouched. The node that receives it\nsees it **unwrapped**, so it is only written on returning.",
+          "doc": "Marks a value so it crosses untouched; the receiver sees it unwrapped.",
           "exception": false,
           "constructors": [],
           "methods": [],
@@ -292,13 +292,13 @@
         {
           "name": "Store",
           "signature": "(where_)",
-          "doc": "Something that keeps bytes by their content, and names that point at them.\nA `dyn Store` and not a `Local`, since there are two — and which one this is\ndoes not reach the rest of Python, which is what lets a study run over a\nshared folder here and over S3 there without a line changing.",
+          "doc": "Keeps bytes by content, and names pointing at them. A `dyn Store`, so a study\nruns over a folder here and S3 there with no line changing.",
           "exception": false,
           "constructors": [
             {
               "name": "on_bucket",
               "signature": "(endpoint, bucket, *, region='us-east-1', key=None, secret=None, hosted=False)",
-              "doc": "The same store, on a bucket: S3, MinIO, R2 — for a cluster with no shared\ndirectory. `hosted=True` puts the bucket in the host name, which recent\nAWS wants; the default puts it in the path, which MinIO wants. Without\n`key`/`secret` it reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.\n\n**It talks to the endpoint before returning**: one that takes a\nconditional write and writes anyway would hand every trial to every\nmachine and never say so."
+              "doc": "The same store on a bucket. `hosted=True` puts it in the host name, the default\nin the path. **It talks to the endpoint first**: one that takes a conditional\nwrite and writes anyway would hand every trial to every machine."
             }
           ],
           "methods": [
@@ -315,7 +315,7 @@
             {
               "name": "claim",
               "signature": "(name, digest, meta=None)",
-              "doc": "Points a name at some bytes **only if nobody has**, and says whether it\ndid. This is how work gets handed out — not `resolve` then `bind`, since\nbetween the two somebody else does the same::\n\n    me = store.put(f\"{socket.gethostname()}/{os.getpid()}\".encode())\n    if store.claim(f\"round/{r}/client/{k}\", me):\n        ..."
+              "doc": "Points a name at some bytes only if nobody has. How work is handed out, since\n`resolve` then `bind` loses a race::\n\n    me = store.put(f\"{socket.gethostname()}/{os.getpid()}\".encode())\n    if store.claim(f\"round/{r}/client/{k}\", me):\n        ..."
             },
             {
               "name": "get",
@@ -325,12 +325,12 @@
             {
               "name": "keep",
               "signature": "(name, what, meta=None)",
-              "doc": "Keeps a value under a name — tensors and all, by the codecs. The two\nlines that make an export cross a machine::\n\n    store.keep(\"round/3\", trainer.export())\n    trainer.load(store.recall(\"round/3\"))\n\nWhat reaches the directory is bytes, and it never learns any of it was a\ntensor. Something nobody registered a codec for is refused with its type."
+              "doc": "Keeps a value under a name, tensors and all, by the codecs::\n\n    store.keep(\"round/3\", trainer.export())\n    trainer.load(store.recall(\"round/3\"))\n\nWhat reaches the directory is bytes. An unregistered type is refused by name."
             },
             {
               "name": "put",
               "signature": "(bytes)",
-              "doc": "Saves these bytes and gives back the digest that names them.\n\nSaving the same bytes twice is saving them once: that is what content\naddressing is for, and it is why a round of federated training that\nchanged nothing costs nothing."
+              "doc": "Saves these bytes and gives back the digest naming them. Twice is once."
             },
             {
               "name": "recall",
@@ -376,7 +376,7 @@
             {
               "name": "wire_token",
               "signature": "(host)",
-              "doc": "Bytes that are equal for two hosts that share a wire, so whoever decides\nwhat to pack can group by them. **Asking is eager**, because what gets\npacked depends on which hosts are the same place; connecting is not."
+              "doc": "Bytes equal for two hosts that share a wire. Asking is eager, connecting is not."
             }
           ],
           "properties": []
@@ -384,7 +384,7 @@
         {
           "name": "Worker",
           "signature": "(target: str | list[str], mode: str = 'project', send: Sequence[str] = ())",
-          "doc": "Where a slice goes, and how to pack for it. It opens nothing.\n\nA declaration and not a connection, which is the change a broker brings::\n\n    python -m somatize.worker --listen 0.0.0.0:7000     # on the other machine\n    g.forward(x, broker=Broker.embedded({\"w1\": Worker.at(\"node3:7000\")}))\n\n`mode` says what gets sent: `\"project\"` *(default)* sends names, versions and\nstate and the worker supplies the code from its clone; `\"network\"` sends the\ncode too, and `send=[\"my_package\"]` makes your own modules travel inside it.\nBecause it declares rather than connects, **a host that is not there fails\nwhen it is needed rather than when it is named**.",
+          "doc": "Where a slice goes, and how to pack for it. It opens nothing.\n\nA declaration and not a connection, which is the change a broker brings::\n\n    python -m somatize.remote.worker --listen 0.0.0.0:7000     # on the other machine\n    g.forward(x, broker=Broker.embedded({\"w1\": Worker.at(\"node3:7000\")}))\n\n`mode` says what gets sent: `\"project\"` *(default)* sends names, versions and\nstate and the worker supplies the code from its clone; `\"network\"` sends the\ncode too, and `send=[\"my_package\"]` makes your own modules travel inside it.\nBecause it declares rather than connects, **a host that is not there fails\nwhen it is needed rather than when it is named**.",
           "exception": false,
           "constructors": [
             {
@@ -395,7 +395,7 @@
             {
               "name": "generic",
               "signature": "(mode: str = 'project', send: Sequence[str] = (), python: str | None = None) -> Worker",
-              "doc": "A child running `python -m somatize.worker`."
+              "doc": "A child running `python -m somatize.remote.worker`."
             },
             {
               "name": "spawn",
@@ -417,7 +417,7 @@
         {
           "name": "codec",
           "signature": "(kind, of_type, *, dump, load)",
-          "doc": "Says how objects of a type are written down and read back.\n\n`dump(obj) -> bytes` and `load(bytes) -> obj`. The `kind` is what gets\nwritten beside the bytes, so it is what a store keeps forever: name it after\nthe type, not after the run."
+          "doc": "How objects of a type are written down and read back. The `kind` is what a store\nkeeps forever: name it after the type, not after the run."
         },
         {
           "name": "codecs_registered",
@@ -583,14 +583,14 @@
         {
           "name": "Thresholds",
           "signature": "(**over)",
-          "doc": "The bounds a verdict is taken at. **The whole of the opinion, and it is\ndata**: change one and the same record answers differently, without\ntraining again.",
+          "doc": "The bounds a verdict is taken at: the whole of the opinion, and it is data.",
           "exception": false,
           "constructors": [],
           "methods": [
             {
               "name": "as_dict",
               "signature": "()",
-              "doc": "What they are, as a dict — for writing them down beside a diagnosis, so\nthat an alarm from last week can be read with the bounds it was taken\nat."
+              "doc": "What they are, to write beside a diagnosis, so last week's alarm keeps its bounds."
             }
           ],
           "properties": []
@@ -605,7 +605,7 @@
         {
           "name": "about",
           "signature": "(flag)",
-          "doc": "What a flag means and what to do about it, by name.\n\nBeside the flag and not in whoever draws it: the bounds and the advice are\none opinion, and splitting them is how a dashboard ends up saying something\nthis library never said."
+          "doc": "What a flag means and what to do. Beside the flag: bounds and advice are one\nopinion, and splitting them is how a dashboard says what this never said."
         },
         {
           "name": "diagnose",
@@ -822,6 +822,185 @@
           "name": "standing",
           "signature": "(store: Store) -> dict[str, Row]",
           "doc": "Every machine writing readings into this store, as `{id: reading}`.\n\nThe **idle** half: a worker says what it looks like on a clock whether or not\nanybody is asking it for anything, and it goes here rather than down a wire\nbecause a client only reads the socket while a job is in flight.\n\nKeyed by what the machine calls **itself**, since on this path there is no\nclient and `w1` is the client's word; `fleet` joins the two. `quiet_s` is how\nfar behind the newest reading each one is, measured **writer against writer**\nand never against this machine's clock. One scan and no fetches."
+        }
+      ],
+      "constants": []
+    },
+    {
+      "name": "somatize.remote",
+      "doc": "Where a slice goes, who knows where that is, and what runs on the other side.\n\n    from somatize import Broker, Worker\n\n    g = Graph.somatize(Clean() >> Heavy().at(\"w1\"))\n    g.forward(x, broker=Broker({\"w1\": Worker.at(\"node3:7000\")}))\n\n`Worker` and `Broker` are the client's half: a declaration of an address or a\ncommand, and who resolves it. `worker.py` is the other half — the generic worker\na machine runs, `python -m somatize.remote.worker` — and `_manifest.py` is what\ntravels between them when the other side already has the project.",
+      "classes": [
+        {
+          "name": "Broker",
+          "signature": "(listing)",
+          "doc": "Where the hosts of a graph are, and who resolves them. One deployment\ntoday — the one inside this process, which is what makes soma work with no\nplatform and no head node::\n\n    g.forward(x, broker=Broker.embedded({\"w1\": Worker.at(\"node3:7000\")}))\n\nThe others speak the same protocol, so what changes for a client is a URL.",
+          "exception": false,
+          "constructors": [
+            {
+              "name": "embedded",
+              "signature": "(workers: dict[str, Worker]) -> Broker",
+              "doc": "A broker inside this process, knowing where these hosts are."
+            }
+          ],
+          "methods": [
+            {
+              "name": "packing_for",
+              "signature": "(host: str) -> Worker",
+              "doc": "The worker declared for this host."
+            },
+            {
+              "name": "provision",
+              "signature": "(host, kind, id, blob, runtime)",
+              "doc": "Tells the host's wire what to provision the far side with, before the\nfirst job. Staged: nothing is sent until somebody dispatches, and even\nthen only if the far side asks for it."
+            },
+            {
+              "name": "token_for",
+              "signature": "(host: str) -> bytes | None",
+              "doc": "What this host shares a wire with, or `None` if the broker does not\nknow it.\n\n`None` rather than an exception because a graph may name a host nobody\nlisted: either the run reaches it or it does not, and whichever happens\nsays so with the slice in front of it."
+            },
+            {
+              "name": "wire_token",
+              "signature": "(host)",
+              "doc": "Bytes equal for two hosts that share a wire. Asking is eager, connecting is not."
+            }
+          ],
+          "properties": []
+        },
+        {
+          "name": "Worker",
+          "signature": "(target: str | list[str], mode: str = 'project', send: Sequence[str] = ())",
+          "doc": "Where a slice goes, and how to pack for it. It opens nothing.\n\nA declaration and not a connection, which is the change a broker brings::\n\n    python -m somatize.remote.worker --listen 0.0.0.0:7000     # on the other machine\n    g.forward(x, broker=Broker.embedded({\"w1\": Worker.at(\"node3:7000\")}))\n\n`mode` says what gets sent: `\"project\"` *(default)* sends names, versions and\nstate and the worker supplies the code from its clone; `\"network\"` sends the\ncode too, and `send=[\"my_package\"]` makes your own modules travel inside it.\nBecause it declares rather than connects, **a host that is not there fails\nwhen it is needed rather than when it is named**.",
+          "exception": false,
+          "constructors": [
+            {
+              "name": "at",
+              "signature": "(addr: str, mode: str = 'project', send: Sequence[str] = ()) -> Worker",
+              "doc": "A worker that **is already standing** somewhere."
+            },
+            {
+              "name": "generic",
+              "signature": "(mode: str = 'project', send: Sequence[str] = (), python: str | None = None) -> Worker",
+              "doc": "A child running `python -m somatize.remote.worker`."
+            },
+            {
+              "name": "spawn",
+              "signature": "(argv: list[str], mode: str = 'project', send: Sequence[str] = ()) -> Worker",
+              "doc": "A worker to be started as a child process. For testing: while the\nclient starts the process, there is no independent worker worth the\nname."
+            }
+          ],
+          "methods": [
+            {
+              "name": "packed",
+              "signature": "(nodes: dict[str, Any]) -> tuple[str, str, bytes]",
+              "doc": "These nodes as an artifact the way this worker wants them: its kind,\nits id, and its bytes."
+            }
+          ],
+          "properties": []
+        }
+      ],
+      "functions": [],
+      "constants": []
+    },
+    {
+      "name": "somatize.remote.worker",
+      "doc": "The generic worker: `pip install somatize` and nothing else.\n\n    python -m somatize.remote.worker --listen 127.0.0.1:7000 [--store /scratch/soma]\n\nAn independent process on whatever machine. It starts **empty** — it does not\nknow what `tokenize` is — and waits for someone to connect and send it what to\nbuild its catalog from. There is no way of giving it one by hand, on purpose.\n\n| artifact kind | what arrives | what the worker supplies |\n|---|---|---|\n| `project` *(default)* | names, versions and state | **the code**, from its clone |\n| `pickle` | the code and the state | nothing |\n\n`project` is what you want when the worker runs in a clone of the project: tens\nof bytes per node, no coupling between interpreters, and it **checks the\nversion** — `--strict` *(default)* stops with both versions in front of you and\n`--lucky` runs anyway and says so on `stderr`.\n\n**Whoever reaches this port runs code here**, as their user. There is no\nauthentication and there is not going to be one — that is `srun`'s and `ssh`'s\njob. Bind to `127.0.0.1` and tunnel, or to a private interface inside a cluster.\n\nIt does not solve the **environment**: `cloudpickle` moves your objects, not\n`torch`. That belongs to whoever stands the worker up, and putting it in here\ncost the original 420 lines and a hot `pip install`. It fits in one file::\n\n    #!/usr/bin/env -S uv run --script\n    # /// script\n    # requires-python = \"==3.13.*\"\n    # dependencies = [\"somatize[remote]\", \"torch==2.10.0\"]\n    # ///\n    from somatize.remote import worker\n    worker.listen(\"0.0.0.0:7000\", store=\"/scratch/soma\")\n\n`stdout` **is** the wire, so at startup `sys.stdout` is redirected to `stderr`: a\nstray `print()` in one of your nodes would otherwise break the protocol.",
+      "classes": [
+        {
+          "name": "Pickles",
+          "signature": "()",
+          "doc": "Turns `pickle` artifacts into nodes. Python's `Provision`:\n`accepts(client, kind)` returns `None` or **how this worker identifies\nitself**, and `provide(kind, blob)` returns the nodes as a dict.",
+          "exception": false,
+          "constructors": [],
+          "methods": [
+            {
+              "name": "accepts",
+              "signature": "(client: str, kind: str) -> str | None",
+              "doc": ""
+            },
+            {
+              "name": "provide",
+              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
+              "doc": ""
+            }
+          ],
+          "properties": []
+        },
+        {
+          "name": "Project",
+          "signature": "(strict: bool = True)",
+          "doc": "Opens `project` artifacts: resolves the classes against **this** clone.\nNo code comes over the wire, so neither `cloudpickle` nor matching\ninterpreters are needed.",
+          "exception": false,
+          "constructors": [],
+          "methods": [
+            {
+              "name": "accepts",
+              "signature": "(client: str, kind: str) -> str | None",
+              "doc": ""
+            },
+            {
+              "name": "provide",
+              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
+              "doc": ""
+            }
+          ],
+          "properties": []
+        },
+        {
+          "name": "Provision",
+          "signature": "(*args, **kwargs)",
+          "doc": "How a worker turns an artifact into a catalog. A `Protocol` because there\nare three of these here and none inherits from the others. It is the seam\n`wire`'s `Provision` trait is filled from, and a user with a fourth way of\npacking nodes writes one and passes it to `listen`.",
+          "exception": false,
+          "constructors": [],
+          "methods": [
+            {
+              "name": "accepts",
+              "signature": "(client: str, kind: str) -> str | None",
+              "doc": "`None` to accept, or **how this worker identifies itself** so the\nclient can see what it disagrees with."
+            },
+            {
+              "name": "provide",
+              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
+              "doc": "The nodes that artifact unpacks to, by id."
+            }
+          ],
+          "properties": []
+        },
+        {
+          "name": "Strategies",
+          "signature": "(**by_kind: Provision)",
+          "doc": "Several ways of building the catalog, asked by `kind` and not tried in a\nchain to see which sticks.",
+          "exception": false,
+          "constructors": [],
+          "methods": [
+            {
+              "name": "accepts",
+              "signature": "(client: str, kind: str) -> str | None",
+              "doc": ""
+            },
+            {
+              "name": "provide",
+              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
+              "doc": ""
+            }
+          ],
+          "properties": []
+        }
+      ],
+      "functions": [
+        {
+          "name": "listen",
+          "signature": "(addr: str, provision: Provision | None = None, opened: Callable[[str], None] | None = None, store: Store | str | None = None, reporting: float | None = None) -> None",
+          "doc": "Stands on `addr` and serves whoever connects. It does not return.\n\n`provision` says what the implementations are resolved with. `stdout` is not\ntouched — here the wire is the socket — and `opened` is called once with the\nreal address, so port `0` can be asked for. `store` answers two questions\nthat stay two: an artifact it already has is not sent again, and a node whose\nanswer is there is not run again."
+        },
+        {
+          "name": "runtime",
+          "signature": "() -> str",
+          "doc": "How this process identifies itself, so a mismatch is refused on connect\ninstead of surfacing inside a `loads`. `somatize`'s version goes here, which\nis why it does not go into each class's fingerprint."
+        },
+        {
+          "name": "serve_provisioned",
+          "signature": "(provision: Provision | None = None, store: Store | str | None = None, reporting: float | None = None) -> None",
+          "doc": "Serves slices with the catalog the client sends, until the client closes.\nWithout an argument it opens both kinds."
         }
       ],
       "constants": []
@@ -1459,110 +1638,6 @@
           "name": "proxy",
           "signature": "(graph: Graph, example: Any, of: str, *, target: Any = None, objective: Objective | None = None) -> float",
           "doc": "One cheap score for one candidate, higher being better. `of` names which —\nsee `EVERY`. `snip` and `grasp` want a `target` and an `objective`.\n\nThe units are nobody's, and comparing two runs of the same proxy is the only\nthing it is for, which is why every one that spans decades comes back as a\nlogarithm."
-        }
-      ],
-      "constants": []
-    },
-    {
-      "name": "somatize.worker",
-      "doc": "The generic worker: `pip install somatize` and nothing else.\n\n    python -m somatize.worker --listen 127.0.0.1:7000 [--store /scratch/soma]\n\nAn independent process on whatever machine. It starts **empty** — it does not\nknow what `tokenize` is — and waits for someone to connect and send it what to\nbuild its catalog from. There is no way of giving it one by hand, on purpose.\n\n| artifact kind | what arrives | what the worker supplies |\n|---|---|---|\n| `project` *(default)* | names, versions and state | **the code**, from its clone |\n| `pickle` | the code and the state | nothing |\n\n`project` is what you want when the worker runs in a clone of the project: tens\nof bytes per node, no coupling between interpreters, and it **checks the\nversion** — `--strict` *(default)* stops with both versions in front of you and\n`--lucky` runs anyway and says so on `stderr`.\n\n**Whoever reaches this port runs code here**, as their user. There is no\nauthentication and there is not going to be one — that is `srun`'s and `ssh`'s\njob. Bind to `127.0.0.1` and tunnel, or to a private interface inside a cluster.\n\nIt does not solve the **environment**: `cloudpickle` moves your objects, not\n`torch`. That belongs to whoever stands the worker up, and putting it in here\ncost the original 420 lines and a hot `pip install`. It fits in one file::\n\n    #!/usr/bin/env -S uv run --script\n    # /// script\n    # requires-python = \"==3.13.*\"\n    # dependencies = [\"somatize[remote]\", \"torch==2.10.0\"]\n    # ///\n    from somatize import worker\n    worker.listen(\"0.0.0.0:7000\", store=\"/scratch/soma\")\n\n`stdout` **is** the wire, so at startup `sys.stdout` is redirected to `stderr`: a\nstray `print()` in one of your nodes would otherwise break the protocol.",
-      "classes": [
-        {
-          "name": "Pickles",
-          "signature": "()",
-          "doc": "Turns `pickle` artifacts into nodes. Python's `Provision`:\n`accepts(client, kind)` returns `None` or **how this worker identifies\nitself**, and `provide(kind, blob)` returns the nodes as a dict.",
-          "exception": false,
-          "constructors": [],
-          "methods": [
-            {
-              "name": "accepts",
-              "signature": "(client: str, kind: str) -> str | None",
-              "doc": ""
-            },
-            {
-              "name": "provide",
-              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
-              "doc": ""
-            }
-          ],
-          "properties": []
-        },
-        {
-          "name": "Project",
-          "signature": "(strict: bool = True)",
-          "doc": "Opens `project` artifacts: resolves the classes against **this** clone.\nNo code comes over the wire, so neither `cloudpickle` nor matching\ninterpreters are needed.",
-          "exception": false,
-          "constructors": [],
-          "methods": [
-            {
-              "name": "accepts",
-              "signature": "(client: str, kind: str) -> str | None",
-              "doc": ""
-            },
-            {
-              "name": "provide",
-              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
-              "doc": ""
-            }
-          ],
-          "properties": []
-        },
-        {
-          "name": "Provision",
-          "signature": "(*args, **kwargs)",
-          "doc": "How a worker turns an artifact into a catalog. A `Protocol` because there\nare three of these here and none inherits from the others. It is the seam\n`wire`'s `Provision` trait is filled from, and a user with a fourth way of\npacking nodes writes one and passes it to `listen`.",
-          "exception": false,
-          "constructors": [],
-          "methods": [
-            {
-              "name": "accepts",
-              "signature": "(client: str, kind: str) -> str | None",
-              "doc": "`None` to accept, or **how this worker identifies itself** so the\nclient can see what it disagrees with."
-            },
-            {
-              "name": "provide",
-              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
-              "doc": "The nodes that artifact unpacks to, by id."
-            }
-          ],
-          "properties": []
-        },
-        {
-          "name": "Strategies",
-          "signature": "(**by_kind: Provision)",
-          "doc": "Several ways of building the catalog, asked by `kind` and not tried in a\nchain to see which sticks.",
-          "exception": false,
-          "constructors": [],
-          "methods": [
-            {
-              "name": "accepts",
-              "signature": "(client: str, kind: str) -> str | None",
-              "doc": ""
-            },
-            {
-              "name": "provide",
-              "signature": "(kind: str, blob: bytes) -> dict[str, Any]",
-              "doc": ""
-            }
-          ],
-          "properties": []
-        }
-      ],
-      "functions": [
-        {
-          "name": "listen",
-          "signature": "(addr: str, provision: Provision | None = None, opened: Callable[[str], None] | None = None, store: Store | str | None = None, reporting: float | None = None) -> None",
-          "doc": "Stands on `addr` and serves whoever connects. It does not return.\n\n`provision` says what the implementations are resolved with. `stdout` is not\ntouched — here the wire is the socket — and `opened` is called once with the\nreal address, so port `0` can be asked for. `store` answers two questions\nthat stay two: an artifact it already has is not sent again, and a node whose\nanswer is there is not run again."
-        },
-        {
-          "name": "runtime",
-          "signature": "() -> str",
-          "doc": "How this process identifies itself, so a mismatch is refused on connect\ninstead of surfacing inside a `loads`. `somatize`'s version goes here, which\nis why it does not go into each class's fingerprint."
-        },
-        {
-          "name": "serve_provisioned",
-          "signature": "(provision: Provision | None = None, store: Store | str | None = None, reporting: float | None = None) -> None",
-          "doc": "Serves slices with the catalog the client sends, until the client closes.\nWithout an argument it opens both kinds."
         }
       ],
       "constants": []

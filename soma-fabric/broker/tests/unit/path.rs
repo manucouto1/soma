@@ -37,7 +37,7 @@ fn a_pipe_and_a_socket_are_the_same_path() {
     // What varies is how the stream is obtained, hence an endpoint and not an address.
     for endpoint in [
         Endpoint::Address("node3:7000".into()),
-        Endpoint::Command(vec!["python".into(), "-m".into(), "somatize.worker".into()]),
+        Endpoint::Command(vec!["python".into(), "-m".into(), "somatize.remote.worker".into()]),
     ] {
         round_trip(Path::Direct { endpoint });
     }
@@ -95,10 +95,10 @@ fn a_path_says_itself_the_way_a_reader_would() {
             endpoint: Endpoint::Command(vec![
                 "python".into(),
                 "-m".into(),
-                "somatize.worker".into()
+                "somatize.remote.worker".into()
             ])
         }
         .to_string(),
-        "straight to python -m somatize.worker"
+        "straight to python -m somatize.remote.worker"
     );
 }

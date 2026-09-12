@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     import torch as _torch
 
     from somatize._graph import Graph
-    from somatize._remote import Broker
+    from somatize.remote import Broker
 
 #: What names a measurement: the node, and the path inside it — or `""`
 #: for the node itself. A pair and not the joined string, because these are

@@ -1,6 +1,6 @@
 """The generic worker: `pip install somatize` and nothing else.
 
-    python -m somatize.worker --listen 127.0.0.1:7000 [--store /scratch/soma]
+    python -m somatize.remote.worker --listen 127.0.0.1:7000 [--store /scratch/soma]
 
 An independent process on whatever machine. It starts **empty** — it does not
 know what `tokenize` is — and waits for someone to connect and send it what to
@@ -29,7 +29,7 @@ cost the original 420 lines and a hot `pip install`. It fits in one file::
     # requires-python = "==3.13.*"
     # dependencies = ["somatize[remote]", "torch==2.10.0"]
     # ///
-    from somatize import worker
+    from somatize.remote import worker
     worker.listen("0.0.0.0:7000", store="/scratch/soma")
 
 `stdout` **is** the wire, so at startup `sys.stdout` is redirected to `stderr`: a
@@ -41,7 +41,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, Any, Literal, Protocol, overload, runtime_checkable
 
-from somatize import _manifest
+from somatize.remote import _manifest as manifest
 from somatize._somatize import listen_provisioned as _listen_provisioned
 from somatize._somatize import serve_provisioned as _serve_provisioned
 
@@ -140,9 +140,9 @@ class Project:
         return None
 
     def provide(self, kind: str, blob: bytes) -> dict[str, Any]:
-        if kind != _manifest.KIND:
+        if kind != manifest.KIND:
             raise ValueError(f"this does not open `{kind}` artifacts")
-        return _nodes(_manifest.unpack(blob, strict=self.strict), _manifest.KIND)
+        return _nodes(manifest.unpack(blob, strict=self.strict), manifest.KIND)
 
 
 class Strategies:
@@ -180,7 +180,7 @@ def _nodes(sent: Any, kind: str) -> dict[str, Any]:
 
 def default(strict: bool = True) -> Strategies:
     """What a worker knows how to open if you do not say otherwise."""
-    both: dict[str, Provision] = {_manifest.KIND: Project(strict), "pickle": Pickles()}
+    both: dict[str, Provision] = {manifest.KIND: Project(strict), "pickle": Pickles()}
     return Strategies(**both)
 
 
@@ -224,7 +224,7 @@ def listen(
 
 
 def main(argv: list[str] | None = None) -> None:
-    """`python -m somatize.worker [--listen HOST:PORT] [--store DIR] [--lucky]`.
+    """`python -m somatize.remote.worker [--listen HOST:PORT] [--store DIR] [--lucky]`.
 
     Without `--listen` it talks over standard input, which is for testing.
     `--reporting SECONDS` writes a reading of this machine into the store on a

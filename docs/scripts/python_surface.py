@@ -48,8 +48,27 @@ def modules() -> list[str]:
     """
     import somatize
 
-    found = [m.name for m in pkgutil.iter_modules(somatize.__path__)]
-    return ["somatize"] + sorted(f"somatize.{n}" for n in found if not n.startswith("_"))
+    return ["somatize"] + sorted(under(somatize))
+
+
+def under(package: Any) -> list[str]:
+    """Every public module inside a package, and inside those that are packages.
+
+    Two levels are needed rather than one because a surface can be nested: the
+    generic worker is `somatize.remote.worker`, a page of its own, and a walk
+    that stopped at the first level would drop it without a word.
+    """
+    import importlib
+
+    out = []
+    for found in pkgutil.iter_modules(package.__path__):
+        if found.name.startswith("_"):
+            continue
+        name = f"{package.__name__}.{found.name}"
+        out.append(name)
+        if found.ispkg:
+            out.extend(under(importlib.import_module(name)))
+    return sorted(out)
 
 
 def is_own_doc(obj: Any) -> bool:

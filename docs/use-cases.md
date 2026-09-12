@@ -6,7 +6,7 @@ questionnaire.
 
 **How to read it.** Each section records a decision at the moment it was taken.
 The argument is the point — code moved on, the reasoning did not — so what a
-section says is what was true when it closed, with four exceptions written down
+section says is what was true when it closed, with five exceptions written down
 once here rather than patched into every section that predates them:
 
 - `workers={"gpu-box": Worker.at(…)}` in `Graph.forward` and in `Trainer` became
@@ -23,6 +23,11 @@ once here rather than patched into every section that predates them:
   CU30. The same answers, decided in the same two steps; what moved is which
   type they belong to. The engine moved with them, from `soma-core/src/plan/`
   to `soma-core/src/engine/`.
+- `somatize.worker` is `somatize.remote.worker`, and the private modules around
+  it moved with it: the package is folders by responsibility, the same way the
+  seam in `soma-python/src/` is, since the restructuring after CU30. What a
+  section names is the module of its day; the command a machine runs is
+  `python -m somatize.remote.worker`.
 
 ---
 
@@ -1154,7 +1159,7 @@ g = Graph.somatize(Encode() >> Classify().at("gpu-box"))
 g.forward(x, workers={"gpu-box": Worker.at("gpu-box:7000")})
 
 # B. the worker is a bare node: `pip install somatize` and nothing else
-#    python -m somatize.worker --listen 0.0.0.0:7000
+#    python -m somatize.remote.worker --listen 0.0.0.0:7000
 g.forward(x, workers={"gpu-box": Worker.at("gpu-box:7000",
                                            mode="network", send=["my_package"])})
 ```
@@ -4534,7 +4539,7 @@ what it was like while it was asked.
 
 A worker only speaks down a wire when somebody gives it work, so the machine
 sitting there doing nothing would not be in the picture at all — and that is the
-one a fleet view exists for. `python -m somatize.worker --store DIR --reporting
+one a fleet view exists for. `python -m somatize.remote.worker --store DIR --reporting
 SECONDS` is the clock.
 
 It goes to the **store** and not down the connection, and the pipe was already

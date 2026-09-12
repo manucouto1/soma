@@ -19,7 +19,7 @@ import sys
 from somatize import Broker, Worker
 
 broker = Broker.embedded({
-    "w1": Worker.spawn([sys.executable, "-m", "somatize.worker"], mode="network")
+    "w1": Worker.spawn([sys.executable, "-m", "somatize.remote.worker"], mode="network")
 })
 
 g.forward(x, broker=broker)
@@ -186,7 +186,7 @@ to put them: [**Writing a codec**](/soma/running/writing-a-codec/).
 ## The worker itself
 
 ```bash
-python -m somatize.worker --listen 0.0.0.0:7000
+python -m somatize.remote.worker --listen 0.0.0.0:7000
 ```
 
 It is a binary in the Python package rather than a crate, because what it needs
