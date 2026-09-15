@@ -1,5 +1,5 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "modules": [
     {
       "name": "somatize",
@@ -277,11 +277,17 @@
         },
         {
           "name": "Recorder",
-          "signature": "(store, *, run=None, summarising=None)",
-          "doc": "Writes down what happened, one record per `forward`.\n\n```python\nr = Recorder(store)                 # or Recorder(store, run=\"tuesday\")\ng.forward(x, watching=r)\nstore.resolve(f\"run/{r.run}/0\")     # what that forward did\n```",
+          "signature": "(store, *, run=None, summarising=None, every=1)",
+          "doc": "Writes down what happened, one record per `forward` — or per `every` of them.\n\n```python\nr = Recorder(store)                 # or Recorder(store, run=\"tuesday\")\ng.forward(x, watching=r)\nstore.resolve(f\"run/{r.run}/0\")     # what that forward did\nr = Recorder(store, run=\"long\", every=100)   # one record per hundred forwards\n...; r.flush()                               # the tail, when the run is over\n```",
           "exception": false,
           "constructors": [],
-          "methods": [],
+          "methods": [
+            {
+              "name": "flush",
+              "signature": "()",
+              "doc": "Writes the forwards still held in memory, as the last segment. Nothing to do\nwith `every=1`, and what is said afterwards still lands in the right forward."
+            }
+          ],
           "properties": [
             {
               "name": "run",
@@ -429,7 +435,7 @@
         {
           "name": "__version__",
           "type": "str",
-          "repr": "'1.0.1'"
+          "repr": "'1.0.2'"
         }
       ]
     },
@@ -828,7 +834,7 @@
     },
     {
       "name": "somatize.remote",
-      "doc": "Where a slice goes, who knows where that is, and what runs on the other side.\n\n    from somatize import Broker, Worker\n\n    g = Graph.somatize(Clean() >> Heavy().at(\"w1\"))\n    g.forward(x, broker=Broker({\"w1\": Worker.at(\"node3:7000\")}))\n\n`Worker` and `Broker` are the client's half: a declaration of an address or a\ncommand, and who resolves it. `worker.py` is the other half — the generic worker\na machine runs, `python -m somatize.remote.worker` — and `_manifest.py` is what\ntravels between them when the other side already has the project.",
+      "doc": "Where a slice goes, who knows where that is, and what runs on the other side.\n\n    from somatize import Broker, Worker\n\n    g = Graph.somatize(Clean() >> Heavy().at(\"w1\"))\n    g.forward(x, broker=Broker.embedded({\"w1\": Worker.at(\"node3:7000\")}))\n\n`Worker` and `Broker` are the client's half: a declaration of an address or a\ncommand, and who resolves it. `worker.py` is the other half — the generic worker\na machine runs, `python -m somatize.remote.worker` — and `_manifest.py` is what\ntravels between them when the other side already has the project.",
       "classes": [
         {
           "name": "Broker",
