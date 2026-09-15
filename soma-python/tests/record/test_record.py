@@ -399,3 +399,34 @@ def test_how_quiet_a_machine_is_is_measured_against_the_other_writers(tmp_path):
     assert said["new"]["quiet_s"] == 0, "the newest writer is the reference"
     assert said["old"]["quiet_s"] >= 0
     assert said["old"]["quiet_s"] >= said["new"]["quiet_s"]
+
+
+def test_a_segmented_run_reads_back_like_one_record_per_forward(g, store):
+    # `every=2` writes two files a segment instead of four a step, and the readers
+    # answer the same questions: the rows are in the blob instead of the meta.
+    recorder = trained(g, store, steps=5, every=2, summarising=["loss"])
+    recorder.flush()
+
+    assert sorted(b.name for b in store.bound()) == ["run/tuesday/0", "run/tuesday/2", "run/tuesday/4"]
+    (run,) = runs(store)
+    assert run["forwards"] == 5
+    assert run["broke"] == 0
+    rows = forwards(store, run="tuesday")
+    assert [row["forward"] for row in rows] == [0, 1, 2, 3, 4]
+    assert [row["loss.value"] for row in rows] == ["1.0", "0.5", "0.3333333333333333", "0.25", "0.2"]
+    assert all("facts" not in row and "forwards" not in row for row in rows[:4])
+    assert [fact["fact"] for fact in facts(store, run="tuesday", forward=3)] == ["ran", "ran", "finished", "loss"]
+    assert facts(store, run="tuesday", forward=9) is None
+    assert curve(store, run="tuesday") == [(n, 1.0 / (n + 1)) for n in range(5)]
+    assert curve_costs(store, run="tuesday") == "scan"
+    assert nodes(store, run="tuesday")[0]["node"] in ("a", "b")
+
+
+def test_what_is_said_after_a_flush_still_lands_in_its_forward(g, store):
+    recorder = trained(g, store, steps=3, every=10)
+    recorder.flush()
+    recorder({"fact": "validation", "score": "0.9"})
+
+    said = facts(store, run="tuesday", forward=2)
+    assert said[-1] == {"fact": "validation", "score": "0.9"}
+    assert len(store.bound()) == 1, "rewritten, not another record"

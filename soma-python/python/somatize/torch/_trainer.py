@@ -537,6 +537,12 @@ class Trainer:
             # A group the epoch ended in the middle of is still a group: with
             # `every=1` there is never one, and this costs nothing.
             self.update()
+        # A recorder keeping forwards in memory is asked for them now, so an
+        # epoch's tail is on disk before whoever called `fit` reads it back.
+        for watcher in self.watching if isinstance(self.watching, (list, tuple)) else [self.watching]:
+            flush = getattr(watcher, "flush", None)
+            if callable(flush):
+                flush()
         return Result(history)
 
     def __repr__(self) -> str:

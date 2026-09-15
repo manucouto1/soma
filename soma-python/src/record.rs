@@ -13,12 +13,14 @@ use somatize_core::{Fact, Watcher};
 use somatize_store::Recorder;
 use std::sync::Arc;
 
-/// Writes down what happened, one record per `forward`.
+/// Writes down what happened, one record per `forward` — or per `every` of them.
 ///
 /// ```python
 /// r = Recorder(store)                 # or Recorder(store, run="tuesday")
 /// g.forward(x, watching=r)
 /// store.resolve(f"run/{r.run}/0")     # what that forward did
+/// r = Recorder(store, run="long", every=100)   # one record per hundred forwards
+/// ...; r.flush()                               # the tail, when the run is over
 /// ```
 #[pyclass(name = "Recorder", module = "somatize._somatize", frozen)]
 pub struct PyRecorder {
@@ -28,23 +30,44 @@ pub struct PyRecorder {
 #[pymethods]
 impl PyRecorder {
     /// A recorder over this store. `summarising` names the kinds that go into the
-    /// record itself, so reading them costs one scan instead of a fetch per forward::
+    /// record itself, so reading them costs one scan instead of a fetch per forward.
+    /// `every` is how many forwards share a record: they wait in memory until the
+    /// forward after them begins or `flush` is called, which turns four files a
+    /// step into two per segment — the difference on a filesystem that commits
+    /// every file. A crash loses at most that many::
     ///
-    ///     Recorder(store, run="tuesday", summarising=["loss"])
+    ///     Recorder(store, run="tuesday", summarising=["loss"], every=100)
     #[new]
-    #[pyo3(signature = (store, *, run = None, summarising = None))]
-    fn new(store: &PyStore, run: Option<String>, summarising: Option<Vec<String>>) -> Self {
+    #[pyo3(signature = (store, *, run = None, summarising = None, every = 1))]
+    fn new(
+        store: &PyStore,
+        run: Option<String>,
+        summarising: Option<Vec<String>>,
+        every: usize,
+    ) -> PyResult<Self> {
+        if every == 0 {
+            return Err(PyValueError::new_err(
+                "`every` is how many forwards share a record: one at least",
+            ));
+        }
         let store = store.shared();
         let recorder = match run {
             Some(run) => Recorder::named(store, run),
             None => Recorder::over(store),
         };
-        Self {
-            inner: Arc::new(match summarising {
-                Some(kinds) => recorder.summarising(kinds),
-                None => recorder,
-            }),
-        }
+        let recorder = match summarising {
+            Some(kinds) => recorder.summarising(kinds),
+            None => recorder,
+        };
+        Ok(Self {
+            inner: Arc::new(recorder.every(every)),
+        })
+    }
+
+    /// Writes the forwards still held in memory, as the last segment. Nothing to do
+    /// with `every=1`, and what is said afterwards still lands in the right forward.
+    fn flush(&self) {
+        self.inner.flush();
     }
 
     /// What this run is called, which is the first half of every name it writes.

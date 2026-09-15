@@ -4,6 +4,12 @@ A `Recorder` writes `run/<id>/<n>`; these read it, and they are functions over a
 `Store` for the same reason `gather` and `take` are: touching the folder is not
 pure, and this level has no type.
 
+A record is one `forward`, or — from a recorder told `every=n` — a **segment**
+of them, named after its first and saying `forwards` in its meta. A segment's
+blob holds one row per `forward`, so what a scan gave for free costs one fetch
+per segment instead: a hundred for ten thousand steps, which is the trade the
+recorder made to write two files a segment instead of four a step.
+
 The record of a `forward` carries the summary and its **blob** carries the
 detail, so the split is a price list::
 
@@ -40,7 +46,7 @@ import json
 PREFIX = "run/"
 
 #: What a record says about a `forward`, and the fields that are numbers.
-NUMERIC = ("forward", "took_us", "nodes")
+NUMERIC = ("forward", "took_us", "nodes", "forwards", "last", "broke")
 
 
 def runs(store: "Store") -> list[Row]:
@@ -66,8 +72,8 @@ def runs(store: "Store") -> list[Row]:
                 "last": record.when,
             },
         )
-        it["forwards"] += 1
-        it["broke"] += said.get("state") == "broke"
+        it["forwards"] += int(said.get("forwards", 1))
+        it["broke"] += int(said["broke"]) if "broke" in said else said.get("state") == "broke"
         it["took_us"] += int(said.get("took_us", 0))
         it["first"] = min(it["first"], record.when)
         it["last"] = max(it["last"], record.when)
@@ -85,15 +91,18 @@ def forwards(store: "Store", *, run: str) -> list[Row]:
         said = dict(record.meta)
         if said.get("run") != run:
             continue
-        # `Row` and not the `dict[str, str]` the meta is: the three fields in
-        # `NUMERIC` become numbers on the next line, which is the whole reason
-        # this is copied out of the record rather than handed over as it lies.
-        row: Row = {name: what for name, what in said.items() if name != "run"}
-        for name in NUMERIC:
-            if name in row:
-                row[name] = int(row[name])
-        row["when"] = record.when
-        rows.append(row)
+        # A segment's rows are in its blob, one fetch; a `forward`'s is its meta.
+        each = _segment_rows(store, record) if "forwards" in said else [said]
+        for one in each:
+            # `Row` and not the `dict[str, str]` the meta is: the fields in
+            # `NUMERIC` become numbers on the next line, which is the whole reason
+            # this is copied out of the record rather than handed over as it lies.
+            row: Row = {name: what for name, what in one.items() if name not in ("run", "facts")}
+            for name in NUMERIC:
+                if name in row:
+                    row[name] = int(row[name])
+            row["when"] = record.when
+            rows.append(row)
     return sorted(rows, key=lambda row: row["forward"])
 
 
@@ -104,9 +113,18 @@ def facts(store: "Store", *, run: str, forward: int) -> list[Fact] | None:
     back. `None` for no such `forward`, which is not a failure.
     """
     bound = store.resolve(f"{PREFIX}{run}/{forward}")
-    if bound is None:
-        return None
-    return _blob(store, bound)
+    if bound is not None and "forwards" not in dict(bound.meta):
+        return _blob(store, bound)
+    # Inside a segment: the one whose range holds it, if any does.
+    for record in _records(store):
+        said = dict(record.meta)
+        if said.get("run") != run or "forwards" not in said:
+            continue
+        if int(said["forward"]) <= forward <= int(said["last"]):
+            for row in _segment_rows(store, record):
+                if int(row["forward"]) == forward:
+                    return list(row["facts"])
+    return None
 
 
 def curve(store: "Store", *, run: str, of: str = "loss.value") -> list[tuple[int, float]]:
@@ -339,6 +357,14 @@ def _records(store: "Store") -> list["Bound"]:
         for record in store.bound()
         if record.name.startswith(PREFIX) and _numbered(record.name) is not None
     ]
+
+
+def _segment_rows(store: "Store", record: "Bound") -> list[dict[str, Any]]:
+    """The rows of a segment's blob: each a `forward`'s meta with its facts."""
+    bytes_ = store.get(record.digest)
+    if bytes_ is None:
+        return []
+    return list(json.loads(bytes_))
 
 
 def _numbered(name: str) -> tuple[str, int] | None:

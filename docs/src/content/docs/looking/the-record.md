@@ -116,6 +116,27 @@ different doors.
 the reader below. Which kinds those are is the caller's business: the store
 still does not learn what a loss is.
 
+A record per `forward` is four files a step once the loss and the audit have
+each rewritten it, and on a filesystem that commits every file — a NAS over
+NFS, say — that is the run's whole budget: fifty thousand files for a training
+of twelve thousand steps. `every=` keeps that many closed `forward`s in memory
+and writes them as **one segment**, named after its first, whose blob holds
+one row per `forward`:
+
+```python
+recorder = Recorder(store, run="long", summarising=["loss"], every=100)
+for step in range(12_000):
+    g.forward(x, watching=recorder)
+    recorder({"fact": "loss", "value": loss})
+recorder.flush()   # the tail; `Trainer.fit` does this for you
+```
+
+A segment goes out when the `forward` after it begins, so what level 2 says
+about its last `forward` is already inside, or when `flush` is called. What is
+said after a flush rewrites the segment, as it always rewrote the record. A
+crash loses at most `every` forwards of the record; `every=1` is the format
+above, unchanged.
+
 ## Reading it back is a price list
 
 `somatize.record` is functions over a `Store`, in the same shape as `gather`
@@ -124,13 +145,16 @@ and `take`:
 | call | cost |
 |---|---|
 | `runs(store)` | one scan |
-| `forwards(store, run=…)` | one scan |
+| `forwards(store, run=…)` | one scan, plus a fetch per segment |
 | `curve(store, run=…)` | one scan — *because of* `summarising=` |
 | `facts(store, run=…, forward=n)` | one fetch |
 | `nodes(store, run=…)` | **a fetch per forward** |
 
 So everything a progress view asks for is free, and the per-node breakdown is
-asked once rather than once a step.
+asked once rather than once a step. A segmented run says `forwards` in its
+records' meta, and the readers tell the two apart by that: the rows are read
+out of the segment's blob, a hundred fetches for ten thousand steps instead of
+fifty thousand files written.
 
 ```python
 curve_costs(store, run="tuesday")   # "scanned" or "fetched"

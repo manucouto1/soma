@@ -53,17 +53,19 @@ def chain(blocks):
     return Graph.somatize(wired), [f"b{i}" for i in range(len(named))]
 
 
-def trained(g, store, *, run="a-run", steps=20, lr=0.05, width=16, auditing=True):
+def trained(g, store, *, run="a-run", steps=20, lr=0.05, width=16, auditing=True, every=1):
     """A short run, audited and written down."""
+    recorder = Recorder(store, run=run, every=every)
     t = Trainer(
         g,
         objective=torch.nn.functional.mse_loss,
         optimizer=torch.optim.SGD(parameters(g), lr=lr),
         auditing=auditing,
-        watching=Recorder(store, run=run),
+        watching=recorder,
     )
     for _ in range(steps):
         t.step((torch.randn(32, width), torch.randn(32, width)))
+    recorder.flush()
     return t
 
 
@@ -824,3 +826,17 @@ def test_something_that_runs_one_lane_says_nothing_about_lanes():
     made = architecture(g, Opaque(torch.randn(2, 16)))
 
     assert all(one.parallel is None for inside in made.values() for one in inside.layers)
+
+
+def test_a_diagnosis_reads_a_segmented_record_the_same_way(store):
+    # The health of a run written in segments is the health of the same facts.
+    torch.manual_seed(0)
+    g, _ = chain([Block(activation="sigmoid") for _ in range(9)])
+    trained(g, store, run="one-each", steps=12)
+    torch.manual_seed(0)
+    g, _ = chain([Block(activation="sigmoid") for _ in range(9)])
+    trained(g, store, run="in-fives", steps=12, every=5)
+
+    assert diagnose(store, run="in-fives") == diagnose(store, run="one-each")
+    assert seen(store, run="in-fives") == seen(store, run="one-each")
+    assert history(store, run="in-fives", node="b0") == history(store, run="one-each", node="b0")

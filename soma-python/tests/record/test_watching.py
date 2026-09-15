@@ -326,3 +326,19 @@ def test_a_group_of_steps_moves_once_and_says_so_once(tmp_path):
 
     assert kinds(seen).count("loss") == 3
     assert kinds(seen).count("updated") == 1
+
+
+def test_a_recorder_told_every_waits_for_the_forward_after_the_segment(g, tmp_path):
+    store = Store(str(tmp_path))
+    recorder = Recorder(store, run="tuesday", every=2)
+
+    for _ in range(3):
+        g.forward(0.0, watching=recorder)
+    assert sorted(b.name for b in store.bound()) == ["run/tuesday/0"]
+    said = dict(store.resolve("run/tuesday/0").meta)
+    assert (said["forwards"], said["last"], said["nodes"]) == ("2", "1", "4")
+
+    recorder.flush()
+    assert sorted(b.name for b in store.bound()) == ["run/tuesday/0", "run/tuesday/2"]
+    with pytest.raises(ValueError, match="every"):
+        Recorder(store, every=0)

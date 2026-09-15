@@ -3585,6 +3585,11 @@ number. In the **record**, so a scan answers with no fetches: `run`, `forward`,
 `took_us`, `state = ok|broke`, `nodes`. In the **blob**: every fact, flattened,
 in the order it arrived.
 
+A recorder told `every=n` writes one record per `n` forwards instead — a
+**segment**, named after its first, with `forwards`, `last` and `broke` in the
+meta and one row per forward in the blob. Same facts, two files a segment
+instead of four a step: what a filesystem that commits every file needs.
+
 Three things fall out of the split rather than being decided:
 
 - **Durations, never instants.** A `took` measured on another machine means

@@ -262,3 +262,142 @@ fn a_summarised_kind_said_twice_leaves_the_last_one_standing() {
     let said = said(store.as_ref(), &format!("run/{}/0", recorder.run()));
     assert_eq!(said["loss.value"], "0.5");
 }
+
+/// The rows of a segment's blob: one per `forward`, each with its facts under `facts`.
+fn rows(store: &dyn Store, name: &str) -> Vec<serde_json::Value> {
+    let bound = store.resolve(name).unwrap().expect("a record");
+    let bytes = store.get(&bound.digest).unwrap().expect("its blob");
+    serde_json::from_slice(&bytes).expect("readable JSON")
+}
+
+#[test]
+fn with_a_segment_nothing_is_written_until_the_forward_after_it_begins() {
+    // The loss of the last `forward` arrives after it closed: writing on the close
+    // would file it one segment late, so the segment waits for the next `forward`.
+    let (store, _where) = store();
+    let recorder = Recorder::named(store.clone(), "seg").every(2);
+
+    for _ in 0..2 {
+        recorder.saw(&ran("a"));
+        recorder.saw(&over(3));
+    }
+    recorder.said("loss", vec![("value".into(), "0.5".into())]);
+    assert!(
+        store.bound().unwrap().is_empty(),
+        "two closed, none written"
+    );
+
+    recorder.saw(&ran("a"));
+
+    assert_eq!(store.bound().unwrap().len(), 1);
+    let said = said(store.as_ref(), "run/seg/0");
+    assert_eq!(said["forward"], "0");
+    assert_eq!(said["last"], "1");
+    assert_eq!(said["forwards"], "2");
+    assert_eq!(said["nodes"], "2");
+    assert_eq!(said["took_us"], "6000");
+    assert_eq!(said["state"], "ok");
+    let rows = rows(store.as_ref(), "run/seg/0");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["forward"], "1");
+    assert_eq!(rows[1]["nodes"], "1");
+    let kinds: Vec<&str> = rows[1]["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| fact["fact"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["ran", "finished", "loss"]);
+}
+
+#[test]
+fn a_segment_carries_the_last_forward_summary_and_counts_what_broke() {
+    let (store, _where) = store();
+    let recorder = Recorder::named(store.clone(), "seg")
+        .every(3)
+        .summarising(["loss"]);
+
+    recorder.saw(&over(1));
+    recorder.said("loss", vec![("value".into(), "1.0".into())]);
+    recorder.saw(&Fact::Broke { why: "no".into() });
+    recorder.saw(&over(1));
+    recorder.said("loss", vec![("value".into(), "0.5".into())]);
+    recorder.saw(&over(1));
+
+    assert_eq!(store.bound().unwrap().len(), 1);
+    let said = said(store.as_ref(), "run/seg/0");
+    assert_eq!(said["forwards"], "3");
+    assert_eq!(said["broke"], "1");
+    assert_eq!(said["state"], "broke");
+    assert_eq!(
+        said["loss.value"], "0.5",
+        "the last forward's, which said it last"
+    );
+    let rows = rows(store.as_ref(), "run/seg/0");
+    assert_eq!(rows[0]["loss.value"], "1.0");
+    assert_eq!(
+        rows[1]["state"], "broke",
+        "a broke closes the forward, as it always did"
+    );
+    assert_eq!(rows[2]["loss.value"], "0.5");
+}
+
+#[test]
+fn flush_writes_the_tail_and_what_is_said_after_it_rewrites_it() {
+    let (store, _where) = store();
+    let recorder = Recorder::named(store.clone(), "seg").every(10);
+
+    for _ in 0..3 {
+        recorder.saw(&over(1));
+    }
+    recorder.flush();
+    assert_eq!(store.bound().unwrap().len(), 1);
+    assert_eq!(said(store.as_ref(), "run/seg/0")["forwards"], "3");
+
+    recorder.said("validation", vec![("score".into(), "0.9".into())]);
+    let rows = rows(store.as_ref(), "run/seg/0");
+    assert_eq!(
+        rows[2]["facts"].as_array().unwrap().len(),
+        2,
+        "rewritten, not appended"
+    );
+
+    recorder.saw(&over(1));
+    recorder.flush();
+    let mut names: Vec<String> = store.bound().unwrap().into_iter().map(|b| b.name).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["run/seg/0", "run/seg/3"],
+        "the flushed ones were not kept twice"
+    );
+    let tail = said(store.as_ref(), "run/seg/3");
+    assert_eq!(tail["forward"], "3");
+    assert!(
+        !tail.contains_key("forwards"),
+        "one forward is a record as it always was"
+    );
+}
+
+#[test]
+fn dropping_a_recorder_flushes_what_it_held() {
+    let (store, _where) = store();
+    {
+        let recorder = Recorder::named(store.clone(), "seg").every(5);
+        recorder.saw(&over(1));
+        recorder.saw(&over(1));
+        assert!(store.bound().unwrap().is_empty());
+    }
+    assert_eq!(said(store.as_ref(), "run/seg/0")["forwards"], "2");
+}
+
+#[test]
+fn every_one_writes_each_forward_as_it_closes_as_before() {
+    let (store, _where) = store();
+    let recorder = Recorder::named(store.clone(), "one").every(1);
+
+    recorder.saw(&over(1));
+    assert_eq!(store.bound().unwrap().len(), 1);
+    recorder.flush();
+    assert_eq!(store.bound().unwrap().len(), 1, "nothing was held back");
+}

@@ -191,7 +191,7 @@ def reasoning_covers(store: Store, tree: str, by: list[str]) -> list[str]:
 # ── The record ───────────────────────────────────────────────────────────────
 
 class Recorder:
-    """Writes down what happened, one record per `forward`."""
+    """Writes down what happened, one record per `forward` — or per `every` of them."""
 
     def __init__(
         self,
@@ -199,10 +199,13 @@ class Recorder:
         *,
         run: str | None = None,
         summarising: list[str] | None = None,
+        every: int = 1,
     ) -> None: ...
     @property
     def run(self) -> str: ...
     def __call__(self, fact: dict[str, Any]) -> None: ...
+    def flush(self) -> None:
+        """Writes the forwards still held in memory, as the last segment."""
     def __repr__(self) -> str: ...
 
 # ── Data ─────────────────────────────────────────────────────────────────────
