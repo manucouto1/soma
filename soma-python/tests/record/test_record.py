@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from somatize import Broker, Graph, Node, Recorder, Store
-from somatize.record import curve, curve_costs, facts, forwards, nodes, runs
+from somatize.record import curve, curve_costs, details, facts, forwards, nodes, runs
 
 
 class Add(Node):
@@ -430,3 +430,20 @@ def test_what_is_said_after_a_flush_still_lands_in_its_forward(g, store):
     said = facts(store, run="tuesday", forward=2)
     assert said[-1] == {"fact": "validation", "score": "0.9"}
     assert len(store.bound()) == 1, "rewritten, not another record"
+
+
+def test_details_walk_a_run_once_segmented_or_not(g, store):
+    # `nodes`, `fleet` and the health readers walk this: a fetch per record, so a
+    # segment is read once and not once per forward it holds.
+    recorder = trained(g, store, steps=5, every=2)
+    recorder.flush()
+    plain = Recorder(store, run="plain")
+    for _ in range(2):
+        g.forward(0.0, watching=plain)
+
+    told = details(store, run="tuesday")
+    assert [forward for forward, _ in told] == [0, 1, 2, 3, 4]
+    assert [fact["fact"] for fact in told[4][1]] == ["ran", "ran", "finished", "loss"]
+    assert [forward for forward, _ in details(store, run="tuesday", last=2)] == [3, 4]
+    assert [forward for forward, _ in details(store, run="plain")] == [0, 1]
+    assert nodes(store, run="tuesday", last=3)[0]["ran"] == 3

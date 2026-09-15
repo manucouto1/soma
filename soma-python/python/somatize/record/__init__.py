@@ -27,6 +27,7 @@ from somatize.record._figure import Live, gantt, machines, progress, spent
 from somatize.record._read import (
     curve,
     curve_costs,
+    details,
     facts,
     fleet,
     forwards,
@@ -39,6 +40,7 @@ __all__ = [
     "Live",
     "curve",
     "curve_costs",
+    "details",
     "facts",
     "fleet",
     "gantt",

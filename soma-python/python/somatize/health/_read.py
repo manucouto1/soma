@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from somatize._somatize import Store
 
 from somatize._somatize import Thresholds, about, verdict
-from somatize.record._read import facts, forwards
+from somatize.record._read import details
 
 __all__ = ["Thresholds", "about", "diagnose", "history", "named", "seen", "within"]
 
@@ -136,13 +136,9 @@ def _rows(
     last: int | None = None,
     numbered: bool = False,
 ) -> Iterator[Any]:
-    """The facts of each `forward`, in order."""
-    steps = forwards(store, run=run)
-    if last is not None:
-        steps = steps[-last:]
-    for step in steps:
-        row = facts(store, run=run, forward=step["forward"]) or []
-        yield (step["forward"], row) if numbered else row
+    """The facts of each `forward`, in order: one walk of the run's records."""
+    for forward, row in details(store, run=run, last=last):
+        yield (forward, row) if numbered else row
 
 
 def _numbers(fact: Fact) -> dict[str, float | bool]:

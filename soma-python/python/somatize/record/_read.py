@@ -127,6 +127,29 @@ def facts(store: "Store", *, run: str, forward: int) -> list[Fact] | None:
     return None
 
 
+def details(
+    store: "Store", *, run: str, last: int | None = None
+) -> list[tuple[int, list[Fact]]]:
+    """The facts of every `forward` of that run, as `(forward, facts)` pairs in
+    order, `last` of them if asked. One scan and a fetch per record — which for a
+    segmented run is a fetch per segment, not per `forward`: what `nodes`,
+    `fleet` and the health readers walk, since asking `facts` once a step would
+    find the same segment ten thousand times.
+    """
+    told: list[tuple[int, list[Fact]]] = []
+    for record in _records(store):
+        said = dict(record.meta)
+        if said.get("run") != run:
+            continue
+        if "forwards" in said:
+            for row in _segment_rows(store, record):
+                told.append((int(row["forward"]), list(row["facts"])))
+        else:
+            told.append((int(said["forward"]), _blob(store, record)))
+    told.sort(key=lambda one: one[0])
+    return told[-last:] if last is not None else told
+
+
 def curve(store: "Store", *, run: str, of: str = "loss.value") -> list[tuple[int, float]]:
     """One number per `forward`, as `(forward, value)` pairs — a training curve.
     `of` names the field: `loss.value` when the recorder summarised `loss`, and
@@ -134,14 +157,14 @@ def curve(store: "Store", *, run: str, of: str = "loss.value") -> list[tuple[int
     one fetch per `forward` when it is not, which `curve_costs` says out loud.
     """
     drawn = []
-    for row in forwards(store, run=run):
-        if of in row:
-            drawn.append((row["forward"], float(row[of])))
-            continue
-        kind, _, field = of.partition(".")
-        for fact in facts(store, run=run, forward=row["forward"]) or []:
+    rows = forwards(store, run=run)
+    if rows and of in rows[0]:
+        return [(row["forward"], float(row[of])) for row in rows if of in row]
+    kind, _, field = of.partition(".")
+    for forward, told in details(store, run=run):
+        for fact in told:
             if fact.get("fact") == kind and field in fact:
-                drawn.append((row["forward"], float(fact[field])))
+                drawn.append((forward, float(fact[field])))
     return drawn
 
 
@@ -220,9 +243,8 @@ def fleet(store: "Store", *, run: str, last: int | None = None) -> list[Row]:
     # client, and they carry the machine's own id beside it. It is the only
     # place the two names are ever in the same row.
     named: dict[str, str] = {}
-    rows = forwards(store, run=run)
-    for row in rows[-last:] if last is not None else rows:
-        for fact in facts(store, run=run, forward=row["forward"]) or []:
+    for forward, told in details(store, run=run, last=last):
+        for fact in told:
             one = seen.setdefault(
                 fact.get("host", HERE),
                 {
@@ -242,7 +264,7 @@ def fleet(store: "Store", *, run: str, last: int | None = None) -> list[Row]:
                     "quiet_s": None,
                 },
             )
-            one["last"] = row["forward"]
+            one["last"] = forward
             if fact["fact"] == "machine":
                 if "id" in fact:
                     named[one["host"]] = fact["id"]
@@ -308,15 +330,12 @@ def fleet(store: "Store", *, run: str, last: int | None = None) -> list[Row]:
 def nodes(store: "Store", *, run: str, last: int | None = None) -> list[Row]:
     """What each node did over the run, added up: how many times it ran, how long
     in total and on average, how often it was read back instead, and where. **It
-    costs a fetch per `forward`**, because which node did what is in the blobs;
-    `last=N` reads only the last N.
+    costs a fetch per record**, because which node did what is in the blobs;
+    `last=N` reads only the last N `forward`s.
     """
-    rows = forwards(store, run=run)
-    if last is not None:
-        rows = rows[-last:]
     seen: dict[str, Row] = {}
-    for row in rows:
-        for fact in facts(store, run=run, forward=row["forward"]) or []:
+    for _, told in details(store, run=run, last=last):
+        for fact in told:
             node = fact.get("node")
             if node is None:
                 continue

@@ -780,6 +780,11 @@
           "doc": "Whether `curve` would scan or fetch: `\"scan\"` or `\"fetch\"`.\n\nAsked before drawing something ten thousand steps long, and the answer is\n`\"fetch\"` when the recorder was not told to summarise that kind."
         },
         {
+          "name": "details",
+          "signature": "(store: Store, *, run: str, last: int | None = None) -> list[tuple[int, list[Fact]]]",
+          "doc": "The facts of every `forward` of that run, as `(forward, facts)` pairs in\norder, `last` of them if asked. One scan and a fetch per record — which for a\nsegmented run is a fetch per segment, not per `forward`: what `nodes`,\n`fleet` and the health readers walk, since asking `facts` once a step would\nfind the same segment ten thousand times."
+        },
+        {
           "name": "facts",
           "signature": "(store: Store, *, run: str, forward: int) -> list[Fact] | None",
           "doc": "Everything that happened in one `forward`, in the order it arrived. The\ndetail, and the one call that costs a fetch. Each fact is the same dict a\n`watching=` callable was handed, so what you looked at live is what you read\nback. `None` for no such `forward`, which is not a failure."
@@ -807,7 +812,7 @@
         {
           "name": "nodes",
           "signature": "(store: Store, *, run: str, last: int | None = None) -> list[Row]",
-          "doc": "What each node did over the run, added up: how many times it ran, how long\nin total and on average, how often it was read back instead, and where. **It\ncosts a fetch per `forward`**, because which node did what is in the blobs;\n`last=N` reads only the last N."
+          "doc": "What each node did over the run, added up: how many times it ran, how long\nin total and on average, how often it was read back instead, and where. **It\ncosts a fetch per record**, because which node did what is in the blobs;\n`last=N` reads only the last N `forward`s."
         },
         {
           "name": "progress",
