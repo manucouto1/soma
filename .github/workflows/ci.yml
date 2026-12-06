@@ -196,6 +196,7 @@ jobs:
         run: |
           . .venv/bin/activate
           export SOMA_TREE_PYTHON="$PWD/.venv/bin/python"
+          set -o pipefail
           cargo test -p somatize-tree --test end_to_end -- --nocapture 2>&1 | tee /tmp/tree.log
           if grep -q "no interpreter that imports somatize" /tmp/tree.log; then
             echo "::error::the end-to-end tests skipped — they were green about nothing"
@@ -208,6 +209,9 @@ jobs:
 
     env:
       SOMA_S3: http://127.0.0.1:9000
+      # MinIO withdrew its own images from Docker Hub and quay; Chainguard builds it from source, with `mc` inside.
+      # Pinned by digest because only `latest` is free. Bump it beside the one in the compose file.
+      MINIO_IMAGE: cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,7 +239,7 @@ jobs:
       # MinIO and not a fake, for the reason the compose file gives: what is
       # being checked is that a conditional write is really conditional, and a
       # fake answers whatever it was written to answer. Pinned to the same
-      # release — `If-None-Match` on PUT is not ancient in MinIO, and an older
+      # image — `If-None-Match` on PUT is not ancient in MinIO, and an older
       # tag fails the check `Bucket::at` makes, correctly and confusingly.
       - name: Start MinIO
         run: |
@@ -244,7 +248,7 @@ jobs:
             -e MINIO_ROOT_PASSWORD=somanextsecret \
             --health-cmd "mc ready local" \
             --health-interval 2s --health-timeout 2s --health-retries 30 \
-            minio/minio:RELEASE.2025-04-22T22-12-26Z server /data
+            "$MINIO_IMAGE" server /data
           # Waited for and not slept through: `mc mb` against a MinIO that is
           # still starting fails talking about the alias, which reads as a
           # credentials problem and is not one.
@@ -258,11 +262,11 @@ jobs:
 
       # A store does not create its own bucket: that is the administrator's,
       # the same way a directory's parent is. So somebody has to, and here it
-      # is the same `mc` one-shot the compose file runs.
+      # is the same `mc` one-shot the compose file runs, from the server's own image.
       - name: Make the bucket
         run: |
           docker run --rm --network host \
-            --entrypoint sh minio/mc:RELEASE.2025-04-16T18-13-26Z \
+            --entrypoint sh "$MINIO_IMAGE" \
             -c "mc alias set here http://127.0.0.1:9000 somanext somanextsecret \
                 && mc mb --ignore-existing here/soma"
 
@@ -279,20 +283,29 @@ jobs:
       # conditional write is really conditional.
       - name: cargo test (store, against the bucket)
         run: |
+          set -o pipefail  # the default shell is `bash -e`, and without this `tee` decides the exit code
           cargo test -p somatize-store --features s3 -- --nocapture 2>&1 | tee /tmp/s3.log
           if grep -q "only ran against a directory" /tmp/s3.log; then
             echo "::error::the bucket half fell back to a directory — MinIO was not reached"
             exit 1
           fi
 
+      # With torch, because the map-of-tensors test is skipped everywhere else: no other job has a bucket.
       - name: Build and install somatize
         run: |
           python -m venv .venv
           . .venv/bin/activate
-          pip install maturin pytest
+          pip install maturin pytest numpy
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
           cd soma-python && maturin develop
 
+      # Nothing here may skip: a skip in the only job with a bucket is a test that runs nowhere.
       - name: pytest (the Python side of the same handshake)
         run: |
           . .venv/bin/activate
-          cd soma-python && pytest tests/test_bucket.py -q
+          set -o pipefail
+          cd soma-python && pytest tests/test_bucket.py -q -rs 2>&1 | tee /tmp/py-s3.log
+          if grep -q "SKIPPED" /tmp/py-s3.log; then
+            echo "::error::a bucket test skipped, so it ran nowhere"
+            exit 1
+          fi

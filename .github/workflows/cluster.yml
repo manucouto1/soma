@@ -87,6 +87,7 @@ jobs:
         run: |
           . .venv/bin/activate
           cd soma-python
+          set -o pipefail  # the default shell is `bash -e`, and without this `tee` decides the exit code
           pytest tests/cluster -q -rs 2>&1 | tee /tmp/cluster.log
 
       # The reason this workflow exists on a machine with a GPU at all. Without
